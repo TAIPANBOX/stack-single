@@ -1430,7 +1430,7 @@ What is wired now, and what is not:
 
 ### Rotating and revoking a Keyryx key
 
-keyryx (pin `v0.2.0`) rotates and revokes only on its admin socket, inside custody's data
+keyryx (pin `v0.2.1`) rotates and revokes only on its admin socket, inside custody's data
 directory, for root and custody's own uid. There is no network admin key: keyryx refuses to
 start if `KEYRYX_ADMIN_KEYS` holds anything, and this launcher never sets it (CLAUDE.md
 invariant 86). On the box:
@@ -2435,7 +2435,7 @@ into `./closure/secret`, readable only by the console. Nothing prints it, and a
 re-run keeps it. To turn closing off again, remove `CLOSURE_SECRET` and
 `CLOSURE_SECRET_FILE` from `.env` and run `docker compose up -d`.
 
-It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.27.1 and
+It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.28.0 and
 the console from genaryx v0.1.0; an older image ignores the setting.
 
 ## Approvals and the console's approver key
