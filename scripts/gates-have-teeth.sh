@@ -2319,7 +2319,7 @@ run_case "typed-risk-signal: wardryx is pinned before when_absent" fail \
 
 run_case "typed-risk-signal: tokenfuse is pinned before it sent the tool call" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.27.1@sha256:01867d3fce68810ae01a57d69b23c9bfc17f0ab463ad2b785c7b11a55518b5b4}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.28.0@sha256:86a5c06f949cddeb764e5d556c7584fafcdb13ee33efecd95911132553c5e526}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
 	"the broker sends no tool_call to the policy plane before it"
 
 run_case "typed-risk-signal: install.sh starts the proxy profile unconditionally" fail \
@@ -4416,14 +4416,14 @@ json.dump(d, open("hardening-exceptions.json", "w"))')" \
 
 run_case "containers-carry-the-baseline: keyryx is pinned back to v0.1.3" fail \
 	'./scripts/containers-carry-the-baseline.sh' \
-	"$(py 'edit("compose.yaml", "keyryx:v0.2.0@sha256:ead031a117958ce34c9157937713c000a3d6a0cea86e0ce1d0bc05fce5270c38", "keyryx:v0.1.3@sha256:26d5d49cd4a67eb463f35895de96e628e2304183775bf031170e190c579c0147")')" \
+	"$(py 'edit("compose.yaml", "keyryx:v0.2.1@sha256:33c95c1bcf01a4dc4867612ee1a8ef24d7f7fe6368a01749b7b5f084084db1bd", "keyryx:v0.1.3@sha256:26d5d49cd4a67eb463f35895de96e628e2304183775bf031170e190c579c0147")')" \
 	"keyryx is pinned at v0.1.3, below v0.1.4"
 
 run_case "containers-carry-the-baseline: keyryx is pinned by no digest (measured nothing)" fail \
 	'./scripts/containers-carry-the-baseline.sh' \
 	"$(py 'import re
 s = open("compose.yaml").read()
-s, n = re.subn(r"keyryx:v0\.2\.0@sha256:[0-9a-f]{64}", "keyryx:v0.2.0", s)
+s, n = re.subn(r"keyryx:v0\.2\.1@sha256:[0-9a-f]{64}", "keyryx:v0.2.1", s)
 assert n == 2
 open("compose.yaml", "w").write(s)')" \
 	"the custody under the three was measured against NOTHING"
@@ -5407,7 +5407,7 @@ run_case "images-are-digest-pinned: a digest is cut short" fail \
 
 run_case "images-are-digest-pinned: the third-party postgres loses its digest" fail \
 	'./scripts/images-are-digest-pinned.sh' \
-	"$(py 'edit("compose.yaml", "postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea", "postgres:16-alpine")')" \
+	"$(py 'edit("compose.yaml", "postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf", "postgres:16-alpine")')" \
 	"postgres:16-alpine is not pinned"
 
 run_case "images-are-digest-pinned: the installer names a digest compose does not run" fail \
@@ -6788,7 +6788,7 @@ run_case "keyryx-custody: install.sh writes an admin key" fail \
 
 run_case "keyryx-custody: keyryx is pinned back to v0.1.5" fail \
 	"$KCA" \
-	"$(py 'edit_all("compose.yaml", "keyryx:v0.2.0@sha256:ead031a117958ce34c9157937713c000a3d6a0cea86e0ce1d0bc05fce5270c38", "keyryx:v0.1.5@sha256:967dd49907d48edea9cb0af926ec9beae39de31909ced8149eff1546200d99e7")')" \
+	"$(py 'edit_all("compose.yaml", "keyryx:v0.2.1@sha256:33c95c1bcf01a4dc4867612ee1a8ef24d7f7fe6368a01749b7b5f084084db1bd", "keyryx:v0.1.5@sha256:967dd49907d48edea9cb0af926ec9beae39de31909ced8149eff1546200d99e7")')" \
 	"keyryx 0.2.0 is the first"
 
 run_case "keyryx-custody: heraldyx is pinned below 0.10.0" fail \
