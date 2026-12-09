@@ -243,7 +243,7 @@ if [ -z "$BLOCK" ]; then
 else
   grep -q 'chmod 0600' <<<"$BLOCK" || fail "the agent-tokens block does not set mode 0600 on the enrolment secret"
   grep -q 'sha256' <<<"$BLOCK" || fail "the agent-tokens block writes no SHA-256 digest of the enrolment secret"
-  grep -q 'VOUCHRYX_ALLOWED_AUDIENCES "\$AGENT_AUDIENCE"' <<<"$BLOCK" \
+  grep -q 'VOUCHRYX_ALLOWED_AUDIENCES "\$AGENT_AUDIENCE\(\$\|"\)' <<<"$BLOCK" \
     || fail "the agent-tokens block does not write the allowed audience from AGENT_AUDIENCE; vouchryx refuses a plain name at startup"
   grep -q 'AGENT_AUDIENCE="https://' <<<"$BLOCK" \
     || fail "the agent-tokens block names no https audience: tokenfuse 1.17.0 refuses an agent audience that is not an https URL"
@@ -254,7 +254,7 @@ else
   grep -q 'WARDRYX_AGENT_TOKEN_ISSUER' <<<"$BLOCK" \
     || fail "the agent-tokens block writes no WARDRYX_AGENT_TOKEN_ISSUER: wardryx would not verify the token (invariant 47)"
   for want in \
-      'identity_env_set WARDRYX_AGENT_TOKEN_ISSUER http://vouchryx:4310' \
+      'identity_env_set WARDRYX_AGENT_TOKEN_ISSUER "$VX_ISSUER"' \
       'identity_env_set WARDRYX_AGENT_TOKEN_AUDIENCES "$AGENT_AUDIENCE"' \
       'identity_env_set WARDRYX_AGENT_TOKEN_JWKS_URL http://vouchryx:4310/.well-known/jwks.json' \
       'identity_env_set WARDRYX_AGENT_TOKEN_REVOCATION_URL http://vouchryx:4310/v1/revocations'; do
@@ -628,6 +628,10 @@ if [ -z "$PROBE_BLOCK" ] || [ -z "$BLOCK" ]; then
 else
   printf '%s\n' "$PROBE_BLOCK" >"$scratch/k-probe.sh"
   printf '%s\n' "$BLOCK" >"$scratch/k-block.sh"
+  # Invariant 88: the doors' issuers are written from this site's vouchryx issuer, which the
+  # `# vouchryx-issuer:` block resolves; lifted here too, so the doors are judged as install.sh writes them.
+  sed -n '/^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh >"$scratch/k-vx.sh"
+  [ -s "$scratch/k-vx.sh" ] || fail "K. install.sh has no '# vouchryx-issuer:' block, so the doors' issuer was not measured"
   cat >"$scratch/k-stubs.sh" <<'STUBS'
 die()  { echo "DIE: $*"; exit 3; }
 note() { :; }
@@ -652,6 +656,9 @@ STUBS
   for bind in 192.168.1.10 0.0.0.0; do
     d="$(mktemp -d "$scratch/k.XXXXXX")"
     printf "GATEWAY_BIND='%s'\nRECORD_TRUST_DOMAIN='home.example'\n" "$bind" >"$d/.env"
+    # One box names an issuer of its own, the other keeps the default: the doors follow either.
+    case "$bind" in 192.168.1.10) iss=https://vouchryx.home.example ;; *) iss=http://vouchryx:4310 ;; esac
+    [ "$iss" = http://vouchryx:4310 ] || printf "VOUCHRYX_ISSUER='%s'\n" "$iss" >>"$d/.env"
     if out="$(env -u GATEWAY_BIND bash -c '
       set -euo pipefail
       STACK_DIR="$1"; MINT_ON=1; WITH_AGENT_TOKENS=""; WITH_DELEGATION=""; STATIC_KEY_IDS=""
@@ -660,10 +667,15 @@ STUBS
       . "$2/k-probe.sh"
       gateway_probe_resolve
       . "$2/k-block.sh"
+      . "$2/k-vx.sh"
       agent_tokens_resolve
+      vx_issuer_resolve
+      vx_issuer_apply
       agent_tokens_apply
       printf "URL=%s\nBROKER_URL=%s\nORIGINS=%s\n" "$(identity_env_get TOKENFUSE_DELEGATION_URL)" \
         "$(identity_env_get MCP_BROKER_DELEGATION_URL)" "$(identity_env_get WARDRYX_AGENT_TOKEN_DOOR_ORIGINS)"
+      printf "GW_ISS=%s\nWD_ISS=%s\nVX_ISS=%s\n" "$(identity_env_get TOKENFUSE_DELEGATION_ISSUER)" \
+        "$(identity_env_get WARDRYX_AGENT_TOKEN_ISSUER)" "$(identity_env_get VOUCHRYX_ISSUER)"
     ' _ "$d" "$scratch" 2>&1)"; then
       case "$bind" in 0.0.0.0) host=127.0.0.1 ;; *) host="$bind" ;; esac
       grep -qx "URL=http://$host:4100" <<<"$out" \
@@ -672,6 +684,10 @@ STUBS
         || fail "K. with GATEWAY_BIND=$bind in .env, the broker's delegation origin is $(printf '%s' "$out" | grep '^BROKER_URL=') and should be http://$host:4200"
       grep -q "http://$host:4100" <<<"$(printf '%s\n' "$out" | grep '^ORIGINS=')" \
         || fail "K. with GATEWAY_BIND=$bind in .env, wardryx's door origins do not name http://$host:4100"
+      for k in GW_ISS WD_ISS VX_ISS; do
+        grep -qx "$k=$iss" <<<"$out" \
+          || fail "K. with VOUCHRYX_ISSUER $iss, the agent-tokens block wrote $(printf '%s' "$out" | grep "^$k=") and every door must trust this site's issuer (invariant 88)"
+      done
     else
       fail "K. with GATEWAY_BIND=$bind in .env, the agent-tokens block did not run: $out"
     fi

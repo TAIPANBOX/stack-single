@@ -21,7 +21,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 : "${WORK:=$(mktemp -d)}"
 mkdir -p "$WORK"
 agent="agent://local/agents/operator"
-htu_token="http://vouchryx:4310/v1/token"
+# The DPoP htu is the site's issuer, not the address the proof is sent to (invariant 88):
+# a box with its own VOUCHRYX_ISSUER passes it as VX_ISSUER.
+htu_token="${VX_ISSUER:-http://vouchryx:4310}/v1/token"
 bad=0
 expect() { # NAME GOT WANT
   if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: got $2, want $3"; bad=$((bad + 1)); fi

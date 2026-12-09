@@ -73,6 +73,15 @@ if ! grep -q '^gen()' "$work/gen.sh"; then
   exit 1
 fi
 
+# This site's vouchryx issuer (CLAUDE.md invariant 88): the slice writes the gateway's issuer
+# from it and checks every door against it before anything starts, so the block is lifted too.
+sed -n '/^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh >"$work/vx.sh"
+if ! grep -q '^vx_issuer_resolve()' "$work/vx.sh"; then
+  echo "FAIL: install.sh has no '# vouchryx-issuer: begin' .. 'end' block, so the slice"
+  echo "      cannot resolve the issuer it writes and this gate measured NOTHING."
+  exit 1
+fi
+
 mkdir -p "$work/bin"
 # A stub docker that understands only the one shape the slice actually runs:
 # `docker run --rm --user 0:0 -v <host>:/out --entrypoint vouchryx-demo <image>
@@ -129,6 +138,11 @@ add_env_default() {
   grep -q "^${1}=" .env 2>/dev/null && return 0
   printf '%s=%s\n' "$1" "$2" >>.env
 }
+identity_env_set() {
+  { grep -v "^${1}=" .env || true; } >.env.tmp
+  printf "%s='%s'\n" "$1" "$2" >>.env.tmp
+  mv -f .env.tmp .env
+}
 # As the top of install.sh has it: the run's own bind (its default), the probe
 # worked out from it. $2 is the lifted gateway-probe block.
 GATEWAY_BIND="${GATEWAY_BIND:-127.0.0.1}"
@@ -143,6 +157,8 @@ if [ -s .env ] && [ -z "${NO_PRESOURCE:-}" ]; then
   # shellcheck disable=SC1091
   . ./.env
 fi
+. "$4"
+vx_issuer_resolve
 . "$1"
 EOF
 
@@ -152,7 +168,7 @@ cd "$sandbox" || exit 1
 : >.env
 
 run_once() {
-  PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh"
+  PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh" "$work/vx.sh"
 }
 
 if ! run_once >"$work/run1.log" 2>&1; then
@@ -207,7 +223,7 @@ sandbox3="$work/box3"
 mkdir -p "$sandbox3"
 cd "$sandbox3" || exit 1
 printf 'GATEWAY_BIND=192.168.1.10\n' >.env
-if ! env -u GATEWAY_BIND NO_PRESOURCE=1 PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh" >"$work/run3.log" 2>&1; then
+if ! env -u GATEWAY_BIND NO_PRESOURCE=1 PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh" "$work/vx.sh" >"$work/run3.log" 2>&1; then
   echo "FAIL: the delegation slice did not complete on a box whose .env names its bind:"
   sed 's/^/      /' "$work/run3.log"
   exit 1

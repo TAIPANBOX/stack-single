@@ -243,7 +243,11 @@ elif clash:
     no(f"{door} keeps its data in {dd}, which {', '.join(clash)} keeps too: two gateways would",
        "write one retained-reservation journal.")
 elif dd.startswith("/var/lib/stack/traces/"):
-    sub = dd[len("/var/lib/stack/traces/"):].rstrip("/")
+    # The door names its trace directory from OPENAI_DOOR_PROVIDER (invariant 90): every
+    # directory it can name must be made for it.
+    prov = "${OPENAI_DOOR_PROVIDER:-openai}"
+    subs = [dd.replace(prov, p)[len("/var/lib/stack/traces/"):].rstrip("/") for p in ("openai", "bedrock")] \
+        if prov in dd else [dd[len("/var/lib/stack/traces/"):].rstrip("/")]
     init = "\n".join(blocks.get("init-volumes", []))
     # 1.4.0 (invariant 49): the door's uid is the one compose.yaml gives it (`user:`), not a number written here.
     door_uid = None
@@ -254,9 +258,11 @@ elif dd.startswith("/var/lib/stack/traces/"):
             break
     if door_uid is None:
         no(f"{door} has no user: in compose.yaml, so nothing says which uid its traces are given to.")
-    elif not re.search(r"mkdir -p [^\n]*/vol/traces/" + re.escape(sub) + r"\b", init) or \
-       not re.search(r"chown (?:-R )?" + re.escape(door_uid) + r":[0-9]+ [^\n]*/vol/traces/" + re.escape(sub) + r"\b", init):
-        no(f"init-volumes does not make /vol/traces/{sub} and give it recursively to {door_uid}, the door's uid.")
+    else:
+        for sub in subs:
+            if not re.search(r"mkdir -p [^\n]*/vol/traces/" + re.escape(sub) + r"\b", init) or \
+               not re.search(r"chown (?:-R )?" + re.escape(door_uid) + r":[0-9]+ [^\n]*/vol/traces/" + re.escape(sub) + r"\b", init):
+                no(f"init-volumes does not make /vol/traces/{sub} and give it recursively to {door_uid}, the door's uid.")
 mounts = [v.lstrip("-").strip().strip('"').strip("'") for v in keyed(b, "volumes")]
 idm = [m for m in mounts if m.split(":")[1:2] == ["/etc/tokenfuse/identity"]]
 host = idm[0].split(":")[0] if idm else None
