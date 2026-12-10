@@ -1329,12 +1329,12 @@ run_case "identity-files: the gateway's client keys get an empty default" fail \
 
 run_case "identity-files: the gateway loses its identity map setting" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'edit("compose.yaml", "      TOKENFUSE_IDENTITY_MAP: ${GATEWAY_IDENTITY_MAP:-}\n", "")')" \
+	"$(py 'g = open("compose.yaml").read(); i = g.index("  tokenfuse-gateway:\n"); a = "      TOKENFUSE_IDENTITY_MAP: ${GATEWAY_IDENTITY_MAP:-}\n"; assert a in g[i:], "pattern not found in the gateway"; open("compose.yaml", "w").write(g[:i] + g[i:].replace(a, "", 1))')" \
 	"sets no TOKENFUSE_IDENTITY_MAP"
 
 run_case "identity-files: the map is mounted writable" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'edit("compose.yaml", "      - ./identity:/etc/tokenfuse/identity:ro\n", "      - ./identity:/etc/tokenfuse/identity\n")')" \
+	"$(py 'g = open("compose.yaml").read(); i = g.index("  tokenfuse-gateway:\n"); a = "      - ./identity:/etc/tokenfuse/identity:ro\n"; assert a in g[i:], "pattern not found in the gateway"; open("compose.yaml", "w").write(g[:i] + g[i:].replace(a, "      - ./identity:/etc/tokenfuse/identity\n", 1))')" \
 	"The gateway reads the map and must"
 
 run_case "identity-files: another service is handed the client keys" fail \
@@ -4516,7 +4516,7 @@ run_case "metered-doors-require-keys: TOKENFUSE_CLIENT_KEYS goes missing" fail \
 
 run_case "metered-doors-require-keys: a gateway's identity map is only warned about" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("compose.yaml", "      TOKENFUSE_IDENTITY_STRICT: enforce\n", "      TOKENFUSE_IDENTITY_STRICT: warn\n")')" \
+	"$(py 'g = open("compose.yaml").read(); i = g.index("  tokenfuse-gateway:\n"); a = "      TOKENFUSE_IDENTITY_STRICT: enforce\n"; assert a in g[i:], "pattern not found in the gateway"; open("compose.yaml", "w").write(g[:i] + g[i:].replace(a, "      TOKENFUSE_IDENTITY_STRICT: warn\n", 1))')" \
 	"TOKENFUSE_IDENTITY_STRICT: warn, not enforce"
 
 run_case "metered-doors-require-keys: the installer stops minting the agents' key" fail \
@@ -4546,12 +4546,12 @@ run_case "metered-doors-require-keys: the agent key file is readable by others" 
 
 run_case "metered-doors-require-keys: the closing report prints the agents' key" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "printf \x27      x-fuse-key       the secret in %s (it is not printed here)\\n\x27 \"$STACK_DIR/agent-key\"", "printf \x27      x-fuse-key       %s, the secret in %s\\n\x27 \"$(identity_env_get GATEWAY_AGENT_KEY)\" \"$STACK_DIR/agent-key\"")')" \
+	"$(py 'edit("install.sh", "printf \x27  agent://%s/agents/operator  %s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\"", "printf \x27  agent://%s/agents/operator  %s %s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\" \"$(identity_env_get GATEWAY_AGENT_KEY)\"")')" \
 	"a minted secret appears"
 
 run_case "metered-doors-require-keys: the closing report stops naming the agents' key file" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "(it is not printed here)\\n\x27 \"$STACK_DIR/agent-key\"", "(it is not printed here)\\n\x27 \".env\"")')" \
+	"$(py 'edit("install.sh", "printf \x27  agent://%s/agents/operator  %s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\"", "printf \x27  agent://%s/agents/operator  %s\\n\x27 \"$MINT_DOMAIN\" \".env\"")')" \
 	"does not name the agents' key file"
 
 run_case "metered-doors-require-keys: a map without keys is accepted" fail \
@@ -4561,7 +4561,7 @@ run_case "metered-doors-require-keys: a map without keys is accepted" fail \
 
 run_case "metered-doors-require-keys: the minted map binds a key id nobody minted" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "{\"key_id\": \"agents\", \"unit\": \"agents\"", "{\"key_id\": \"agent\", \"unit\": \"agents\"")')" \
+	"$(py 'edit("install.sh", "mint_key_entry agents agents \"agent://", "mint_key_entry agent agents \"agent://")')" \
 	"the pinned gateway image refused the pair the installer minted"
 
 run_case "metered-doors-require-keys: no gateway is left to judge" fail \
@@ -5680,7 +5680,7 @@ run_case "agent-tokens-are-wired: the agents key joins the list on the first run
 
 run_case "agent-tokens-are-wired: a re-run keeps the agents key the upgrade dropped" fail \
 	'./scripts/agent-tokens-are-wired.sh' \
-	"$(py 'edit("install.sh", "    agents|drills) case \" $STATIC_KEY_IDS_LIST \" in *\" $1 \"*) return 0 ;; *) return 1 ;; esac ;;", "    agents|drills) return 0 ;;")')" \
+	"$(py 'edit("install.sh", "    agents|drills|agent-*) case \" $STATIC_KEY_IDS_LIST \" in *\" $1 \"*) return 0 ;; *) return 1 ;; esac ;;", "    agents|drills|agent-*) return 0 ;;")')" \
 	"loses agents and drills, on both doors"
 
 run_case "agent-tokens-are-wired: the closing report stops saying which keys the run removed" fail \
