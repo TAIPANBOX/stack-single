@@ -7170,12 +7170,12 @@ run_case "vouchryx-peer: none prints a kept peer line nobody checked" fail \
 
 run_case "vouchryx-peer: vouchryx's own image never reads the staged files" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "vx_peer_parse_check \"$(compose_image vouchryx --profile delegation)\"\n", "")')" \
+	"$(py 'edit("install.sh", "vx_peer_parse_check \"$VX_PARSE_IMAGE\"\n", "")')" \
 	"vx_peer_parse_check, vx_peer_commit and vx_peer_check"
 
 run_case "vouchryx-peer: the staged files are put in place before vouchryx reads them" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "vx_peer_parse_check \"$(compose_image vouchryx --profile delegation)\"\nvx_peer_commit\n", "vx_peer_commit\nvx_peer_parse_check \"$(compose_image vouchryx --profile delegation)\"\n")')" \
+	"$(py 'edit("install.sh", "vx_peer_parse_check \"$VX_PARSE_IMAGE\"\nvx_peer_commit\n", "vx_peer_commit\nvx_peer_parse_check \"$VX_PARSE_IMAGE\"\n")')" \
 	"before vouchryx's own parser read them"
 
 run_case "vouchryx-peer: vouchryx's refusal of a staged file is read as a pass" fail \
@@ -7232,6 +7232,11 @@ run_case "vouchryx-peer: .env takes the peer before vouchryx read its files" fai
 	"$VXG" \
 	"$(py 'edit("install.sh", "vx_peer_apply() \u007b\n  local d=\"$STACK_DIR/delegation\" enrolled tmp\n  [ -n \"$VX_PEER\" ] || return 0\n", "vx_peer_apply() \u007b\n  local d=\"$STACK_DIR/delegation\" enrolled tmp\n  [ -n \"$VX_PEER\" ] || return 0\n  vx_env_set VOUCHRYX_PEER_ISSUER \"$VX_PEER\"\n")')" \
 	"ppupper: .env took the peer"
+
+run_case "vouchryx-peer: a peer with no vouchryx image skips vouchryx's own read" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  [ -n \"$img\" ] || die \"no vouchryx image", "  [ -n \"$img\" ] || return 0; die \"no vouchryx image")')" \
+	"ppnoimg:"
 
 run_case "vouchryx-peer: the peer check's comment is reworded (must pass)" pass \
 	"$VXG" \

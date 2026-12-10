@@ -683,6 +683,16 @@ if [ -z "$l_pap" ]; then fail "D. install.sh never calls vx_peer_apply, so a pee
 elif [ -z "$l_ata" ] || [ "$l_pap" -lt "$l_ata" ]; then fail "D. vx_peer_apply runs before agent_tokens_apply, which writes the enrolled agent it moves into the agents file"
 elif [ -z "$l_chk" ] || [ "$l_pap" -gt "$l_chk" ]; then fail "D. vx_peer_apply runs after the startup check, so the check judges a box the run has not finished"
 fi
+# With no vouchryx image resolved, a peer stops the run rather than skipping vouchryx's own read.
+if [ -n "${BLOCK:-}" ]; then
+  run ppnoimg "$BASE" 'vx_issuer_resolve && vx_issuer_apply && vx_env_set VOUCHRYX_AGENTS "'"$ENR"'" && vx_peer_apply && vx_peer_parse_check ""' \
+    AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="$SPEC" VOUCHRYX_PEER_BUDGET_USD=25
+  expect_die ppnoimg "a peer with no vouchryx image resolved to read its staged files" 'no vouchryx image'
+fi
+grep -qxF 'if [ "${DELEGATION_ON:-0}" = 1 ]; then VX_PARSE_IMAGE="$(compose_image vouchryx --profile delegation)"; fi' install.sh \
+  || fail "D. install.sh does not resolve vouchryx's own image (VX_PARSE_IMAGE) under the delegation profile for the read of a peer's staged files"
+grep -qxF 'vx_peer_parse_check "$VX_PARSE_IMAGE"' install.sh \
+  || fail "D. install.sh does not hand vx_peer_parse_check the vouchryx image it resolved (VX_PARSE_IMAGE)"
 # The peer's files are staged, read by vouchryx's own image, put in place, then checked: after the
 # images are pulled (3c) and before the first up.
 l_pull="$(line_of '^# ---- 3c\. the images, pulled')"

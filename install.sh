@@ -7106,8 +7106,11 @@ identity_door main
 identity_check "$IDENTITY_IMAGE"
 door_identity_check "$DOOR_IMAGE" "$DOOR_CHECK_IMAGE"
 # A peer site's staged files, read by vouchryx's own image before they are put in place, then the
-# peer check over what is in place (CLAUDE.md invariant 91).
-vx_peer_parse_check "$(compose_image vouchryx --profile delegation)"
+# peer check over what is in place (CLAUDE.md invariant 91). A peer needs agent tokens, which turn the
+# delegation profile on; with no image resolved, a peer stops the run in vx_peer_parse_check.
+VX_PARSE_IMAGE=""
+if [ "${DELEGATION_ON:-0}" = 1 ]; then VX_PARSE_IMAGE="$(compose_image vouchryx --profile delegation)"; fi
+vx_peer_parse_check "$VX_PARSE_IMAGE"
 vx_peer_commit
 vx_peer_check
 identity_apply

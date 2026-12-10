@@ -82,6 +82,7 @@ Feature: a peer site's agents come in only bound to that peer
     # -> gates-have-teeth.sh "vouchryx-peer: the staged files are put in place before vouchryx reads them"
     # -> gates-have-teeth.sh "vouchryx-peer: vouchryx's refusal of a staged file is read as a pass"
     # -> gates-have-teeth.sh "vouchryx-peer: vouchryx's refusal is printed with the digest in it"
+    # -> gates-have-teeth.sh "vouchryx-peer: a peer with no vouchryx image skips vouchryx's own read"
 
   Scenario: the running vouchryx is asked whether it took the files
     Given a vouchryx that refused a file it read again and kept the agents it held
