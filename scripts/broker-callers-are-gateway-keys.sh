@@ -127,7 +127,7 @@ run() {
     die() { printf "die: %s\n" "$*"; exit 1; }
     eval "$GEN"; eval "$IDB"; eval "$MINT"; eval "$TOK"; eval "$DRL"
     identity_door main
-    MINT_ON=1; MINT_DOMAIN=local; AGENT_TOKENS_ON=1; COSTCREW_CEILING_SET=0
+    MINT_ON=1; MINT_DOMAIN=local; AGENT_TOKENS_ON="${GATE_TOKENS:-1}"; COSTCREW_CEILING_SET=0
     STATIC_KEY_IDS_LIST="${GATE_STATIC:-}"; EXISTING_GATEWAY_IDS="${GATE_EXISTING_GW:-}"; EXISTING_MCP_IDS="${GATE_EXISTING_MCP:-}"
     REMOVED_STATIC_IDS=""
     mint_prepare
@@ -154,10 +154,16 @@ mk() { # [EXTRA]: a broker key entry the installer did not mint, appended to the
 }
 
 check_box() { # DIR LABEL
-  local d="$1" label="$2" bl gk gl id msecret gsecret
+  local d="$1" label="$2" bl gk gl
   bl="$(secret_in "$d" TOKENFUSE_MCP_AGENT_TOKENS_STATIC_KEYS)"
   gk="$(secret_in "$d" GATEWAY_CLIENT_KEYS)"
   gl="$(secret_in "$d" TOKENFUSE_AGENT_TOKENS_STATIC_KEYS)"
+  # With agent tokens off there is no static list: the broker admits every key of TOKENFUSE_MCP_KEYS, and
+  # tokenfuse v1.30.0's broker refuses each one the gateway's map does not bind (key_has_no_unit_binding).
+  if [ "${3:-}" = off ]; then
+    bl="$(sed -n "s/^TOKENFUSE_MCP_KEYS='\{0,1\}\(.*\)/\1/p" "$d/.env" | tail -1 | sed "s/'\$//" | tr ',' '\n' | sed 's/.*://' | paste -sd, -)"
+    gl="$bl"
+  fi
   if [ -z "$bl" ]; then
     fail "$label: the broker's static list is empty, so this gate measured NOTHING about the broker's callers"
     return 0
@@ -182,9 +188,13 @@ for e in (mm.group(1) if mm else "").split(","):
     sec, _, kid = e.rpartition(":")
     broker[kid] = sec
 listed = set(gl.split(","))
+drm = re.search(r'^MINT_DRILLS_BROKER_AGENTS="([^"]*)"', open("install.sh").read(), re.M)
+if drm is None:
+    print(f"FAIL: {label}: install.sh has no MINT_DRILLS_BROKER_AGENTS, so the drills' key at the broker was judged against NOTHING")
+    sys.exit(1)
 narrow = {
     "stack-single": ["agent://local.invalid/install-check"],
-    "drills-broker": re.search(r'^MINT_DRILLS_BROKER_AGENTS="([^"]*)"', open("install.sh").read(), re.M).group(1).split(),
+    "drills-broker": drm.group(1).split(),
 }
 bad = 0
 def no(msg):
@@ -232,6 +242,25 @@ else
     cmp -s "$d/env.after.sorted" "$d/env.before.sorted" || fail "C. a second run changed .env (a re-run must change nothing it does not have to)"
     cmp -s "$d/map.seen" "$d/map.before" || fail "C. a second run built a different identity map, which restarts the gateway for nothing"
   fi
+fi
+
+# B1. the installer's own check of the broker names its agent: from tokenfuse v1.30.0 a call under a key the map binds
+# that names no agent is refused agent_id_missing, tools/list included.
+MS="$(awk '/^  mcp_status\(\) \{/,/^  \}$/' install.sh)"
+if [ -z "$MS" ]; then
+  fail "B1. install.sh defines no mcp_status, so the installer's tools/list check was judged against NOTHING"
+elif ! grep -qF 'x-fuse-agent-id: agent://local.invalid/install-check' <<<"$MS"; then
+  fail "B1. the installer's tools/list names no agent (x-fuse-agent-id), so a broker that holds its key to the map refuses it agent_id_missing"
+fi
+
+# B2. agent tokens off: the broker still admits its static keys and, from tokenfuse v1.30.0, holds each to the
+# gateway's map, so each is bound there (and held by the gateway, which section 3e requires of a bound key).
+d="$(mk)"
+out="$(run "$d" GATE_TOKENS=0)"
+if ! grep -qx 'APPLIED' <<<"$out"; then
+  fail "B2. a minted box with agent tokens off was not prepared: $(grep '^die' <<<"$out" | head -1)"
+else
+  check_box "$d" "B2 (agent tokens off)" off
 fi
 
 # D. a broker key this installer did not mint, on a minted box

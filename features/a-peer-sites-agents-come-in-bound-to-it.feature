@@ -133,3 +133,11 @@ Feature: a peer site's agents come in only bound to that peer
     # -> gates-have-teeth.sh "vouchryx-peer: a kept key set copy that is not the recorded one is taken"
     # -> gates-have-teeth.sh "vouchryx-peer: the check takes a key set copy that is not the recorded one"
     # -> gates-have-teeth.sh "vouchryx-peer: .env takes the peer before vouchryx read its files"
+
+  Scenario: a peer site with no agents is a valid state of vouchryx, not a failed reload
+    Given an agents file of no agents, which vouchryx v0.11.0 reads as a grant that refuses every agent
+    When the installer or status asks vouchryx what it took
+    Then it reads vouchryx's own words for that state, bounded in time, and does not call it a failed reload
+    # -> gates-have-teeth.sh "vouchryx-peer: an agents file of no agents reads as a failed reload"
+    # -> gates-have-teeth.sh "vouchryx-peer: the registry read has no time bound"
+    # -> gates-have-teeth.sh "vouchryx-peer: the parse check counts agents itself again"

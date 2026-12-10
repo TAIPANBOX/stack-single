@@ -1041,7 +1041,7 @@ run_case "typed-data-mode: no volume is mounted where the training log lives" fa
 
 run_case "typed-data-mode: compose still pins a typryx older than the pin" fail \
 	'./scripts/typed-data-mode.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/typryx:v0.6.1@sha256:77fc8d0f826bb840043c45ea3eb9f1dba1f73c1925c48502b942b2d491009239}", "ghcr.io/taipanbox/typryx:v0.2.0}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}", "ghcr.io/taipanbox/typryx:v0.2.0}")')" \
 	"compose.yaml pins typryx v0.2.0"
 
 run_case "typed-data-mode: a request setting is not passed to typryx" fail \
@@ -1056,12 +1056,12 @@ run_case "typed-risk-signal: the proxy misses a request setting typryx has" fail
 
 run_case "typed-data-mode: components.json keeps the old typryx pin" fail \
 	'./scripts/typed-data-mode.sh' \
-	"$(py 'edit("components.json", "ghcr.io/taipanbox/typryx:v0.6.1", "ghcr.io/taipanbox/typryx:v0.2.0")')" \
+	"$(py 'edit("components.json", "ghcr.io/taipanbox/typryx:v0.7.0", "ghcr.io/taipanbox/typryx:v0.2.0")')" \
 	"components.json names typryx:v0.2.0"
 
 run_case "typed-data-mode: the README names a typryx tag compose does not pin" fail \
 	'./scripts/typed-data-mode.sh' \
-	"$(py 'edit("README.md", "this launcher pins typryx v0.6.1, so it is there", "this launcher pins ghcr.io/taipanbox/typryx:v0.2.0, so it is there")')" \
+	"$(py 'edit("README.md", "this launcher pins typryx v0.7.0, so it is there", "this launcher pins ghcr.io/taipanbox/typryx:v0.2.0, so it is there")')" \
 	"README.md names typryx:v0.2.0"
 
 # ---- run-budget-ceiling (invariant 20): tokenfuse 1.5.0's ceiling is OFF unless
@@ -2304,7 +2304,7 @@ open("README.md", "w").write(s.replace("when_absent: hold", "when_absent_gone: h
 
 run_case "typed-risk-signal: typryx is pinned before the proxy existed" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/typryx:v0.6.1@sha256:77fc8d0f826bb840043c45ea3eb9f1dba1f73c1925c48502b942b2d491009239}", "ghcr.io/taipanbox/typryx:v0.3.0}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}", "ghcr.io/taipanbox/typryx:v0.3.0}")')" \
 	"the proxy (wardryx-proxy) does not exist before it"
 
 run_case "typed-risk-signal: wardryx is pinned before it read signals" fail \
@@ -2960,7 +2960,7 @@ edit("compose.yaml", "      typryx:\n        condition: service_started", "     
 run_case "typed-data-mode: compose names no typryx image to read a pin from" fail \
 	'./scripts/typed-data-mode.sh' \
 	"$(py 's = open("compose.yaml").read()
-a = "image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.6.1@sha256:77fc8d0f826bb840043c45ea3eb9f1dba1f73c1925c48502b942b2d491009239}"
+a = "image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}"
 assert s.count(a) == 2, "expected the typryx service and the risk-signal proxy to name the image"
 open("compose.yaml", "w").write(s.replace(a, "image: ${TYPRYX_IMAGE:-registry.invalid/typryx}"))')" \
 	"names no ghcr.io/taipanbox/typryx"
@@ -5397,12 +5397,12 @@ run_case "bus-names: the heraldyx pin goes back before the keyryx source" fail \
 # ---- images-are-digest-pinned and images-are-verified (CLAUDE.md invariant 44) --
 run_case "images-are-digest-pinned: a published image loses its digest" fail \
 	'./scripts/images-are-digest-pinned.sh' \
-	"$(py 'edit("compose.yaml", "trailryx-node:v1.7.0@sha256:a9b7ef893e422c18dd463cd9a54756ebfbff9d3f35ac592bbee8c59fc4d0105b}", "trailryx-node:v1.7.0}")')" \
-	"trailryx-node:v1.7.0 is not pinned"
+	"$(py 'edit("compose.yaml", "trailryx-node:v1.8.0@sha256:e4b4306d5fb2576e3227313b9bc374f377fc7cae4ccadb966b6530dbff31e8b4}", "trailryx-node:v1.8.0}")')" \
+	"trailryx-node:v1.8.0 is not pinned"
 
 run_case "images-are-digest-pinned: a digest is cut short" fail \
 	'./scripts/images-are-digest-pinned.sh' \
-	"$(py 'edit("compose.yaml", "trailryx-node:v1.7.0@sha256:a9b7ef893e422c18dd463cd9a54756ebfbff9d3f35ac592bbee8c59fc4d0105b}", "trailryx-node:v1.7.0@sha256:ab305ac6a65444e08090b56d6f666498b56d560f7351c96a8a84137ece9e6d3}")')" \
+	"$(py 'edit("compose.yaml", "trailryx-node:v1.8.0@sha256:e4b4306d5fb2576e3227313b9bc374f377fc7cae4ccadb966b6530dbff31e8b4}", "trailryx-node:v1.8.0@sha256:ab305ac6a65444e08090b56d6f666498b56d560f7351c96a8a84137ece9e6d3}")')" \
 	"is not pinned by a full sha256 digest"
 
 run_case "images-are-digest-pinned: the third-party postgres loses its digest" fail \
@@ -7315,6 +7315,79 @@ run_case "costcrew-reads-spend: the console reads the OpenAI folder as Bedrock's
 	"$(py 'edit("compose.yaml", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-bedrock\n", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-openai\n")')" \
 	"COSTCREW_FOCUS_DIR_BEDROCK is"
 
+run_case "broker-callers: with agent tokens off the broker's keys are left out of the map" fail \
+	"$BCK" \
+	"$(py 'edit("install.sh", "  for bid in $(broker_static_ids); do\n    bbind=\"$(broker_caller_binding \"$bid\")\"\n    if [ -z \"$bbind\" ] && broker_caller_covered", "  for bid in $([ \"${AGENT_TOKENS_ON:-0}\" = 1 ] && broker_static_ids); do\n    bbind=\"$(broker_caller_binding \"$bid\")\"\n    if [ -z \"$bbind\" ] && broker_caller_covered")')" \
+	"B2 (agent tokens off)"
+
+run_case "broker-callers: mcp_status names no agent" fail \
+	"$BCK" \
+	"$(py 'edit("install.sh", "\"x-fuse-agent-id: agent://local.invalid/install-check\"$", "\"x-fuse-trace: none\"$")')" \
+	"tools/list names no agent (x-fuse-agent-id)"
+
+# ---- CLAUDE.md invariant 93: a rate on every key, a budget on every unit ----------------------------
+KUB='./scripts/keys-and-units-are-bounded.sh'
+
+run_case "keys-and-units: the gateway loses its per-key rate" fail \
+	"$KUB" \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_KEY_RPS: ${KEY_RPS:-2}\n", "")')" \
+	"sets no TOKENFUSE_KEY_RPS"
+
+run_case "keys-and-units: the OpenAI door's calls in flight are unbounded" fail \
+	"$KUB" \
+	"$(py 'door("      TOKENFUSE_KEY_CONCURRENCY: ${KEY_CONCURRENCY:-8}\n", "")')" \
+	"sets no TOKENFUSE_KEY_CONCURRENCY"
+
+run_case "keys-and-units: the default rate becomes 200 a second" fail \
+	"$KUB" \
+	"$(py 'edit_all("compose.yaml", "${KEY_RPS:-2}", "${KEY_RPS:-200}")')" \
+	"not \${KEY_RPS:-2}"
+
+run_case "keys-and-units: a rate of 0 is taken" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", " && [[ \"$2\" =~ [1-9] ]] && awk -v v=\"$2\" \u0027BEGIN", " && awk -v v=\"$2\" \u0027BEGIN"); edit("install.sh", "exit !(v > 0 && v <= 1000000)", "exit !(v >= 0 && v <= 1000000)")')" \
+	"KEY_RPS=0 was taken"
+
+run_case "keys-and-units: a refused rate is printed" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "Its value is not printed. Nothing was installed.\"\n      KEY_LIMITS_SET=", "It was: $v. Nothing was installed.\"\n      KEY_LIMITS_SET=")')" \
+	"printed the value it was given"
+
+run_case "keys-and-units: UNIT_BUDGETS may name unit peer" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "    [ \"$u\" != peer ] ||", "    true ||")')" \
+	"without pointing at VOUCHRYX_PEER_BUDGET_USD"
+
+run_case "keys-and-units: a unit budget of 0 is taken" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", " && [[ \"$v\" =~ [1-9] ]]; }", "; }")')" \
+	"UNIT_BUDGETS=agents=0 was taken"
+
+run_case "keys-and-units: mint_resolve does not check UNIT_BUDGETS" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "  mint_budgets_resolve\n", "")')" \
+	"never calls mint_budgets_resolve"
+
+run_case "keys-and-units: a limit given is not kept for the next run" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "  [ -n \"$KEY_LIMITS_SET\" ] || return 0\n  tmp=\"$(mktemp)\"", "  return 0\n  tmp=\"$(mktemp)\"")')" \
+	"did not keep"
+
+run_case "keys-and-units: the agents' unit is minted with no budget" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "\"$(unit_budget_of console)\" \"$(unit_budget_of agents)\"", "\"$(unit_budget_of console)\" \"0\"")')" \
+	"unit agents carries no monthly budget above 0"
+
+run_case "keys-and-units: UNIT_BUDGETS is ignored by the mint" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "  list=\"${UNIT_BUDGETS:-}\"\n", "  list=\"\"\n")')" \
+	"carries 100, not 7.25"
+
+run_case "keys-and-units: the README forgets who chooses the run id" fail \
+	"$KUB" \
+	"$(py 'edit("README.md", "The run id stays the caller", "The run id is the caller")')" \
+	"run id stays the caller"
+
 # ---- CLAUDE.md invariant 92: a key speaks for one agent ------------------------------------------
 AKG='./scripts/a-key-speaks-for-one-agent.sh'
 
@@ -7413,6 +7486,61 @@ run_case "a-key-speaks: the installer tells an operator to bind a key to every a
 	"$(py 'edit("install.sh", "bound in your identity map to agent://$td/agents/operator, the agent whose", "bound in your identity map to agent://$td/agents/*, the agents whose")')" \
 	"tells an operator to bind"
 
+run_case "a-key-speaks: none is taken inside a list of names" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "      [ \"$n\" != none ] \\\n        || die", "      true \\\n        || die")')" \
+	"none-in-list"
+
+run_case "a-key-speaks: a line break in AGENT_NAMES is taken" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    *$\u0027\\n\u0027*|*$\u0027\\r\u0027*) die \"$from holds a line break", "    NONE_NEVER) die \"$from holds a line break")')" \
+	"newline"
+
+run_case "a-key-speaks: more than 64 agents are taken" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "[ \"$count\" -le 64 ] || die \"$from names", "[ \"$count\" -le 64000 ] || die \"$from names")')" \
+	"sixty-five"
+
+run_case "a-key-speaks: two named agents may hold one secret" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "      *\" $s \"*) die \"two of the client keys in .env", "      *\" $s zz \"*) die \"two of the client keys in .env")')" \
+	"one secret held by two named agents"
+
+run_case "a-key-speaks: agent-keys as a link is followed" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "  [ ! -L \"$dir\" ] || die", "  true || die")')" \
+	"agent-keys as a link was followed"
+
+run_case "a-key-speaks: a directory where a key file goes is taken" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    [ ! -d \"$dir/$n\" ] || die", "    true || die")')" \
+	"as a directory was taken"
+
+run_case "a-key-speaks: the trust domain may be ungranted.invalid" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "[ \"$td\" != ungranted.invalid ] \\\n    || die", "true \\\n    || die"); edit("install.sh", "[ \"$td\" != mockryx.local ] && [ \"$td\" != ungranted.invalid ]", "[ \"$td\" != mockryx.local ]")')" \
+	"ungranted.invalid was taken"
+
+run_case "a-key-speaks: the closing report does not say a key is not admitted" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "[ \"${AGENT_TOKENS_ON:-0}\" = 1 ] || return 0\n  if static_keep_ok", "return 0\n  if static_keep_ok")')" \
+	"not admitted"
+
+run_case "a-key-speaks: status checks no named agent key file" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "readable by its owner alone\" \"agent_named_keys_ok\"", "readable by its owner alone\" \"true\"")')" \
+	"agent_named_keys_ok"
+
+run_case "a-key-speaks: agent_named_keys_ok passes any file" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    [ -n \"$s\" ] && [ -f \"$f\" ] && [ ! -L \"$f\" ] && [ \"$(stat -c %a \"$f\")\" = 600 ] && [ \"$(cat \"$f\")\" = \"$s\" ] || return 1", "    true")')" \
+	"agent_named_keys_ok on"
+
+run_case "a-key-speaks: the README's drills-broker entry is a pattern again" fail \
+	"$AKG" \
+	"$(py 'edit("README.md", "\"agent://ungranted.invalid/rehearsal/no-grant\"]}", "\"agent://mockryx.local/*\"]}")')" \
+	"does not name agent://ungranted.invalid"
+
 run_case "a-key-speaks: the comment above the drills' ids is reworded (must pass)" pass \
 	"$AKG" \
 	"$(py 'edit("install.sh", "#   agents  the operator\u0027s own agent, bound to exactly", "#   agents  the operator\u0027s own agent, bound only to")')"
@@ -7441,13 +7569,28 @@ run_case "vouchryx-peer: the registry check reads the files with another image" 
 
 run_case "vouchryx-peer: vouchryx's own read is given a network" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  out=\"$(docker run --rm --network none --read-only", "  out=\"$(docker run --rm --read-only")')" \
+	"$(py 'edit("install.sh", "  out=\"$($to docker run --rm --network none --read-only", "  out=\"$($to docker run --rm --read-only")')" \
 	"without '--network none'"
 
 run_case "vouchryx-peer: vouchryx's own read listens where it could stay up" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "      -e VOUCHRYX_ADDR=127.0.0.1:65536 \\\n", "      -e VOUCHRYX_ADDR=127.0.0.1:0 \\\n")')" \
 	"VOUCHRYX_ADDR=127.0.0.1:65536"
+
+run_case "vouchryx-peer: an agents file of no agents reads as a failed reload" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    grep -qF 'enrols no agent, so the client_credentials grant refuses every agent' <<<\"$2\"", "    false")')" \
+	"rrzero"
+
+run_case "vouchryx-peer: the registry read has no time bound" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  out=\"$($to docker run --rm --network none --read-only", "  out=\"$(docker run --rm --network none --read-only")')" \
+	"no time bound"
+
+run_case "vouchryx-peer: the parse check counts agents itself again" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  vx_registry_says \"$want\" \"$out\" && return 0", "  grep -qF \"client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)\" <<<\"$out\" && return 0")')" \
+	"vx_peer_parse_check does not read"
 
 echo
 if [ -n "$(git status --porcelain)" ]; then

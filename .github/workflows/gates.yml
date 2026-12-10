@@ -205,6 +205,8 @@ jobs:
         run: ./scripts/bedrock-door.sh
       - name: a gateway key the installer mints speaks for one agent (invariant 92)
         run: ./scripts/a-key-speaks-for-one-agent.sh
+      - name: a rate on every key and a budget on every unit (invariant 93)
+        run: ./scripts/keys-and-units-are-bounded.sh
 
       # Last, because it mutates tracked files and restores them. It needs a
       # clean tree and says so plainly, so it also reports any earlier step

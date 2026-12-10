@@ -67,3 +67,24 @@ Feature: a gateway key speaks for one agent
     # -> gates-have-teeth.sh "a-key-speaks: the MCP broker is not handed the gateway's map"
     # -> gates-have-teeth.sh "a-key-speaks: the MCP broker does not mount the map"
     # -> gates-have-teeth.sh "a-key-speaks: a new map leaves the MCP broker on the old one"
+
+  Scenario: refusals that keep a named agent's key honest
+    Given AGENT_NAMES or what an earlier run kept holds none inside a list, a line break, more than 64 names, one secret twice, a link or a directory in place of agent-keys, or the domain of the refused drill
+    When the installer runs
+    Then it stops before anything is installed and never prints the value
+    # -> gates-have-teeth.sh "a-key-speaks: none is taken inside a list of names"
+    # -> gates-have-teeth.sh "a-key-speaks: a line break in AGENT_NAMES is taken"
+    # -> gates-have-teeth.sh "a-key-speaks: more than 64 agents are taken"
+    # -> gates-have-teeth.sh "a-key-speaks: two named agents may hold one secret"
+    # -> gates-have-teeth.sh "a-key-speaks: agent-keys as a link is followed"
+    # -> gates-have-teeth.sh "a-key-speaks: a directory where a key file goes is taken"
+    # -> gates-have-teeth.sh "a-key-speaks: the trust domain may be ungranted.invalid"
+
+  Scenario: the closing report and status say what a named key can do
+    Given agent tokens on, with named agents
+    When the installer ends or status runs
+    Then each key is marked admitted or not admitted by STATIC_KEY_IDS, the report says a gateway key does not open the broker, and status reads the key files
+    # -> gates-have-teeth.sh "a-key-speaks: the closing report does not say a key is not admitted"
+    # -> gates-have-teeth.sh "a-key-speaks: status checks no named agent key file"
+    # -> gates-have-teeth.sh "a-key-speaks: agent_named_keys_ok passes any file"
+    # -> gates-have-teeth.sh "a-key-speaks: the README's drills-broker entry is a pattern again"
