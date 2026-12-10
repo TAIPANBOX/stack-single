@@ -1068,6 +1068,84 @@ jobs:
           grep -q 'does not carry a signature from this repository' "$RUNNER_TEMP/piped-bad.log" || { echo "::error::a bad bundle was not refused by cosign"; exit 1; }
           if command -v docker >/dev/null && grep -q . <<<"$(sudo docker ps -q)"; then echo "::error::a container is running after a refusal"; exit 1; fi
 
+  # CLAUDE.md invariant 91 on a real box: this site takes a peer site's agents. The peer's key set is
+  # one the runner makes; the run proves vouchryx itself took the registry and the key set (the
+  # installer's own read with vouchryx's image, then its log), that an upper-case local id is refused
+  # before anything changes, and that a changed agents list reaches the running vouchryx, which is not
+  # recreated for it, so a removed agent is gone.
+  peer:
+    name: install (peer)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OWN: https://vouchryx.site-a.test
+      PEER: https://vouchryx.site-b.test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: the peer site's public key set
+        run: |
+          d="$RUNNER_TEMP/peer"
+          mkdir -p "$d"
+          openssl ecparam -name prime256v1 -genkey -noout -out "$d/k.pem"
+          openssl ec -in "$d/k.pem" -pubout -outform DER -out "$d/pub.der" 2>/dev/null
+          python3 - "$d/pub.der" >"$d/jwks.json" <<'PY'
+          import base64, json, sys
+          raw = open(sys.argv[1], "rb").read()[-65:]
+          b = lambda x: base64.urlsafe_b64encode(x).rstrip(b"=").decode()
+          print(json.dumps({"keys": [{"kty": "EC", "crv": "P-256", "x": b(raw[1:33]), "y": b(raw[33:]), "kid": "site-b-1", "alg": "ES256", "use": "sig"}]}))
+          PY
+          rm -f "$d/k.pem"
+          echo "PEER_IN=$d" >>"$GITHUB_ENV"
+      - name: first install, taking two of the peer's agents
+        run: |
+          sudo env STACK_DIR=/opt/agent-stack VOUCHRYX_ISSUER="$OWN" VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$PEER_IN/jwks.json" \
+            VOUCHRYX_PEER_AGENTS="agent://peer.local/forge-bot=agent://site-b.test/agents/forge-bot,agent://peer.local/two=agent://site-b.test/agents/two" \
+            VOUCHRYX_PEER_BUDGET_USD=25 ./install.sh 2>&1 | tee "$RUNNER_TEMP/peer-1.log"
+          grep -q "every check passed" "$RUNNER_TEMP/peer-1.log" || { echo "::error::the first install with a peer did not pass every check"; exit 1; }
+          grep -q "ok    vouchryx took the agents file and the peer's key set" "$RUNNER_TEMP/peer-1.log" \
+            || { echo "::error::the install did not check that vouchryx took the agents file"; exit 1; }
+          cd /opt/agent-stack
+          sudo docker compose logs --no-log-prefix vouchryx >"$RUNNER_TEMP/vx-1.log" 2>&1
+          grep -q 'client_credentials grant is open: 3 agent(s) enrolled, 1 workload issuer(s)' "$RUNNER_TEMP/vx-1.log" \
+            || { echo "::error::vouchryx does not enrol this site's agent and the peer's two with one workload issuer"; cat "$RUNNER_TEMP/vx-1.log"; exit 1; }
+          sudo cat identity/identity.json | python3 -c 'import json,sys; u=[x for x in json.load(sys.stdin)["units"] if x["id"] == "peer"]; sys.exit(0 if u and u[0].get("budget_usd_month") == 25 else 1)' \
+            || { echo "::error::the minted identity map gives unit peer no budget of 25"; exit 1; }
+      - name: an upper-case local id is refused before anything changes
+        run: |
+          cd /opt/agent-stack
+          before="$(sudo sha256sum .env delegation/agents delegation/peer.jwks.json)"
+          set +e
+          sudo env STACK_DIR=/opt/agent-stack VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$PEER_IN/jwks.json" \
+            VOUCHRYX_PEER_AGENTS="agent://peer.local/Forge-Bot=agent://site-b.test/agents/forge-bot" "$GITHUB_WORKSPACE/install.sh" >"$RUNNER_TEMP/peer-upper.log" 2>&1
+          rc=$?
+          set -e
+          [ "$rc" -ne 0 ] || { echo "::error::an upper-case local id was accepted"; exit 1; }
+          grep -q 'lower-case' "$RUNNER_TEMP/peer-upper.log" || { echo "::error::the refusal does not say lower case"; cat "$RUNNER_TEMP/peer-upper.log"; exit 1; }
+          [ "$before" = "$(sudo sha256sum .env delegation/agents delegation/peer.jwks.json)" ] || { echo "::error::a refused run changed .env or the peer's files"; exit 1; }
+      - name: a changed agents list reaches the running vouchryx, and the removed agent is gone
+        run: |
+          sudo env STACK_DIR=/opt/agent-stack VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$PEER_IN/jwks.json" \
+            VOUCHRYX_PEER_AGENTS="agent://peer.local/forge-new=agent://site-b.test/agents/forge-new" ./install.sh 2>&1 | tee "$RUNNER_TEMP/peer-2.log"
+          grep -q "every check passed" "$RUNNER_TEMP/peer-2.log" || { echo "::error::the run that changed the agents list did not pass every check"; exit 1; }
+          cd /opt/agent-stack
+          sudo docker compose logs --no-log-prefix vouchryx >"$RUNNER_TEMP/vx-2.log" 2>&1
+          grep -q 'the enrolled agents changed in /etc/vouchryx/agents, now 2 agent(s)' "$RUNNER_TEMP/vx-2.log" \
+            || { echo "::error::the running vouchryx did not take the new agents file"; cat "$RUNNER_TEMP/vx-2.log"; exit 1; }
+          if grep -q 'was not reloaded' "$RUNNER_TEMP/vx-2.log"; then echo "::error::vouchryx refused a file it read again"; exit 1; fi
+          if sudo grep -q 'forge-bot' delegation/agents; then echo "::error::the removed agent is still in the agents file"; exit 1; fi
+      - name: a re-run that names nothing keeps the peer, and status reads it
+        run: |
+          sudo env STACK_DIR=/opt/agent-stack ./install.sh 2>&1 | tee "$RUNNER_TEMP/peer-3.log"
+          grep -q "every check passed" "$RUNNER_TEMP/peer-3.log" || { echo "::error::the re-run did not pass every check"; exit 1; }
+          sudo grep -qx "VOUCHRYX_PEER_AGENTS='agent://peer.local/forge-new=agent://site-b.test/agents/forge-new'" /opt/agent-stack/.env \
+            || { echo "::error::the re-run did not keep the peer agents"; exit 1; }
+          sudo env STACK_DIR=/opt/agent-stack ./install.sh status
+      - name: state on failure
+        if: failure()
+        run: |
+          cd /opt/agent-stack 2>/dev/null && sudo docker compose ps -a || true
+          cd /opt/agent-stack 2>/dev/null && sudo docker compose logs --tail=60 vouchryx || true
+
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

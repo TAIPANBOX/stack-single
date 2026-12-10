@@ -317,10 +317,23 @@ agent://peer.$TD/two|peer|local|workload:$PEER#agent://forge.example/agents/two"
   { printf '{"keys":[{"kty":"EC","x":"'; head -c 70000 /dev/zero | tr '\0' 'A'; printf '"}]}\n'; } >"$J/big.json"
   printf '{"keys":[{"kty":"EC","x":"a\001b"}]}\n' >"$J/bin.json"
   mkdir -p "$J/dir.json"
+  printf '{"keys":[{"kty":"EC","crv":"P-256","x":"a","y":"b"}]}\n' >"$J/nokid.json"
+  printf '{"keys":[{"kty":"EC","x":"a","y":"b","kid":"k1"},{"kty":"EC","x":"c","y":"d"}]}\n' >"$J/onekid.json"
+  printf '{"keys":[{"kty":"","kid":"k1"}]}\n' >"$J/nokty.json"
+  printf '{"keys":[{"kty":"EC","x":"a","y":"b","kid":"k1","\\u0064":"secret-scalar"}]}\n' >"$J/esc.json"
+  printf '{"keys":[{"kty":"EC","crv":"P-256","x":"WbbaSStuffItIsPublicOnlyAAAAAAAAAAAAAAAAAAA","y":"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0","kid":"forge-2","alg":"ES256"}]}\n' >"$J/good2.json"
+  # Identity maps an operator gives (CLAUDE.md invariant 91, a peer unit's budget).
+  M="$scratch/maps"
+  mkdir -p "$M"
+  printf '{"units": [{"id": "agents"}, {"id": "peer", "name": "the peer", "budget_usd_month": 40}], "keys": []}\n' >"$M/withpeer.json"
+  printf '{"units": [{"id": "agents"}], "keys": [{"key_id": "peer", "unit": "agents", "agents": ["agent://x/*"]}]}\n' >"$M/nopeer.json"
+  printf '{"units": [{"id": "peer", "budget_usd_month": 0}]}\n' >"$M/zero.json"
+  printf '{"units": [{"id": "peer", "name": "no budget"}]}\n' >"$M/nobudget.json"
+  printf '{"units": [{"id": "agents", "budget_usd_month": 5}, {"id": "peer"}]}\n' >"$M/other.json"
   BASE="RECORD_TRUST_DOMAIN='$TD'"$'\n'"VOUCHRYX_ISSUER='$OWN'"$'\n'
   # agent_tokens_apply writes the enrolled line on every run with agent tokens on; the peer's
   # apply runs after it and moves that line into the agents file.
-  RP='vx_issuer_resolve && vx_issuer_apply && vx_env_set VOUCHRYX_AGENTS "'"$ENR"'" && vx_peer_apply'
+  RP='vx_issuer_resolve && vx_issuer_apply && vx_env_set VOUCHRYX_AGENTS "'"$ENR"'" && vx_peer_apply && vx_peer_commit'
   afile() { cat "$scratch/box-$1/delegation/agents" 2>/dev/null; }
   noecho() { grep -qF -- "$2" <<<"$(out "$1")" && fail "D. $1: the refused value was printed back"; }
   untouched() {
@@ -331,7 +344,7 @@ agent://peer.$TD/two|peer|local|workload:$PEER#agent://forge.example/agents/two"
 
   # A peer, its key set and two agents: the workload line, the agents file and the audience.
   run pgood "$BASE" "$RP && vx_doors_issuer_check && printf 'AUD=%s\n' \"\$VX_PEER_AUDIENCE\"" AGENT_TOKENS_ON=1 \
-    VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="$SPEC"
+    VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="$SPEC" VOUCHRYX_PEER_BUDGET_USD=25
   expect_ok pgood "a peer with its key set and two agents, beside an issuer of this site's own"
   grep -qx "VOUCHRYX_PEER_ISSUER='$PEER'" <<<"$(envf pgood)" || fail "D. pgood: the peer issuer was not kept in .env"
   grep -qxF "VOUCHRYX_PEER_AGENTS='$SPEC'" <<<"$(envf pgood)" || fail "D. pgood: the peer agents were not kept in .env"
@@ -346,6 +359,7 @@ agent://peer.$TD/two|peer|local|workload:$PEER#agent://forge.example/agents/two"
   esac
   cmp -s "$J/good.json" "$scratch/box-pgood/delegation/peer.jwks.json" || fail "D. pgood: the peer's key set was not copied into ./delegation"
   [ "$(grep -c '^0:0 ' "$scratch/box-pgood/.chown" 2>/dev/null)" = 2 ] || fail "D. pgood: the agents file and the key set copy are not both given to root"
+  grep -qx "VOUCHRYX_PEER_BUDGET_USD='25'" <<<"$(envf pgood)" || fail "D. pgood: the peer unit's budget was not kept in .env, so the minted map gives the peer's agents no budget"
   grep -qx "AUD=$PEER" <<<"$(out pgood)" || fail "D. pgood: the peer's issuer is not an audience agents here may ask for (the two sites name each other)"
   # A re-run that names nothing keeps every byte.
   run prerun "@pgood" "$RP && vx_doors_issuer_check" AGENT_TOKENS_ON=1
@@ -357,6 +371,7 @@ agent://peer.$TD/two|peer|local|workload:$PEER#agent://forge.example/agents/two"
   expect_ok pnoagents "a peer with no agents named"
   [ "$(afile pnoagents)" = "$ENR" ] || fail "D. pnoagents: the agents file is not this site's agent alone"
   grep -q '^VOUCHRYX_PEER_AGENTS=' <<<"$(envf pnoagents)" && fail "D. pnoagents: an empty peer-agents line was written"
+  grep -q '^VOUCHRYX_PEER_BUDGET_USD=' <<<"$(envf pnoagents)" && fail "D. pnoagents: a peer budget line was written for no agents"
   # The peer audience of invariant 88 naming the same peer is one peer.
   run paudsame "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_AUDIENCE="$PEER" VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json"
   expect_ok paudsame "VOUCHRYX_PEER_AUDIENCE and VOUCHRYX_PEER_ISSUER naming one peer"
@@ -376,32 +391,39 @@ agent://peer.$TD/two|peer|local|workload:$PEER#agent://forge.example/agents/two"
   # A peer kept, its key set copy gone: the re-run stops rather than trusting a peer by no key.
   PRE='rm -f delegation/peer.jwks.json' run pkeptgone "@pgood" "$RP" AGENT_TOKENS_ON=1
   expect_die pkeptgone "a kept peer whose key set copy is gone" 'VOUCHRYX_PEER_JWKS_FILE'
+  # A peer kept, its key set copy replaced by another (valid) set: it may be another site's keys.
+  PRE="rm -f delegation/peer.jwks.json && cp '$J/good2.json' delegation/peer.jwks.json" run pkeptswap "@pgood" "$RP" AGENT_TOKENS_ON=1
+  expect_die pkeptswap "a kept peer whose key set copy is not the one recorded with it" 'VOUCHRYX_PEER_JWKS_SHA256'
+  grep -q "^VOUCHRYX_PEER_JWKS_SHA256='[0-9a-f]\{64\}'$" <<<"$(envf pgood)" || fail "D. pgood: .env does not record the key set copy's digest"
 
   # Refused before anything is written, the value never printed.
   run pdefault "RECORD_TRUST_DOMAIN='$TD'"$'\n' "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json"
   expect_die pdefault "a peer beside the default issuer" 'issuer of its own'; untouched pdefault
-  run pself "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$OWN/" VOUCHRYX_PEER_JWKS_FILE="$J/good.json"
+  run pself "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$OWN" VOUCHRYX_PEER_JWKS_FILE="$J/good.json"
   expect_die pself "a peer that is this site's own issuer" "this site's own"; untouched pself
   run pshared "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$DEFAULT" VOUCHRYX_PEER_JWKS_FILE="$J/good.json"
   expect_die pshared "a peer that is the default issuer" 'every site of this estate starts with'; untouched pshared
   i=0
   for bad in "$PEER|x" "$PEER#frag" "$PEER'" "$PEER\"" "$PEER"$'\n'"VOUCHRYX_AGENTS=x" "$PEER,https://evil.example" \
-      'ftp://vouchryx.cloud.example' 'https://Vouchryx.Cloud.example' 'https://u:p@vouchryx.cloud.example' "$PEER?a=1" "$PEER/\$(id)"; do
+      'ftp://vouchryx.cloud.example' 'https://Vouchryx.Cloud.example' 'https://u:p@vouchryx.cloud.example' "$PEER?a=1" "$PEER/\$(id)" \
+      "$PEER/%zz" "$PEER/" "$PEER/a+b" "$PEER/a%2Fb" 'https://[::1]:4310'; do
     i=$((i + 1))
     run "pbad$i" "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$bad" VOUCHRYX_PEER_JWKS_FILE="$J/good.json"
     expect_die "pbad$i" "the malformed peer issuer '$bad'" 'VOUCHRYX_PEER_ISSUER'; noecho "pbad$i" "$bad"; untouched "pbad$i"
   done
   run pnojwks "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER"
   expect_die pnojwks "a peer with no key set" 'needs VOUCHRYX_PEER_JWKS_FILE'; untouched pnojwks
-  for k in junk nokeys empty private sym big bin dir missing; do
+  for k in junk nokeys empty private sym big bin dir missing nokid onekid nokty esc; do
     case "$k" in
       junk) why='not one JSON object' ;; nokeys) why='no "keys" list' ;; empty) why='holds no key' ;;
+      nokid|onekid|nokty) why='no kty or no kid' ;; esc) why='escape' ;;
       private|sym) why='private or symmetric' ;; big) why='64 KiB' ;; bin) why='not text' ;; *) why='not a readable regular file' ;;
     esac
     run "pj$k" "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/$k.json"
     expect_die "pj$k" "a peer key set that is $k" "$why"; untouched "pj$k"
   done
   noecho pjprivate 'secret-scalar'
+  noecho pjesc 'secret-scalar'
   run pjalone "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_JWKS_FILE="$J/good.json"
   expect_die pjalone "a key set with no peer" 'needs VOUCHRYX_PEER_ISSUER'
   run paalone "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_AGENTS="$SPEC"
@@ -434,15 +456,79 @@ agent://peer.$TD/two|peer|local|workload:$PEER#agent://forge.example/agents/two"
   pa pa10 "agent://peer.$TD/x=$S1,agent://peer.$TD/x=agent://forge.example/agents/b" "local id an earlier entry names"
   pa pa11 "agent://peer.$TD/x=$S1,agent://peer.$TD/y=$S1" "peer subject an earlier entry binds"
   pa pa12 ',, ,' "names no pair"
-  pa pa13 "agent://peer.$TD/=$S1" "a name of letters"
-  pa pa14 "agent://peer.$TD/x y=$S1" "a name of letters"
+  pa pa13 "agent://peer.$TD/=$S1" "a name of lower-case letters"
+  pa pa14 "agent://peer.$TD/x y=$S1" "a name of lower-case letters"
   pa pa15 "agent://peer.$TD/x=agent://Forge.example/agents/a" "is not an agent id"
+  pa pa16 "agent://peer.$TD/Forge-Bot=$S1" "lower-case"
+  pa pa17 "agent://peer.$TD/x=agent://forge.example/agents/Two" "is not an agent id"
+  # vouchryx enrols no agent id with an upper-case letter, and the local id is in this site's trust domain.
+  run ptdupper "RECORD_TRUST_DOMAIN='Home.example'"$'\n'"VOUCHRYX_ISSUER='$OWN'"$'\n' "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER" \
+    VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="agent://peer.Home.example/x=$S1" VOUCHRYX_PEER_BUDGET_USD=25
+  expect_die ptdupper "peer agents under an upper-case trust domain" 'RECORD_TRUST_DOMAIN'; untouched ptdupper
+
+  # The peer's key set rotated, the same peer named and no agents: the kept list stays, the new set is in.
+  run prot "@pgood" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good2.json"
+  expect_ok prot "the peer's key set rotated with the same peer and no agents named"
+  [ "$(afile prot)" = "$WANT_FILE" ] || fail "D. prot: rotating the peer's key set dropped its agents: $(afile prot | tr '\n' ';')"
+  grep -qxF "VOUCHRYX_PEER_AGENTS='$SPEC'" <<<"$(envf prot)" || fail "D. prot: rotating the peer's key set forgot VOUCHRYX_PEER_AGENTS"
+  cmp -s "$J/good2.json" "$scratch/box-prot/delegation/peer.jwks.json" || fail "D. prot: the rotated key set was not copied in"
+  # The empty list only by its word.
+  run pagnone "@pgood" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS=none
+  expect_ok pagnone "VOUCHRYX_PEER_AGENTS=none with the peer named"
+  [ "$(afile pagnone)" = "$ENR" ] || fail "D. pagnone: VOUCHRYX_PEER_AGENTS=none left a peer agent in the agents file"
+  grep -q '^VOUCHRYX_PEER_AGENTS=\|^VOUCHRYX_PEER_BUDGET_USD=' <<<"$(envf pagnone)" && fail "D. pagnone: VOUCHRYX_PEER_AGENTS=none left the agents or their budget in .env"
+  # Another peer over a kept list: the kept agents are the old peer's subjects, so the run says which.
+  run pmove "@pgood" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER='https://vouchryx.third.example' VOUCHRYX_PEER_JWKS_FILE="$J/good.json"
+  expect_die pmove "another peer named over a kept agents list" 'VOUCHRYX_PEER_AGENTS'
+  # A hub that names a peer and VOUCHRYX_PEER_AUDIENCE=none: a contradiction, refused.
+  run paudnone "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_AUDIENCE=none VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json"
+  expect_die paudnone "VOUCHRYX_PEER_AUDIENCE=none beside a peer" 'VOUCHRYX_PEER_AUDIENCE=none'; untouched paudnone
+  run paudnonekept "@pgood" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_AUDIENCE=none
+  expect_die paudnonekept "VOUCHRYX_PEER_AUDIENCE=none beside a kept peer" 'VOUCHRYX_PEER_AUDIENCE=none'
+  # The peer unit's budget: required with peer agents, a positive figure, on a box whose map the installer mints.
+  run pnobudget "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="$SPEC"
+  expect_die pnobudget "peer agents with no unit budget" 'which is not set'; untouched pnobudget
+  i=0
+  for b in 0 0.00 -1 abc 1.234 1e3 "25'" " 25"; do
+    i=$((i + 1))
+    run "pbudget$i" "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json" \
+      VOUCHRYX_PEER_AGENTS="$SPEC" VOUCHRYX_PEER_BUDGET_USD="$b"
+    expect_die "pbudget$i" "the peer budget '$b'" 'VOUCHRYX_PEER_BUDGET_USD'; untouched "pbudget$i"
+  done
+  run pbudgetalone "$BASE" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_BUDGET_USD=25
+  expect_die pbudgetalone "a peer budget with no peer agents" 'no peer agents'; untouched pbudgetalone
+  # A box whose map is the operator's: the map carries unit peer with a budget, and no budget variable.
+  run pmapok "$BASE" "$RP" AGENT_TOKENS_ON=1 MINT_ON=0 IDENTITY_MAP_FILE="$M/withpeer.json" VOUCHRYX_PEER_ISSUER="$PEER" \
+    VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="$SPEC"
+  expect_ok pmapok "an operator's map with unit peer and a budget"
+  grep -q '^VOUCHRYX_PEER_BUDGET_USD=' <<<"$(envf pmapok)" && fail "D. pmapok: a budget line was written beside the operator's own map"
+  for m in nopeer zero nobudget other; do
+    run "pmap$m" "$BASE" "$RP" AGENT_TOKENS_ON=1 MINT_ON=0 IDENTITY_MAP_FILE="$M/$m.json" VOUCHRYX_PEER_ISSUER="$PEER" \
+      VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="$SPEC"
+    expect_die "pmap$m" "an operator's map ($m) with no unit peer budget" 'unit peer'; untouched "pmap$m"
+  done
+  PRE="mkdir -p identity && cp '$M/nopeer.json' identity/identity.json" run pmapkept "$BASE" "$RP" AGENT_TOKENS_ON=1 MINT_ON=0 \
+    VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="$SPEC"
+  expect_die pmapkept "the kept operator map with no unit peer budget" 'unit peer'; untouched pmapkept
+  run pmapvar "$BASE" "$RP" AGENT_TOKENS_ON=1 MINT_ON=0 IDENTITY_MAP_FILE="$M/withpeer.json" VOUCHRYX_PEER_ISSUER="$PEER" \
+    VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="$SPEC" VOUCHRYX_PEER_BUDGET_USD=25
+  expect_die pmapvar "a budget variable beside the operator's own map" 'your identity map'; untouched pmapvar
+  # none over a kept peer line nobody checked: the note prints no unchecked value.
+  PRE="sed 's#^VOUCHRYX_PEER_ISSUER=.*#VOUCHRYX_PEER_ISSUER=\x27https://x.example/\x1b[31mred\x27#' .env >e && cat e >.env && rm e" \
+    run pnoneodd "@pgood" "$RP" AGENT_TOKENS_ON=1 VOUCHRYX_PEER_ISSUER=none
+  expect_ok pnoneodd "VOUCHRYX_PEER_ISSUER=none over a hand-edited peer line"
+  grep -q $'\x1b' <<<"$(out pnoneodd)" && fail "D. pnoneodd: the note printed the unchecked .env value, escape bytes and all"
   PRE="sed 's#^VOUCHRYX_PEER_AGENTS=.*#VOUCHRYX_PEER_AGENTS=\x27agent://peer.$TD/x=nope\x27#' .env >e && cat e >.env && rm e" \
     run pakept "@pgood" "$RP" AGENT_TOKENS_ON=1
   expect_die pakept "malformed peer agents kept in .env" 'VOUCHRYX_PEER_AGENTS'
 
   # The check at start and in status, on what an earlier run left, tampered.
-  chk() { PRE="$2" run "$1" "@pgood" vx_doors_issuer_check; expect_die "$1" "$3" "$4"; PRE="$2" run "$1-status" "@pgood" vx_peer_check; expect_die "$1-status" "$3 (status)" "$4"; }
+  chk() {
+    PRE="$2" run "$1" "@pgood" vx_peer_check; expect_die "$1" "$3" "$4"
+    PRE="$2" run "$1-status" "@pgood" "vx_check 'peer settings' vx_peer_check"
+    grep -q '^   FAIL  peer settings$' <<<"$(out "$1-status")" || fail "D. $1-status: status did not print FAIL for $3"
+    grep -q "^          .*$4" <<<"$(out "$1-status")" || fail "D. $1-status: status printed no reason under its FAIL for $3 (wanted '$4')"
+  }
   run chkpeerok "@pgood" vx_peer_check
   expect_ok chkpeerok "the check over the box a good run left"
   chk chkextra "chmod u+w delegation/agents && printf '%s\n' 'agent://peer.$TD/evil|peer|local|workload:https://evil.example#agent://evil.example/a' >>delegation/agents" \
@@ -455,11 +541,51 @@ agent://peer.$TD/two|peer|local|workload:$PEER#agent://forge.example/agents/two"
   chk chkwl "sed 's#|$OWN|#|https://vouchryx.third.example|#' .env >e && cat e >.env && rm e" \
     "a workload line whose audience is not this site's issuer" 'VOUCHRYX_WORKLOAD_ISSUERS'
   chk chkjgone "rm -f delegation/peer.jwks.json" "a peer whose key set copy is gone" 'key set'
+  chk chkjswap "rm -f delegation/peer.jwks.json && cp '$J/good2.json' delegation/peer.jwks.json" "a key set copy that is not the recorded one" 'not the one recorded'
+  chk chkdig "grep -v '^VOUCHRYX_PEER_JWKS_SHA256=' .env >e && cat e >.env && rm e" "a peer with no key set digest recorded" 'not the one recorded'
   chk chkjpriv "rm -f delegation/peer.jwks.json && cp '$J/private.json' delegation/peer.jwks.json" "a key set copy with a private member" 'private or symmetric'
   chk chktwice "printf '%s\n' \"VOUCHRYX_PEER_ISSUER='https://vouchryx.third.example'\" >>.env" "two VOUCHRYX_PEER_ISSUER lines" 'more than once'
   chk chktrusted "printf '%s\n' \"VOUCHRYX_TRUSTED_ISSUERS='$PEER|x|/etc/vouchryx/idp.jwks.json'\" >>.env" \
     "a peer that is also a trusted issuer" 'VOUCHRYX_TRUSTED_ISSUERS'
   chk chkorphan "grep -v '^VOUCHRYX_PEER_ISSUER=' .env >e && cat e >.env && rm e" "a workload line and an agents file with no peer" 'no VOUCHRYX_PEER_ISSUER'
+  chk chkupper "chmod u+w delegation/agents && sed 's#peer.$TD/two#peer.$TD/Two#' delegation/agents >a && cat a >delegation/agents && rm a" \
+    "an agents file with an upper-case local id" 'agents file'
+
+  # The running vouchryx took what the files say (vx_reload_ok), read from its log: a fake compose
+  # that prints a log fixture. vouchryx says a refused re-read once and keeps what it held, so the
+  # last word about each file is the state in force.
+  printf '#!/bin/sh\ncat "$FAKELOG"\n' >"$scratch/fakedc"
+  chmod +x "$scratch/fakedc"
+  L="$scratch/logs"
+  mkdir -p "$L"
+  START='vouchryx: the client_credentials grant is open: 3 agent(s) enrolled, 1 workload issuer(s)
+vouchryx: re-reading 2 watched file(s) every 30s and on SIGHUP
+vouchryx: version v0.10.0, listening on :4310, issuing as x, trusting 0 issuer(s), ttl 5m0s'
+  AGBAD='vouchryx: VOUCHRYX_AGENTS_FILE was not reloaded, the agents already enrolled stay enrolled: no'
+  AGOK='vouchryx: VOUCHRYX_AGENTS_FILE: the enrolled agents changed in /etc/vouchryx/agents, now 3 agent(s)'
+  KSBAD="vouchryx: VOUCHRYX_WORKLOAD_ISSUERS: the key set of $PEER was not reloaded, the keys already held stay in force: no kid"
+  KSOK="vouchryx: VOUCHRYX_WORKLOAD_ISSUERS: the key set file of $PEER at /etc/vouchryx/peer.jwks.json is usable again"
+  printf '%s\n' "$START" >"$L/good"
+  printf '%s\n' "${START/3 agent/2 agent}" >"$L/count"
+  printf '%s\n' "$START" "$AGBAD" >"$L/agbad"
+  printf '%s\n' "$START" "$AGBAD" "$AGOK" >"$L/agback"
+  printf '%s\n' "$START" "$AGOK" "$AGBAD" >"$L/agworse"
+  printf '%s\n' "$START" "${AGOK/now 3/now 4}" >"$L/agcount"
+  printf '%s\n' "$START" "$KSBAD" >"$L/ksbad"
+  printf '%s\n' "$START" "$KSBAD" "$KSOK" >"$L/ksback"
+  printf '%s\n' "$START" "$AGBAD" "$KSBAD" "$START" >"$L/restart"
+  : >"$L/empty"
+  rl() { run "$1" "@pgood" vx_reload_ok DC="$scratch/fakedc" FAKELOG="$L/$2"; }
+  for c in good agback ksback restart; do
+    rl "rl$c" "$c"
+    [ "$(rc "rl$c")" = 0 ] || fail "D. rl$c: the reload check failed on a vouchryx that took its files ($c): $(out "rl$c" | head -1)"
+  done
+  for c in count agbad agworse agcount ksbad empty; do
+    rl "rl$c" "$c"
+    [ "$(rc "rl$c")" != 0 ] || fail "D. rl$c: the reload check passed on a vouchryx that holds what its files do not say ($c)"
+  done
+  run rlnopeer "$BASE" vx_reload_ok DC="$scratch/fakedc" FAKELOG="$L/empty"
+  [ "$(rc rlnopeer)" = 0 ] || fail "D. rlnopeer: the reload check failed on a box with no peer, whose vouchryx reads no agents file"
 fi
 
 # ---- D, continued: compose and the installer's order for the receiving side (invariant 91) -----
@@ -517,6 +643,38 @@ sys.exit(1 if problems else 0)
 PY
   fi
 fi
+# ---- D, vouchryx's own parser over the files a run stages (CLAUDE.md invariant 91) ---------------
+# The shell rules above are a copy of vouchryx's grammar, and a copy drifts. So the pinned vouchryx
+# image reads what vx_peer_apply staged, in a throwaway container with no network, before anything is
+# put in place: a file vouchryx would refuse never reaches the running one. Needs Docker; CI has it.
+VXIMG="$(awk '/^  vouchryx:$/{s=1;next} s&&/^  [^ ]/{s=0} s&&/^    image: /{print;exit}' compose.yaml | sed -E 's/.*:-([^}]*)\}.*/\1/')"
+if [ -z "${BLOCK:-}" ]; then :
+elif ! docker info >/dev/null 2>&1; then
+  fail "D. no Docker here, so vouchryx's own parser never read the files a run stages: this gate measured NOTHING of that (CI runs it)"
+elif [ -z "$VXIMG" ]; then
+  fail "D. compose.yaml names no vouchryx image, so this gate measured NOTHING with vouchryx's own parser"
+else
+  DK=(HOME="$HOME")
+  [ -z "${DOCKER_HOST:-}" ] || DK+=(DOCKER_HOST="$DOCKER_HOST")
+  PPA='vx_issuer_resolve && vx_issuer_apply && vx_env_set VOUCHRYX_AGENTS "'"$ENR"'" && vx_peer_apply'
+  PPC=' && vx_peer_parse_check "'"$VXIMG"'"'
+  pp() { # NAME TAMPER: stage, run TAMPER over the staged files, then vouchryx's own parser
+    run "$1" "$BASE" "$PPA && cd \"\$STACK_DIR/delegation\" && { $2; } && cd - >/dev/null$PPC" AGENT_TOKENS_ON=1 "${DK[@]}" \
+      VOUCHRYX_PEER_ISSUER="$PEER" VOUCHRYX_PEER_JWKS_FILE="$J/good.json" VOUCHRYX_PEER_AGENTS="$SPEC" VOUCHRYX_PEER_BUDGET_USD=25
+  }
+  pp ppgood ':'
+  expect_ok ppgood "vouchryx's own parser over the files a good run stages"
+  pp ppupper "chmod u+w agents.next && sed 's#peer.$TD/two#peer.$TD/Two#' agents.next >a && cat a >agents.next && rm a"
+  expect_die ppupper "a staged agents file vouchryx refuses (an upper-case local id)" 'vouchryx itself'
+  noecho ppupper "$(printf 'a%.0s' $(seq 1 64))"
+  [ -e "$scratch/box-ppupper/delegation/agents" ] && fail "D. ppupper: a staged agents file vouchryx refused was still put in place"
+  grep -qE '^VOUCHRYX_(PEER_ISSUER|WORKLOAD_ISSUERS|AGENTS_FILE|PEER_JWKS_SHA256)=' "$scratch/box-ppupper/.env" \
+    && fail "D. ppupper: .env took the peer although vouchryx refused its files, so .env and the files disagree"
+  pp ppkid "chmod u+w peer.jwks.next && cat '$J/nokid.json' >peer.jwks.next"
+  expect_die ppkid "a staged key set vouchryx refuses (a key with no kid)" 'vouchryx itself'
+  pp ppurl "chmod u+w agents.next && sed 's#workload:$PEER#workload:$PEER/%zz#' agents.next >a && cat a >agents.next && rm a"
+  expect_die ppurl "a staged workload issuer vouchryx cannot parse ('%zz')" 'vouchryx itself'
+fi
 for c in "VX_PEER_JWKS_PATH='/etc/vouchryx/peer.jwks.json'" "VX_AGENTS_PATH='/etc/vouchryx/agents'"; do
   grep -qxF "$c" install.sh || fail "D. install.sh does not carry $c, the path inside the ./delegation mount this gate checks"
 done
@@ -525,10 +683,28 @@ if [ -z "$l_pap" ]; then fail "D. install.sh never calls vx_peer_apply, so a pee
 elif [ -z "$l_ata" ] || [ "$l_pap" -lt "$l_ata" ]; then fail "D. vx_peer_apply runs before agent_tokens_apply, which writes the enrolled agent it moves into the agents file"
 elif [ -z "$l_chk" ] || [ "$l_pap" -gt "$l_chk" ]; then fail "D. vx_peer_apply runs after the startup check, so the check judges a box the run has not finished"
 fi
-grep -qE '^[[:space:]]+vx_peer_check$' <<<"$(sed -n '/^vx_doors_issuer_check() {$/,/^}$/p' install.sh)" \
-  || fail "D. vx_doors_issuer_check does not call vx_peer_check: a peer vouchryx would refuse is not stopped before the start"
-grep -qE '^[[:space:]]*check "[^"]*" "vx_peer_check"$' <<<"$(sed -n '/^stack_checks() {$/,/^# ---- status: /p' install.sh)" \
-  || fail "D. stack_checks has no check that runs vx_peer_check, so status says nothing of a peer vouchryx would refuse"
+# The peer's files are staged, read by vouchryx's own image, put in place, then checked: after the
+# images are pulled (3c) and before the first up.
+l_pull="$(line_of '^# ---- 3c\. the images, pulled')"
+l_ppc="$(line_of '^vx_peer_parse_check ')"
+l_pcm="$(line_of '^vx_peer_commit$')"
+l_pck="$(line_of '^vx_peer_check$')"
+if [ -z "$l_ppc" ] || [ -z "$l_pcm" ] || [ -z "$l_pck" ]; then
+  fail "D. install.sh does not call vx_peer_parse_check, vx_peer_commit and vx_peer_check: the peer's files reach vouchryx unread by vouchryx's own parser"
+elif [ -z "$l_pull" ] || [ "$l_ppc" -lt "$l_pull" ]; then fail "D. vx_peer_parse_check runs before section 3c pulls vouchryx's image"
+elif [ "$l_pcm" -lt "$l_ppc" ]; then fail "D. vx_peer_commit puts the peer's files in place before vouchryx's own parser read them"
+elif [ "$l_pck" -lt "$l_pcm" ]; then fail "D. vx_peer_check runs before vx_peer_commit, so it judges the files of the last run"
+elif [ -z "$l_up" ] || [ "$l_pck" -gt "$l_up" ]; then fail "D. the peer's files are checked after the first 'up -d'"
+fi
+SC="$(sed -n '/^stack_checks() {$/,/^# ---- status: /p' install.sh)"
+grep -qE '^[[:space:]]*vx_check "[^"]*" vx_peer_check$' <<<"$SC" \
+  || fail "D. stack_checks has no vx_check that runs vx_peer_check, so status says nothing (or no reason) of a peer vouchryx would refuse"
+grep -qE '^[[:space:]]*install_only check "[^"]*" "vx_hup"$' <<<"$SC" \
+  || fail "D. stack_checks does not make vouchryx read its files again before the reload check (install only)"
+grep -qE '^[[:space:]]*check_log "[^"]*" "vx_reload_ok"$' <<<"$SC" \
+  || fail "D. stack_checks has no check that vouchryx took the agents file and the peer's key set, so a refused re-read keeps the old registry while every check is green"
+grep -qE '^[[:space:]]*\[ -z "\$\{VX_PEER_BUDGET:-\}" \] \|\| printf .*"id": "peer".*"budget_usd_month": %s.* "\$VX_PEER_BUDGET"$' <<<"$(sed -n '/^mint_prepare() {$/,/^}$/p' install.sh)" \
+  || fail "D. the identity map this installer mints gives unit peer no budget_usd_month from VOUCHRYX_PEER_BUDGET_USD, so a peer's agents spend here with no unit limit"
 l_rb="$(line_of '^# vouchryx-read: begin$')"
 l_sc="$(line_of '^stack_checks\(\) \{$')"
 { [ -n "$l_rb" ] && [ -n "$l_sc" ] && [ "$l_rb" -lt "$l_sc" ]; } \

@@ -7006,12 +7006,12 @@ run_case "vouchryx-peer: a local id outside the peer namespace is enrolled" fail
 run_case "vouchryx-peer: one peer subject is bound twice" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "    case \"$subs\" in *\" $sub \"*) echo", "    case \"$subs\" in *\" never \"*) echo")')" \
-	"pa11: the peer agents"
+	"pa11:"
 
 run_case "vouchryx-peer: a key set with a private member is copied in" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "  if [[ \"$flat\" =~ \\\"(d|p|q|dp|dq|qi|k|oth)\\\": ]]; then\n", "  if false; then\n")')" \
-	"pjprivate: a peer key set that is private was not refused"
+	"pjprivate:"
 
 run_case "vouchryx-peer: an empty key set is trusted" fail \
 	"$VXG" \
@@ -7020,12 +7020,12 @@ run_case "vouchryx-peer: an empty key set is trusted" fail \
 
 run_case "vouchryx-peer: the agents file is left writable by others" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "      && chmod 0444 \"$tmp\" && chown 0:0 \"$tmp\" && mv -f \"$tmp\" \"$d/agents\"", "      && chmod 0666 \"$tmp\" && chown 0:0 \"$tmp\" && mv -f \"$tmp\" \"$d/agents\"")')" \
+	"$(py 'edit("install.sh", "      && chmod 0444 \"$tmp\" && chown 0:0 \"$tmp\" && mv -f \"$tmp\" \"$d/agents.next\"", "      && chmod 0666 \"$tmp\" && chown 0:0 \"$tmp\" && mv -f \"$tmp\" \"$d/agents.next\"")')" \
 	"the agents file is not 0444"
 
 run_case "vouchryx-peer: VOUCHRYX_AGENTS stays beside the agents file" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  vx_env_forget VOUCHRYX_AGENTS\n  note \"vouchryx: takes tokens", "  note \"vouchryx: takes tokens")')" \
+	"$(py 'edit("install.sh", "  vx_env_forget VOUCHRYX_AGENTS\n  { mv -f", "  { mv -f")')" \
 	"VOUCHRYX_AGENTS is still in .env beside"
 
 run_case "vouchryx-peer: the check no longer reads the peer's lines in the agents file" fail \
@@ -7035,13 +7035,13 @@ run_case "vouchryx-peer: the check no longer reads the peer's lines in the agent
 
 run_case "vouchryx-peer: the check at start is never asked about the peer" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  # A peer site\x27s settings are ones vouchryx takes (CLAUDE.md invariant 91).\n  vx_peer_check\n", "")')" \
-	"vx_doors_issuer_check does not call vx_peer_check"
+	"$(py 'edit("install.sh", "vx_peer_commit\nvx_peer_check\n", "vx_peer_commit\n")')" \
+	"vx_peer_parse_check, vx_peer_commit and vx_peer_check"
 
 run_case "vouchryx-peer: status says nothing of the peer" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  check \"vouchryx\x27s peer settings are ones it takes\" \"vx_peer_check\"\n", "")')" \
-	"stack_checks has no check that runs vx_peer_check"
+	"$(py 'edit("install.sh", "  vx_check \"vouchryx\x27s peer settings are the ones this installer writes\" vx_peer_check\n", "")')" \
+	"stack_checks has no vx_check that runs vx_peer_check"
 
 run_case "vouchryx-peer: compose loses the agents file" fail \
 	"$VXG" \
@@ -7080,18 +7080,158 @@ run_case "vouchryx-peer: a refused agents list is printed back" fail \
 
 run_case "vouchryx-peer: a re-run drops the kept agents" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "      VX_PEER_SPEC=\"$(vx_env_get VOUCHRYX_PEER_AGENTS)\"\n", "      VX_PEER_SPEC=\"\"\n")')" \
+	"$(py 'edit("install.sh", "      VX_PEER_SPEC=\"$kspec\"\n      VX_PEER_JWKS_SRC=", "      VX_PEER_SPEC=\"\"\n      VX_PEER_JWKS_SRC=")')" \
 	"prerun: a re-run that names nothing changed"
 
 run_case "vouchryx-peer: none leaves the agents file behind" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "    rm -f \"$d/agents\" \"$d/peer.jwks.json\" ||", "    rm -f \"$d/peer.jwks.json\" ||")')" \
+	"$(py 'edit("install.sh", "    rm -f \"$d/agents\" \"$d/peer.jwks.json\" \"$d/agents.next\"", "    rm -f \"$d/peer.jwks.json\" \"$d/agents.next\"")')" \
 	"pnone: VOUCHRYX_PEER_ISSUER=none left the agents file"
 
 run_case "vouchryx-peer: the peer is written before this site's agent is enrolled" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "vx_issuer_apply\nagent_tokens_apply\nvx_peer_apply\n", "vx_issuer_apply\nvx_peer_apply\nagent_tokens_apply\n")')" \
 	"vx_peer_apply runs before agent_tokens_apply"
+
+run_case "vouchryx-peer: an upper-case local id is enrolled" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  local namere=\u0027^[a-z0-9._-]+$\u0027", "  local namere=\u0027^[A-Za-z0-9._-]+$\u0027")')" \
+	"pa16:"
+
+run_case "vouchryx-peer: peer agents are enrolled under an upper-case trust domain" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  [[ \"$td\" =~ ^[a-z0-9.-]+$ ]] \\\n    || { echo \"cannot be enrolled", "  true \\\n    || { echo \"cannot be enrolled")')" \
+	"ptdupper:"
+
+run_case "vouchryx-peer: an upper-case peer subject is bound" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  local idre=\u0027^agent://[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[a-z0-9._-]+(/[a-z0-9._-]+)*$\u0027", "  local idre=\u0027^agent://[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$\u0027")')" \
+	"pa17:"
+
+run_case "vouchryx-peer: a key with no kid is copied in" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  if [ \"$nset\" -ne \"$nkty\" ] || [ \"$nkid\" -lt \"$nkty\" ]; then", "  if false; then")')" \
+	"pjnokid:"
+
+run_case "vouchryx-peer: a key set with an escaped member is copied in" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    *\u0027\\u\u0027*) echo \"carries a", "    *\u0027\\u-never\u0027*) echo \"carries a")')" \
+	"pjesc:"
+
+run_case "vouchryx-peer: a peer issuer with a percent or a trailing slash is taken" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "(:[1-9][0-9]\u007b0,4\u007d)?(/[A-Za-z0-9._~-]+)*\\$\"", "(:[1-9][0-9]\u007b0,4\u007d)?(/[A-Za-z0-9._~%+-]+)*/?\\$\"")')" \
+	"pbad12:"
+
+run_case "vouchryx-peer: a key set rotated with no agents named drops the kept agents" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "            VX_PEER_SPEC=\"$kspec\"\n          fi ;;", "            VX_PEER_SPEC=\"\"\n          fi ;;")')" \
+	"prot:"
+
+run_case "vouchryx-peer: another peer over a kept list keeps the old peer's subjects" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "            [ -n \"$kept\" ] && vx_same \"$set\" \"$kept\" \\\n", "            true \\\n")')" \
+	"pmove:"
+
+run_case "vouchryx-peer: VOUCHRYX_PEER_AUDIENCE=none beside a peer is ignored" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    [ \"$VX_PEER_AUDIENCE_SET\" != none ] \\\n", "    true \\\n")')" \
+	"paudnone:"
+
+run_case "vouchryx-peer: peer agents with no unit budget are accepted" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  [ -n \"$b\" ] \\\n    || die \"VOUCHRYX_PEER_AGENTS enrols", "  true \\\n    || die \"VOUCHRYX_PEER_AGENTS enrols")')" \
+	"pnobudget:"
+
+run_case "vouchryx-peer: a peer budget that is no positive figure is accepted" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  \u007b [[ \"$b\" =~ ^[0-9]\u007b1,9\u007d(\\.[0-9]\u007b1,2\u007d)?$ ]] && [[ \"$b\" =~ [1-9] ]]; \u007d \\\n", "  true \\\n")')" \
+	"pbudget1:"
+
+run_case "vouchryx-peer: an operator map with no unit peer budget is accepted" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    vx_map_peer_budget_ok \"$map\" \\\n", "    true \\\n")')" \
+	"pmapnopeer:"
+
+run_case "vouchryx-peer: a budget of another unit counts as the peer's" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  [[ \"$obj\" =~ \\\"budget_usd_month\\\"", "  [[ \"$flat\" =~ \\\"budget_usd_month\\\"")')" \
+	"pmapother:"
+
+run_case "vouchryx-peer: the minted map gives unit peer no budget" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    [ -z \"${VX_PEER_BUDGET:-}\" ] || printf \u0027,\\n    {\"id\": \"peer\"", "    [ -z \"${VX_PEER_BUDGET:-}\" ] || printf \u0027,\\n    {\"id\": \"peers\"")')" \
+	"unit peer no budget_usd_month"
+
+run_case "vouchryx-peer: none prints a kept peer line nobody checked" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "      if vx_peer_issuer_ok \"$had\"; then", "      if true; then")')" \
+	"pnoneodd:"
+
+run_case "vouchryx-peer: vouchryx's own image never reads the staged files" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "vx_peer_parse_check \"$(compose_image vouchryx --profile delegation)\"\n", "")')" \
+	"vx_peer_parse_check, vx_peer_commit and vx_peer_check"
+
+run_case "vouchryx-peer: the staged files are put in place before vouchryx reads them" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "vx_peer_parse_check \"$(compose_image vouchryx --profile delegation)\"\nvx_peer_commit\n", "vx_peer_commit\nvx_peer_parse_check \"$(compose_image vouchryx --profile delegation)\"\n")')" \
+	"before vouchryx's own parser read them"
+
+run_case "vouchryx-peer: vouchryx's refusal of a staged file is read as a pass" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  grep -qF \"client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)\" <<<\"$out\" && return 0\n", "  return 0\n")')" \
+	"ppupper:"
+
+run_case "vouchryx-peer: vouchryx's refusal is printed with the digest in it" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  why=\"$(sed -E \u0027s/sha256:[0-9a-f]{64}/sha256:<digest>/g\u0027 <<<\"$out\" \\\n", "  why=\"$(cat <<<\"$out\" \\\n")')" \
+	"ppupper: the refused value was printed back"
+
+run_case "vouchryx-peer: the reload check misses a refused agents file" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    /VOUCHRYX_AGENTS_FILE was not reloaded/ { agents = \"bad\" }\n", "")')" \
+	"rlagbad:"
+
+run_case "vouchryx-peer: the reload check does not count the agents" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "      if (!started || agents != \"ok\" || count != want) exit 1", "      if (!started || agents != \"ok\") exit 1")')" \
+	"rlcount:"
+
+run_case "vouchryx-peer: the reload check misses a refused key set" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "      for (k in ks) if (ks[k] != \"ok\") exit 1\n", "")')" \
+	"rlksbad:"
+
+run_case "vouchryx-peer: status prints no reason under the peer FAIL" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    [ -z \"$why\" ] || printf \u0027          %s\\n\u0027 \"$why\"\n", "")')" \
+	"status printed no reason"
+
+run_case "vouchryx-peer: the install never makes vouchryx read its files again" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  install_only check \"vouchryx reads its files again now\" \"vx_hup\"\n", "")')" \
+	"read its files again before the reload check"
+
+run_case "vouchryx-peer: status never asks whether vouchryx took its files" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  check_log \"vouchryx took the agents file and the peer\u0027s key set\" \"vx_reload_ok\"\n", "")')" \
+	"no check that vouchryx took the agents file"
+
+run_case "vouchryx-peer: a kept key set copy that is not the recorded one is taken" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    || die \"a peer is kept in .env (VOUCHRYX_PEER_ISSUER) and the copy of a key set", "    || true \"a peer is kept in .env (VOUCHRYX_PEER_ISSUER) and the copy of a key set")')" \
+	"pkeptswap:"
+
+run_case "vouchryx-peer: the check takes a key set copy that is not the recorded one" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  [ -n \"$dig\" ] && [ \"$(vx_sha256 \"$jf\")\" = \"$dig\" ] \\\n", "  true \\\n")')" \
+	"chkjswap:"
+
+run_case "vouchryx-peer: .env takes the peer before vouchryx read its files" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "vx_peer_apply() \u007b\n  local d=\"$STACK_DIR/delegation\" enrolled tmp\n  [ -n \"$VX_PEER\" ] || return 0\n", "vx_peer_apply() \u007b\n  local d=\"$STACK_DIR/delegation\" enrolled tmp\n  [ -n \"$VX_PEER\" ] || return 0\n  vx_env_set VOUCHRYX_PEER_ISSUER \"$VX_PEER\"\n")')" \
+	"ppupper: .env took the peer"
 
 run_case "vouchryx-peer: the peer check's comment is reworded (must pass)" pass \
 	"$VXG" \
