@@ -323,7 +323,7 @@ RESTART="$(sed -n '/^if \[ "\$IDENTITY_MAP_CHANGED" = 1 \]; then$/,/^fi$/p' inst
 { grep -q 'com.docker.compose.service=tokenfuse-mcp-broker' <<<"$RESTART" && grep -q 'docker restart "\$BROKER_CID"' <<<"$RESTART"; } \
   || fail "E. install.sh does not restart the MCP broker when it installs a new identity map, so the broker keeps the old bindings until something else restarts it"
 live="$(grep -v '^[[:space:]]*#' install.sh)"
-if grep -nE '(bound|bind|agents)[^"]*agent://\$td/agents/\*' <<<"$live" | grep -q .; then
+if grep -qE '(bound|bind|agents)[^"]*agent://\$td/agents/\*' <<<"$live"; then
   fail "E. install.sh tells an operator to bind a key to agent://<td>/agents/*, a key the next tokenfuse refuses: $(grep -nE '(bound|bind|agents)[^"]*agent://\$td/agents/\*' <<<"$live" | head -1 | cut -c1-160)"
 fi
 l_chk="$(grep -n '^identity_check "\$IDENTITY_IMAGE"$' install.sh | cut -d: -f1)"
