@@ -7186,7 +7186,7 @@ run_case "vouchryx-peer: vouchryx's refusal of a staged file is read as a pass" 
 run_case "vouchryx-peer: vouchryx's refusal is printed with the digest in it" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "  why=\"$(sed -E \u0027s/sha256:[0-9a-f]{64}/sha256:<digest>/g\u0027 <<<\"$out\" \\\n", "  why=\"$(cat <<<\"$out\" \\\n")')" \
-	"ppupper: the refused value was printed back"
+	"ppdigest:"
 
 run_case "vouchryx-peer: the reload check misses a refused agents file" fail \
 	"$VXG" \

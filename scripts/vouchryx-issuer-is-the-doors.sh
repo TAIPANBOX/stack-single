@@ -670,6 +670,10 @@ else
   [ -e "$scratch/box-ppupper/delegation/agents" ] && fail "D. ppupper: a staged agents file vouchryx refused was still put in place"
   grep -qE '^VOUCHRYX_(PEER_ISSUER|WORKLOAD_ISSUERS|AGENTS_FILE|PEER_JWKS_SHA256)=' "$scratch/box-ppupper/.env" \
     && fail "D. ppupper: .env took the peer although vouchryx refused its files, so .env and the files disagree"
+  # vouchryx quotes a malformed digest back in its refusal: the reason printed must not carry it.
+  pp ppdigest "chmod u+w agents.next && sed '1s#sha256:\\([0-9a-f]*\\)#sha256:\\1b#' agents.next >a && cat a >agents.next && rm a"
+  expect_die ppdigest "a staged agents file whose own digest vouchryx refuses and quotes back" 'vouchryx itself'
+  noecho ppdigest "$(printf 'a%.0s' $(seq 1 64))"
   pp ppkid "chmod u+w peer.jwks.next && cat '$J/nokid.json' >peer.jwks.next"
   expect_die ppkid "a staged key set vouchryx refuses (a key with no kid)" 'vouchryx itself'
   pp ppurl "chmod u+w agents.next && sed 's#workload:$PEER#workload:$PEER/%zz#' agents.next >a && cat a >agents.next && rm a"
