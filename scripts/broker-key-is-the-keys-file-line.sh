@@ -134,12 +134,12 @@ SECRET_DB="$(fixture_secret)"
 # A box's .env as the broker's keys section leaves it: the broker's two callers, bare as add_env_default writes them
 # (the stub reads the quoted form, so this one is quoted).
 write_env() { printf "TOKENFUSE_MCP_KEYS='%s:stack-single,%s:drills-broker'\n" "$SECRET_SS" "$SECRET_DB" >"$1/.env"; }
-CALLER_BINDS='{"key_id":"stack-single","unit":"install-check","agents":["agent://local.invalid/install-check"]},{"key_id":"drills-broker","unit":"drills","agents":["agent://mockryx.local/*"]}'
-MAP_BINDS='{"units":[{"id":"console"},{"id":"agents"},{"id":"drills"},{"id":"install-check"}],"keys":[{"key_id":"agents","unit":"agents","agents":["agent://local/agents/*"]},{"key_id":"broker","unit":"console","agents":["agent://local/agents/*"]},'"$CALLER_BINDS"']}'
+CALLER_BINDS='{"key_id":"stack-single","unit":"install-check","agents":["agent://local.invalid/install-check"]},{"key_id":"drills-broker","unit":"drills","shared":true,"agents":["agent://mockryx.local/*"]}'
+MAP_BINDS='{"units":[{"id":"console"},{"id":"agents"},{"id":"drills"},{"id":"install-check"}],"keys":[{"key_id":"agents","unit":"agents","agents":["agent://local/agents/operator"]},{"key_id":"broker","unit":"console","agents":["agent://local/agents/operator"]},'"$CALLER_BINDS"']}'
 # Binds unit agents, but no broker.
-MAP_AGENTS_NO_BROKER='{"units":[{"id":"console"},{"id":"agents"},{"id":"drills"},{"id":"install-check"}],"keys":[{"key_id":"agents","unit":"agents","agents":["agent://local/agents/*"]},'"$CALLER_BINDS"']}'
+MAP_AGENTS_NO_BROKER='{"units":[{"id":"console"},{"id":"agents"},{"id":"drills"},{"id":"install-check"}],"keys":[{"key_id":"agents","unit":"agents","agents":["agent://local/agents/operator"]},'"$CALLER_BINDS"']}'
 # Binds broker, but nothing in unit agents, the unit the installer enrols the operator agent in at vouchryx.
-MAP_NO_AGENTS_UNIT='{"units":[{"id":"console"},{"id":"drills"},{"id":"install-check"}],"keys":[{"key_id":"broker","unit":"console","agents":["agent://local/agents/*"]},'"$CALLER_BINDS"']}'
+MAP_NO_AGENTS_UNIT='{"units":[{"id":"console"},{"id":"drills"},{"id":"install-check"}],"keys":[{"key_id":"broker","unit":"console","agents":["agent://local/agents/operator"]},'"$CALLER_BINDS"']}'
 MAP_NO_BROKER='{"units":[{"id":"console"}],"keys":[{"key_id":"felyx","unit":"console","agents":["agent://local/genaryx/felyx"]}]}'
 
 # A. the keys file has the broker line
@@ -322,7 +322,7 @@ fi
 # H4. a map that binds broker and agents but not stack-single: refused before the keys file is touched.
 d="$(mktemp -d "$scratch/h4.XXXXXX")"
 printf '%s:felyx\n' "$SECRET_A" >"$d/keys.txt"; chmod 0640 "$d/keys.txt"
-printf '%s\n' '{"units":[{"id":"console"},{"id":"agents"},{"id":"drills"}],"keys":[{"key_id":"agents","unit":"agents","agents":["agent://local/agents/*"]},{"key_id":"broker","unit":"console","agents":["agent://local/agents/*"]},{"key_id":"drills-broker","unit":"drills","agents":["agent://mockryx.local/*"]}]}' >"$d/map.json"
+printf '%s\n' '{"units":[{"id":"console"},{"id":"agents"},{"id":"drills"}],"keys":[{"key_id":"agents","unit":"agents","agents":["agent://local/agents/operator"]},{"key_id":"broker","unit":"console","agents":["agent://local/agents/operator"]},{"key_id":"drills-broker","unit":"drills","shared":true,"agents":["agent://mockryx.local/*"]}]}' >"$d/map.json"
 write_env "$d"
 before="$(cat "$d/keys.txt")"
 run_case "H4" "$d" "$d/keys.txt" "$d/map.json" "1"

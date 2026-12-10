@@ -163,7 +163,7 @@ fi
 MINT="$(sed -n '/^# identity-mint: begin$/,/^# identity-mint: end$/p' install.sh)"
 grep -q 'mint_env_secret GATEWAY_COSTCREW_KEY' <<<"$MINT" \
   || fail "C. the identity-mint block does not mint GATEWAY_COSTCREW_KEY, so the runner would hold no client key"
-grep -q '"key_id": "costcrew", "unit": "costcrew", "agents": \["agent://%s/costcrew/\*"\]' <<<"$MINT" \
+grep -q 'mint_key_entry costcrew costcrew "agent://$MINT_DOMAIN/costcrew/\*"' <<<"$MINT" \
   || fail "C. the minted map does not bind the crew's key to agent://<domain>/costcrew/* in unit costcrew"
 # The key exists only when a run may spend (invariant 60): the ceiling test is one line, and the
 # key is dropped on a zero ceiling, so no unused credential is ever accepted.
