@@ -51,11 +51,15 @@ jobs:
           {
             "units": [
               {"id": "treasury", "owner": "user://ci.invalid/treasury", "budget_usd_month": 20},
-              {"id": "research", "budget_usd_month": 5}
+              {"id": "research", "budget_usd_month": 5},
+              {"id": "install-check", "budget_usd_month": 5},
+              {"id": "drills", "budget_usd_month": 10}
             ],
             "keys": [
               {"key_id": "treasury-bots", "unit": "treasury", "shared": true, "agents": ["agent://ci.invalid/treasury/*"]},
-              {"key_id": "research-bots", "unit": "research", "shared": true, "agents": ["agent://ci.invalid/research/*"]}
+              {"key_id": "research-bots", "unit": "research", "shared": true, "agents": ["agent://ci.invalid/research/*"]},
+              {"key_id": "stack-single", "unit": "install-check", "agents": ["agent://local.invalid/install-check"]},
+              {"key_id": "drills-broker", "unit": "drills", "shared": true, "agents": ["agent://mockryx.local/rehearsal/notetaker", "agent://mockryx.local/rehearsal/support-bot", "agent://mockryx.local/rehearsal/tool-hold", "agent://ungranted.invalid/rehearsal/no-grant"]}
             ]
           }
           JSON
@@ -125,9 +129,11 @@ jobs:
           extra=""
           [ "${{ matrix.profile }}" = delegation ] && extra="WITH_DELEGATION=1 WITH_DELEGATION_DEMO_ISSUER=1"
           [ "${{ matrix.profile }}" = typed-risk ] && extra="WITH_TYPED=1 TYPED_RISK_SIGNAL=1"
-          # The identity leg gives its own keys and no broker line, which agent tokens refuse by default, so it
-          # turns them off by name (CLAUDE.md invariant 47). static-only is the weaker way out, on purpose.
-          [ "${{ matrix.profile }}" = identity ] && extra="CLIENT_KEYS_FILE=$IDENTITY_IN/keys.txt IDENTITY_MAP_FILE=$IDENTITY_IN/identity.json WITH_AGENT_TOKENS=0"
+          # The identity leg gives its own keys and map. The map binds the broker's two static callers (invariant 75);
+          # the lines for them in the keys file are the broker's secrets, which only the installer knows on a fresh
+          # box, so ADD_BROKER_KEY=1 appends them (invariant 48). Agent tokens are off by name (invariant 47);
+          # static-only is the weaker way out, on purpose.
+          [ "${{ matrix.profile }}" = identity ] && extra="CLIENT_KEYS_FILE=$IDENTITY_IN/keys.txt IDENTITY_MAP_FILE=$IDENTITY_IN/identity.json WITH_AGENT_TOKENS=0 ADD_BROKER_KEY=1"
           [ "${{ matrix.profile }}" = static-only ] && extra="WITH_AGENT_TOKENS=0"
           [ "${{ matrix.profile }}" = openai-door ] && extra="OPENAI_DOOR=1 OPENAI_DOOR_UPSTREAM=$DOOR_UPSTREAM_CI OPENAI_DOOR_CLIENT_KEYS_FILE=$DOOR_IN/keys.txt OPENAI_DOOR_IDENTITY_MAP_FILE=$DOOR_IN/identity.json"
           sudo env STACK_DIR=/opt/agent-stack $extra ./install.sh 2>&1 | tee install-1.log
