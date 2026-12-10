@@ -111,6 +111,7 @@ run_resolve() {
     die() { printf "die: %s\n" "$*"; exit 2; }
     identity_env_get() { :; }
     identity_env_has() { return 1; }
+    broker_callers_resolve() { :; }  # invariant 75, judged by broker-callers-are-gateway-keys.sh
     eval "$RES"
     agent_tokens_resolve
     printf "ok\n"

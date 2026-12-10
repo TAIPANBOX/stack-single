@@ -115,6 +115,8 @@ step "keyryx custody announces every key change on a stream of its own (invarian
 step "the console reads its three Assure tabs from the planes, read only (invariant 87)" "./scripts/console-reads-the-assure-tabs.sh"
 step "this site's vouchryx issuer is the doors' issuer (invariant 88)" "./scripts/vouchryx-issuer-is-the-doors.sh"
 step "the OpenAI door toward Bedrock keeps its own key and trace (invariant 90)" "./scripts/bedrock-door.sh"
+step "a gateway key the installer mints speaks for one agent (invariant 92)" "./scripts/a-key-speaks-for-one-agent.sh"
+step "a rate on every key and a budget on every unit (invariant 93)" "./scripts/keys-and-units-are-bounded.sh"
 # Reaches the network (a tarball from the sibling repo), which is why it is
 # last: everything that can be judged offline has already spoken by here.
 step "every image has the files it copies" "./scripts/build-context-complete.sh"

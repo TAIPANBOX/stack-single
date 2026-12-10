@@ -36,10 +36,10 @@ ANTHROPIC_BASE_URL=http://<your box>:4100
 ```
 
 Every call carries a client key. The gateway does not answer a caller without
-one, and the installer mints a key for your agents when you bring none: it is in
-`/opt/agent-stack/agent-key`, and each call sends it as `x-fuse-key`, with an
-agent id under `agent://local/agents/` as `x-fuse-agent-id` (see "Client keys and
-the identity map" below).
+one, and the installer mints a key for your agent when you bring none: it is in
+`/opt/agent-stack/agent-key`, and each call sends it as `x-fuse-key`, with
+`agent://local/agents/operator` as `x-fuse-agent-id`. Each other agent gets a key of
+its own with `AGENT_NAMES` (see "Client keys and the identity map" below).
 
 On a box that is already installed, edit `GATEWAY_BIND` in
 `/opt/agent-stack/.env` and `docker compose up -d`. Re-running the installer
@@ -797,27 +797,62 @@ could speak as another and take its policy and its budget. Compose refuses to
 start the gateway without keys, and the map runs strict (`TOKENFUSE_IDENTITY_STRICT:
 enforce`).
 
-**Given no files, the installer mints two keys** and a map binding each:
+**Given no files, the installer mints a key for each caller** (Felyx, the operator's agent, the fire drills, the MCP broker, CostCrew's runner, and each agent `AGENT_NAMES` names) and a map binding each. The two an operator meets first:
 
 | Key id | Unit | May speak as | Its secret |
 |---|---|---|---|
 | `felyx` | `console` | `agent://<trust domain>/genaryx/felyx`, exactly | `GENARYX_COPILOT_FUSE_KEY` in `.env`; the console sends it for Felyx |
-| `agents` | `agents` | `agent://<trust domain>/agents/*` | `GATEWAY_AGENT_KEY` in `.env`, and the file `/opt/agent-stack/agent-key` (0600) |
+| `agents` | `agents` | `agent://<trust domain>/agents/operator`, exactly | `GATEWAY_AGENT_KEY` in `.env`, and the file `/opt/agent-stack/agent-key` (0600) |
 
 The trust domain is `RECORD_TRUST_DOMAIN` from `.env`, `local` when it is unset.
-The end of the run names the file and the ids and never prints a key. Your agents
-then send, on every call:
+The end of the run names the file and the ids and never prints a key. Your agent
+then sends, on every call:
 
 | Header | Value |
 |---|---|
 | `x-fuse-key` | the secret in `/opt/agent-stack/agent-key` |
-| `x-fuse-agent-id` | an id under `agent://local/agents/`, such as `agent://local/agents/support-bot` |
+| `x-fuse-agent-id` | `agent://local/agents/operator` |
 | `x-fuse-run-id` | its run, as before |
 
 A call with no key, or one the gateway does not hold, is refused 401; the key
-speaking as an id outside `agents/` (Felyx's included) is refused 403
-`identity_mismatch`. The units carry no budget: the map binds and attributes, and
-a monthly cap is yours to set in a map of your own. A re-run keeps every minted
+speaking as any other id (another agent's, Felyx's) is refused 403
+`identity_mismatch`. **A key speaks for one agent.** Each other agent gets its own:
+
+```bash
+AGENT_NAMES=support-bot,recon ./install.sh
+```
+
+mints `agent-support-bot` and `agent-recon`, each bound to exactly
+`agent://<trust domain>/agents/<name>` in unit `agents`, with its secret in
+`/opt/agent-stack/agent-keys/<name>` (0600, the directory 0700). The list is kept in `.env`
+(`GATEWAY_AGENT_NAMES`), so a re-run that names nothing keeps every key; a run that drops
+a name removes that agent's file and its key is refused from then on; `AGENT_NAMES=none`
+removes them all. A name is lower case letters, digits and `-`, and not `operator`. With
+agent tokens on, the default, these keys are static, so the gateway admits one only when
+`STATIC_KEY_IDS` names it (`STATIC_KEY_IDS=agent-recon`), and it has to name it on every run:
+the choice is not kept, so a run that does not name it stops admitting that agent (401
+`agent_token_required`), and the end of the run says which keys are admitted and which are
+not. Such a key opens the gateway only; the MCP broker holds its own keys, so an agent
+reaches the broker with an agent token. An agent that can sign a proof should use its own
+token instead.
+
+The fire drills and CostCrew's runner each speak for several agents, so
+their entries say `"shared": true` and name each agent they serve (the crew's runner names
+`agent://<trust domain>/costcrew/*`, because the analysts a person hires are not known at
+install). From tokenfuse's invariant 159 on, the gateway refuses to start on an entry that
+can speak as more than one agent (a pattern ending in `*`, several agents, or no list) and
+does not say so, and the MCP broker holds each static key to the agents the gateway's map
+binds it to.
+
+**Moving an installed box over.** A box minted by an earlier release has an agents' key
+bound to every id under `agents/`. Its next run of the installer mints that key again,
+once, says so, and binds the new one to the operator agent alone: hand the new
+`/opt/agent-stack/agent-key` to the operator's agent, and give each other agent its own key
+with `AGENT_NAMES`. Felyx's and the drills' keys stay as they were. The way back is the
+older release's installer, which binds the new key to `agents/*` again and drops the named
+agents' keys (their files stay in `agent-keys/` until you delete them), and the line
+`GATEWAY_KEYS_PER_AGENT=1` it leaves in `.env` means a later upgrade does not mint the agents'
+key again: empty `GATEWAY_AGENT_KEY` then if the old key went to more than one agent. A re-run keeps every minted
 key byte for byte and rebuilds the same map; to rotate one, empty its line in
 `.env` and run the installer again, which mints a new one. An installed box from
 before this release gets its keys on its next run of the installer, and its agents
@@ -825,8 +860,21 @@ are refused 401 until they send one; `docker compose up` on its old `.env` stops
 at the missing `GATEWAY_CLIENT_KEYS` rather than starting a gateway that answers
 anyone.
 
-**One key for all your agents is the floor.** To give each agent its own key and
-unit, bring two files, prepared by you or by an onboarding agent (the console's
+**A rate on every key, a budget on every unit.** One key per agent says who spends; these
+bound how much. Both gateways admit each key at `KEY_RPS` calls a second (default 2), with a
+bucket of `KEY_BURST` (default 10) and `KEY_CONCURRENCY` calls in flight (default 8); a call
+over either is answered 429 with `Retry-After` before anything is spent. Every unit the
+installer mints carries a monthly budget in US dollars, `UNIT_BUDGETS` (defaults
+`console=50,agents=100,drills=10,broker=25,install-check=5,costcrew=50`; a peer site's agents
+keep `VOUCHRYX_PEER_BUDGET_USD`), and a call past its unit's month is refused 402. Set any of
+them on a run, for example `KEY_RPS=5 UNIT_BUDGETS=agents=250 ./install.sh`; a value tokenfuse
+would refuse (0, a word, a unit that is not minted, one named twice) stops the run before
+anything is installed, without printing it, and a value given is kept in `.env` for the next
+run. The run id stays the caller's: tokenfuse neither assigns nor binds one, so an agent that
+names a new run on every call gets a new run ceiling each time, and what bounds it is its key's
+rate and its unit's month. A map of your own carries the budgets you write in it.
+
+**To give your agents units and budgets of your own**, bring two files, prepared by you or by an onboarding agent (the console's
 Onboard tab prints both pieces). On a box whose keys were minted, give both files
 together: the minted map binds the minted keys only.
 
@@ -839,8 +887,8 @@ together: the minted map binds the minted keys only.
 
 ```text
 # keys.txt
-gx_3f0c9a...:treasury-bots
-gx_9b21d4...:research-bots
+gx_3f0c9a...:payments-bot
+gx_9b21d4...:research-bot
 ```
 
 ```json
@@ -850,8 +898,8 @@ gx_9b21d4...:research-bots
     {"id": "research", "budget_usd_month": 300}
   ],
   "keys": [
-    {"key_id": "treasury-bots", "unit": "treasury", "agents": ["agent://bank.example/treasury/*"]},
-    {"key_id": "research-bots", "unit": "research", "agents": ["agent://bank.example/research/*"]}
+    {"key_id": "payments-bot", "unit": "treasury", "agents": ["agent://bank.example/treasury/payments-bot"]},
+    {"key_id": "research-bot", "unit": "research", "agents": ["agent://bank.example/research/notes-bot"]}
   ]
 }
 ```
@@ -859,6 +907,11 @@ gx_9b21d4...:research-bots
 ```bash
 CLIENT_KEYS_FILE=/path/keys.txt IDENTITY_MAP_FILE=/path/identity.json ./install.sh
 ```
+
+Give each agent its own line and entry. A key one process holds for several agents says so,
+`{"key_id": "relay", "unit": "research", "shared": true, "agents": ["agent://bank.example/research/a", "agent://bank.example/research/b"]}`:
+the installer checks your map with the pinned gateway image before anything restarts, and names in a
+warning each entry the next tokenfuse will refuse.
 
 With agent tokens on, the default, the two files need two more entries each: the MCP broker needs a key
 of its own, and the agent the installer enrols at vouchryx is attributed to unit `agents`. In this example
@@ -873,8 +926,8 @@ gx_8c03f2...:agents
 ```json
 {"id": "agents"}, {"id": "broker"}
 
-{"key_id": "agents", "unit": "agents", "agents": ["agent://bank.example/agents/*"]},
-{"key_id": "broker", "unit": "broker", "agents": ["agent://bank.example/agents/*"]}
+{"key_id": "agents", "unit": "agents", "agents": ["agent://bank.example/agents/operator"]},
+{"key_id": "broker", "unit": "broker", "agents": ["agent://bank.example/agents/operator"]}
 ```
 
 The first line goes into `units`, the other two into `keys`. `ADD_BROKER_KEY=1` mints and appends the
@@ -885,7 +938,7 @@ missing. `WITH_AGENT_TOKENS=0` keeps static keys only, which is the weaker way o
 The MCP broker also admits two static keys of its own, and its tool-call check is closed (see "Reaching it
 through tokenfuse's MCP broker"), so the gateway must hold both too, with the broker's secret: `stack-single`
 (the installer's own check, which speaks as `agent://local.invalid/install-check`) and `drills-broker` (the
-fire drills, `agent://mockryx.local/*`). A box given its own files adds two more lines and two more map
+fire drills under `agent://mockryx.local/`, shared). A box given its own files adds two more lines and two more map
 entries; the secrets are the ones the broker holds, in `TOKENFUSE_MCP_KEYS` in `.env`:
 
 ```text
@@ -898,7 +951,7 @@ entries; the secrets are the ones the broker holds, in `TOKENFUSE_MCP_KEYS` in `
 {"id": "install-check"}, {"id": "drills"}
 
 {"key_id": "stack-single", "unit": "install-check", "agents": ["agent://local.invalid/install-check"]},
-{"key_id": "drills-broker", "unit": "drills", "agents": ["agent://mockryx.local/*"]}
+{"key_id": "drills-broker", "unit": "drills", "shared": true, "agents": ["agent://mockryx.local/rehearsal/notetaker", "agent://mockryx.local/rehearsal/support-bot", "agent://mockryx.local/rehearsal/tool-hold", "agent://ungranted.invalid/rehearsal/no-grant"]}
 ```
 
 `ADD_BROKER_KEY=1` appends both lines with the broker's secrets, keeping the file's mode, and the installer
@@ -1053,7 +1106,7 @@ way to take it off the list.
   broker line yet), or run with `WITH_AGENT_TOKENS=0`.
 - A box given its own identity map must also bind the enrolled agent in unit `agents`, the unit vouchryx
   enrols it in: a unit with id `agents`, a `keys[]` entry with key id `agents`, unit `agents` and agents
-  `agent://<RECORD_TRUST_DOMAIN>/agents/*`, and a matching `<secret>:agents` line in the keys file. The
+  `agent://<RECORD_TRUST_DOMAIN>/agents/operator`, and a matching `<secret>:agents` line in the keys file. The
   installer keeps that key off the static allow-list, so it admits nothing on its own; it is there so the
   map attributes the agent's token to the unit the token names. Without it the gateway refuses the
   agent's own token (`403 unit_contradicts_map`), so the installer refuses the map before it writes
@@ -1491,7 +1544,7 @@ at the default `ALERT_MIN_SEVERITY` of `high` and a rotation goes in the digest.
 are pinned by this box and need a re-pin after a rotation: `keyryx.delegation-root`
 (vouchryx's `VOUCHRYX_KEYRYX_ROOT_PIN`, the steps above) and `trailryx-root` (the record
 seal's `TRAILRYX_KEYRYX_KID`, see "The record plane"). Rotate either only when you mean to
-re-pin it. The record plane (trailryx 1.7.0) does not seal custody's two event types, so
+re-pin it. The record plane (trailryx 1.8.0) does not seal custody's two event types, so
 they are mailed and not in the record; the console shows custody's state in its Keys tab, not
 the events themselves.
 - **a box installed before this release** keeps its old `alerts.ndjson` on the
@@ -1711,7 +1764,7 @@ the broker admits is not a key the gateway holds. The setting is a literal in `c
 `WITH_TYPED=1`; it never prints a key's value.
 
 **Measured end to end** (typryx v0.2.0, tokenfuse
-v1.1.1; this launcher pins typryx v0.6.1 now), live on Docker Desktop on 2026-09-26: an `ask` whose typryx key
+v1.1.1; this launcher pins typryx v0.7.0 now), live on Docker Desktop on 2026-09-26: an `ask` whose typryx key
 travelled only as `{{secret:typryx_key}}` through the broker was answered,
 typryx wrote its `typed_answer` to the shared bus under the key's agent with
 the caller's `run_id`, the broker wrote its own `tool_call`, a wrong key was
@@ -1938,7 +1991,7 @@ post, never what Jev said.
 
 **The opt-in training log.** `@decided 2026-09-30`: typryx can keep a local
 training log, off by default. typryx v0.3.0 is the first release that has it and
-this launcher pins typryx v0.6.1, so it is there. Switch it on with `TYPED_TRAINING=1` next to any typed mode
+this launcher pins typryx v0.7.0, so it is there. Switch it on with `TYPED_TRAINING=1` next to any typed mode
 (`WITH_TYPED=1`, `TYPED_MODE=jev` or `TYPED_MODE=own-model`):
 
 ```bash
@@ -2394,10 +2447,13 @@ VOUCHRYX_ISSUER=https://vouchryx.cloud.example \
 - Before the files replace the ones the running vouchryx reads, vouchryx's own pinned
   image reads them in a throwaway container with no network, and the run stops with its
   reason if it would not start on them. After `up` the install makes vouchryx read its
-  files again and checks its log: a file it refused, or a count of agents that is not
-  the file's, fails the check, in the install and in `./install.sh status`. vouchryx
+  files again, and the install and `./install.sh status` ask vouchryx itself whether it
+  takes them: the running container must name the files `.env` names, and the image it
+  runs, started once over the live files with no network, must enrol exactly the agents
+  file's lines. A file it refuses, or another count of agents, fails the check. vouchryx
   keeps the registry it holds when a file it reads again is refused, so this is what
-  tells a removed agent is really gone.
+  tells a removed agent is really gone. No log is read, so a rotated or emptied log
+  changes nothing.
 - `.env` and the peer's files change together, and only once vouchryx's image took the
   staged files; `.env` records the key set copy's digest (`VOUCHRYX_PEER_JWKS_SHA256`), so
   a copy that is not the one written with the peer is refused, never read as its keys.
@@ -2570,7 +2626,7 @@ into `./closure/secret`, readable only by the console. Nothing prints it, and a
 re-run keeps it. To turn closing off again, remove `CLOSURE_SECRET` and
 `CLOSURE_SECRET_FILE` from `.env` and run `docker compose up -d`.
 
-It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.29.0 and
+It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.30.0 and
 the console from genaryx v0.1.0; an older image ignores the setting.
 
 ## Approvals and the console's approver key

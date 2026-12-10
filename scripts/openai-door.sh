@@ -304,13 +304,13 @@ mkdir -p "$op"
 printf 'gate-door-secret-aaaaaaaaaaaaaaaa1:flint\ngate-door-secret-bbbbbbbbbbbbbbbb2:brume\n' >"$op/door-keys.txt"
 cat >"$op/door-map.json" <<'JSON'
 {"units": [{"id": "routers", "budget_usd_month": 3}],
- "keys": [{"key_id": "flint", "unit": "routers", "agents": ["agent://lab.invalid/flint/*"]},
-          {"key_id": "brume", "unit": "routers", "agents": ["agent://lab.invalid/brume/*"]}]}
+ "keys": [{"key_id": "flint", "unit": "routers", "shared": true, "agents": ["agent://lab.invalid/flint/*"]},
+          {"key_id": "brume", "unit": "routers", "shared": true, "agents": ["agent://lab.invalid/brume/*"]}]}
 JSON
 printf 'gate-main-secret-aaaaaaaaaaaaaaaa1:treasury-bots\n' >"$op/main-keys.txt"
 cat >"$op/main-map.json" <<'JSON'
 {"units": [{"id": "treasury", "budget_usd_month": 20}, {"id": "research", "budget_usd_month": 5}],
- "keys": [{"key_id": "treasury-bots", "unit": "treasury", "agents": ["agent://bank.example/treasury/*"]}]}
+ "keys": [{"key_id": "treasury-bots", "unit": "treasury", "shared": true, "agents": ["agent://bank.example/treasury/*"]}]}
 JSON
 sed 's/"id": "routers"/"id": "treasury"/; s/"unit": "routers"/"unit": "treasury"/g' "$op/door-map.json" >"$op/door-map-shares.json"
 UP=https://api.openai.com/v1/chat/completions

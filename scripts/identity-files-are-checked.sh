@@ -280,12 +280,27 @@ for name in subjects:
             print("      the map it reads.")
         bad += 1
 
+# The MCP broker reads the gateway's map, read only, so it holds a static key to the
+# agents the map binds it to (tokenfuse invariant 159). It never holds the keys.
+READERS = {"tokenfuse-mcp-broker": "main"}
 for name, block in blocks.items():
     joined = "\n".join(code_lines(block))
     for d in doors:
         if name == d["service"]:
             continue
-        if d["keys_env"] in joined or ("./%s:" % d["dir"]) in joined:
+        seen = joined
+        if READERS.get(name) == d["door"]:
+            ro = "./%s:/etc/tokenfuse/identity:ro" % d["dir"]
+            if ro not in seen:
+                print(f"FAIL: {name} does not mount {ro}, so the map it is told to read is not there,")
+                print("      and a broker with no map holds a static key to no agent.")
+                bad += 1
+            if env_value(block, "TOKENFUSE_IDENTITY_MAP") != "${%s:-}" % d["map_env"]:
+                print(f"FAIL: {name} does not read TOKENFUSE_IDENTITY_MAP from ${{{d['map_env']}:-}}, the map")
+                print(f"      install.sh writes for {d['service']}.")
+                bad += 1
+            seen = seen.replace(ro, "")
+        if d["keys_env"] in seen or ("./%s:" % d["dir"]) in seen:
             print(f"FAIL: {name} names {d['keys_env']} or ./{d['dir']}. The client keys and the map are")
             print(f"      {d['service']}'s; another service holding them is another place they leak from.")
             bad += 1
@@ -329,8 +344,8 @@ cat >"$op/map.json" <<'JSON'
     {"id": "research", "budget_usd_month": 5}
   ],
   "keys": [
-    {"key_id": "treasury-bots", "unit": "treasury", "agents": ["agent://bank.example/treasury/*"], "created": "2026-10-13"},
-    {"key_id": "research-bots", "unit": "research", "agents": ["agent://bank.example/research/*"]}
+    {"key_id": "treasury-bots", "unit": "treasury", "shared": true, "agents": ["agent://bank.example/treasury/*"], "created": "2026-10-13"},
+    {"key_id": "research-bots", "unit": "research", "shared": true, "agents": ["agent://bank.example/research/*"]}
   ]
 }
 JSON

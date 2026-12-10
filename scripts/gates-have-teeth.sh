@@ -1041,7 +1041,7 @@ run_case "typed-data-mode: no volume is mounted where the training log lives" fa
 
 run_case "typed-data-mode: compose still pins a typryx older than the pin" fail \
 	'./scripts/typed-data-mode.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/typryx:v0.6.1@sha256:77fc8d0f826bb840043c45ea3eb9f1dba1f73c1925c48502b942b2d491009239}", "ghcr.io/taipanbox/typryx:v0.2.0}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}", "ghcr.io/taipanbox/typryx:v0.2.0}")')" \
 	"compose.yaml pins typryx v0.2.0"
 
 run_case "typed-data-mode: a request setting is not passed to typryx" fail \
@@ -1056,12 +1056,12 @@ run_case "typed-risk-signal: the proxy misses a request setting typryx has" fail
 
 run_case "typed-data-mode: components.json keeps the old typryx pin" fail \
 	'./scripts/typed-data-mode.sh' \
-	"$(py 'edit("components.json", "ghcr.io/taipanbox/typryx:v0.6.1", "ghcr.io/taipanbox/typryx:v0.2.0")')" \
+	"$(py 'edit("components.json", "ghcr.io/taipanbox/typryx:v0.7.0", "ghcr.io/taipanbox/typryx:v0.2.0")')" \
 	"components.json names typryx:v0.2.0"
 
 run_case "typed-data-mode: the README names a typryx tag compose does not pin" fail \
 	'./scripts/typed-data-mode.sh' \
-	"$(py 'edit("README.md", "this launcher pins typryx v0.6.1, so it is there", "this launcher pins ghcr.io/taipanbox/typryx:v0.2.0, so it is there")')" \
+	"$(py 'edit("README.md", "this launcher pins typryx v0.7.0, so it is there", "this launcher pins ghcr.io/taipanbox/typryx:v0.2.0, so it is there")')" \
 	"README.md names typryx:v0.2.0"
 
 # ---- run-budget-ceiling (invariant 20): tokenfuse 1.5.0's ceiling is OFF unless
@@ -1329,12 +1329,12 @@ run_case "identity-files: the gateway's client keys get an empty default" fail \
 
 run_case "identity-files: the gateway loses its identity map setting" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'edit("compose.yaml", "      TOKENFUSE_IDENTITY_MAP: ${GATEWAY_IDENTITY_MAP:-}\n", "")')" \
+	"$(py 'g = open("compose.yaml").read(); i = g.index("  tokenfuse-gateway:\n"); a = "      TOKENFUSE_IDENTITY_MAP: ${GATEWAY_IDENTITY_MAP:-}\n"; assert a in g[i:], "pattern not found in the gateway"; open("compose.yaml", "w").write(g[:i] + g[i:].replace(a, "", 1))')" \
 	"sets no TOKENFUSE_IDENTITY_MAP"
 
 run_case "identity-files: the map is mounted writable" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'edit("compose.yaml", "      - ./identity:/etc/tokenfuse/identity:ro\n", "      - ./identity:/etc/tokenfuse/identity\n")')" \
+	"$(py 'g = open("compose.yaml").read(); i = g.index("  tokenfuse-gateway:\n"); a = "      - ./identity:/etc/tokenfuse/identity:ro\n"; assert a in g[i:], "pattern not found in the gateway"; open("compose.yaml", "w").write(g[:i] + g[i:].replace(a, "      - ./identity:/etc/tokenfuse/identity\n", 1))')" \
 	"The gateway reads the map and must"
 
 run_case "identity-files: another service is handed the client keys" fail \
@@ -2146,7 +2146,7 @@ run_case "costcrew-runner-spends-through-the-gateway: the crew's key is not mint
 
 run_case "costcrew-runner-spends-through-the-gateway: the crew's key is bound to every agent" fail \
 	'./scripts/costcrew-runner-spends-through-the-gateway.sh' \
-	"$(py 'edit("install.sh", "agents\": [\"agent://%s/costcrew/*\"]}", "agents\": [\"agent://%s/*\"]}")')" \
+	"$(py 'edit("install.sh", "mint_key_entry costcrew costcrew \"agent://$MINT_DOMAIN/costcrew/*\"", "mint_key_entry costcrew costcrew \"agent://$MINT_DOMAIN/*\"")')" \
 	"does not bind the crew"
 
 run_case "costcrew-runner-spends-through-the-gateway: the console is given a gateway" fail \
@@ -2304,7 +2304,7 @@ open("README.md", "w").write(s.replace("when_absent: hold", "when_absent_gone: h
 
 run_case "typed-risk-signal: typryx is pinned before the proxy existed" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/typryx:v0.6.1@sha256:77fc8d0f826bb840043c45ea3eb9f1dba1f73c1925c48502b942b2d491009239}", "ghcr.io/taipanbox/typryx:v0.3.0}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}", "ghcr.io/taipanbox/typryx:v0.3.0}")')" \
 	"the proxy (wardryx-proxy) does not exist before it"
 
 run_case "typed-risk-signal: wardryx is pinned before it read signals" fail \
@@ -2319,7 +2319,7 @@ run_case "typed-risk-signal: wardryx is pinned before when_absent" fail \
 
 run_case "typed-risk-signal: tokenfuse is pinned before it sent the tool call" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.29.0@sha256:3a3cf0c6abc52ccb8bdc0daf513dbbc4ac20931ac0839bdd6e0a2f7557e6cb71}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.30.0@sha256:93fe7c8883588ce6ec93b8ea3686e4412abc3c52c031289030aaa9622b05a3fa}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
 	"the broker sends no tool_call to the policy plane before it"
 
 run_case "typed-risk-signal: install.sh starts the proxy profile unconditionally" fail \
@@ -2960,7 +2960,7 @@ edit("compose.yaml", "      typryx:\n        condition: service_started", "     
 run_case "typed-data-mode: compose names no typryx image to read a pin from" fail \
 	'./scripts/typed-data-mode.sh' \
 	"$(py 's = open("compose.yaml").read()
-a = "image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.6.1@sha256:77fc8d0f826bb840043c45ea3eb9f1dba1f73c1925c48502b942b2d491009239}"
+a = "image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}"
 assert s.count(a) == 2, "expected the typryx service and the risk-signal proxy to name the image"
 open("compose.yaml", "w").write(s.replace(a, "image: ${TYPRYX_IMAGE:-registry.invalid/typryx}"))')" \
 	"names no ghcr.io/taipanbox/typryx"
@@ -4516,7 +4516,7 @@ run_case "metered-doors-require-keys: TOKENFUSE_CLIENT_KEYS goes missing" fail \
 
 run_case "metered-doors-require-keys: a gateway's identity map is only warned about" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("compose.yaml", "      TOKENFUSE_IDENTITY_STRICT: enforce\n", "      TOKENFUSE_IDENTITY_STRICT: warn\n")')" \
+	"$(py 'g = open("compose.yaml").read(); i = g.index("  tokenfuse-gateway:\n"); a = "      TOKENFUSE_IDENTITY_STRICT: enforce\n"; assert a in g[i:], "pattern not found in the gateway"; open("compose.yaml", "w").write(g[:i] + g[i:].replace(a, "      TOKENFUSE_IDENTITY_STRICT: warn\n", 1))')" \
 	"TOKENFUSE_IDENTITY_STRICT: warn, not enforce"
 
 run_case "metered-doors-require-keys: the installer stops minting the agents' key" fail \
@@ -4536,7 +4536,7 @@ run_case "metered-doors-require-keys: a box with the operator's own keys gets mi
 
 run_case "metered-doors-require-keys: the agents' key may speak as Felyx" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "\"agents\": [\"agent://%s/agents/*\"]", "\"agents\": [\"agent://%s/*\"]")')" \
+	"$(py 'edit("install.sh", "mint_key_entry agents agents \"agent://$MINT_DOMAIN/agents/operator\"", "mint_key_entry agents agents \"agent://$MINT_DOMAIN/*\"")')" \
 	"the agents' key may speak as Felyx"
 
 run_case "metered-doors-require-keys: the agent key file is readable by others" fail \
@@ -4546,12 +4546,12 @@ run_case "metered-doors-require-keys: the agent key file is readable by others" 
 
 run_case "metered-doors-require-keys: the closing report prints the agents' key" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "printf \x27      x-fuse-key       the secret in %s (it is not printed here)\\n\x27 \"$STACK_DIR/agent-key\"", "printf \x27      x-fuse-key       %s, the secret in %s\\n\x27 \"$(identity_env_get GATEWAY_AGENT_KEY)\" \"$STACK_DIR/agent-key\"")')" \
+	"$(py 'edit("install.sh", "printf \x27  agent://%s/agents/operator  %s%s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\" \"$(mint_static_mark agents)\"", "printf \x27  agent://%s/agents/operator  %s %s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\" \"$(identity_env_get GATEWAY_AGENT_KEY)\"")')" \
 	"a minted secret appears"
 
 run_case "metered-doors-require-keys: the closing report stops naming the agents' key file" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "(it is not printed here)\\n\x27 \"$STACK_DIR/agent-key\"", "(it is not printed here)\\n\x27 \".env\"")')" \
+	"$(py 'edit("install.sh", "printf \x27  agent://%s/agents/operator  %s%s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\" \"$(mint_static_mark agents)\"", "printf \x27  agent://%s/agents/operator  %s\\n\x27 \"$MINT_DOMAIN\" \".env\"")')" \
 	"does not name the agents' key file"
 
 run_case "metered-doors-require-keys: a map without keys is accepted" fail \
@@ -4561,7 +4561,7 @@ run_case "metered-doors-require-keys: a map without keys is accepted" fail \
 
 run_case "metered-doors-require-keys: the minted map binds a key id nobody minted" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "{\"key_id\": \"agents\", \"unit\": \"agents\"", "{\"key_id\": \"agent\", \"unit\": \"agents\"")')" \
+	"$(py 'edit("install.sh", "mint_key_entry agents agents \"agent://", "mint_key_entry agent agents \"agent://")')" \
 	"the pinned gateway image refused the pair the installer minted"
 
 run_case "metered-doors-require-keys: no gateway is left to judge" fail \
@@ -5397,12 +5397,12 @@ run_case "bus-names: the heraldyx pin goes back before the keyryx source" fail \
 # ---- images-are-digest-pinned and images-are-verified (CLAUDE.md invariant 44) --
 run_case "images-are-digest-pinned: a published image loses its digest" fail \
 	'./scripts/images-are-digest-pinned.sh' \
-	"$(py 'edit("compose.yaml", "trailryx-node:v1.7.0@sha256:a9b7ef893e422c18dd463cd9a54756ebfbff9d3f35ac592bbee8c59fc4d0105b}", "trailryx-node:v1.7.0}")')" \
-	"trailryx-node:v1.7.0 is not pinned"
+	"$(py 'edit("compose.yaml", "trailryx-node:v1.8.0@sha256:e4b4306d5fb2576e3227313b9bc374f377fc7cae4ccadb966b6530dbff31e8b4}", "trailryx-node:v1.8.0}")')" \
+	"trailryx-node:v1.8.0 is not pinned"
 
 run_case "images-are-digest-pinned: a digest is cut short" fail \
 	'./scripts/images-are-digest-pinned.sh' \
-	"$(py 'edit("compose.yaml", "trailryx-node:v1.7.0@sha256:a9b7ef893e422c18dd463cd9a54756ebfbff9d3f35ac592bbee8c59fc4d0105b}", "trailryx-node:v1.7.0@sha256:ab305ac6a65444e08090b56d6f666498b56d560f7351c96a8a84137ece9e6d3}")')" \
+	"$(py 'edit("compose.yaml", "trailryx-node:v1.8.0@sha256:e4b4306d5fb2576e3227313b9bc374f377fc7cae4ccadb966b6530dbff31e8b4}", "trailryx-node:v1.8.0@sha256:ab305ac6a65444e08090b56d6f666498b56d560f7351c96a8a84137ece9e6d3}")')" \
 	"is not pinned by a full sha256 digest"
 
 run_case "images-are-digest-pinned: the third-party postgres loses its digest" fail \
@@ -5412,7 +5412,7 @@ run_case "images-are-digest-pinned: the third-party postgres loses its digest" f
 
 run_case "images-are-digest-pinned: the installer names a digest compose does not run" fail \
 	'./scripts/images-are-digest-pinned.sh' \
-	"$(py 'edit_all("install.sh", "6bbd5dd135f203b45b955db0ca58c54cb10f64666e33798a6e869d170858cb5f", "1111111111111111111111111111111111111111111111111111111111111111")')" \
+	"$(py 'edit_all("install.sh", "b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b", "1111111111111111111111111111111111111111111111111111111111111111")')" \
 	"pinned to a digest compose.yaml does not run"
 
 run_case "images-are-digest-pinned: no image line left to judge" fail \
@@ -5680,7 +5680,7 @@ run_case "agent-tokens-are-wired: the agents key joins the list on the first run
 
 run_case "agent-tokens-are-wired: a re-run keeps the agents key the upgrade dropped" fail \
 	'./scripts/agent-tokens-are-wired.sh' \
-	"$(py 'edit("install.sh", "    agents|drills) case \" $STATIC_KEY_IDS_LIST \" in *\" $1 \"*) return 0 ;; *) return 1 ;; esac ;;", "    agents|drills) return 0 ;;")')" \
+	"$(py 'edit("install.sh", "    agents|drills|agent-*) case \" $STATIC_KEY_IDS_LIST \" in *\" $1 \"*) return 0 ;; *) return 1 ;; esac ;;", "    agents|drills|agent-*) return 0 ;;")')" \
 	"loses agents and drills, on both doors"
 
 run_case "agent-tokens-are-wired: the closing report stops saying which keys the run removed" fail \
@@ -6201,7 +6201,7 @@ run_case "broker-callers: the failmode becomes an operator switch" fail \
 
 run_case "broker-callers: the broker admits a key only it holds" fail \
 	"$BCK" \
-	"$(py 'edit("install.sh", "${broker:+,$broker:broker}$bc_spec\"", "${broker:+,$broker:broker}\"")')" \
+	"$(py 'edit("install.sh", "${broker:+,$broker:broker}$bc_spec$named_spec\"", "${broker:+,$broker:broker}$named_spec\"")')" \
 	"gateway holds no key of that id"
 
 run_case "broker-callers: the map binds none of the broker's callers" fail \
@@ -7180,28 +7180,13 @@ run_case "vouchryx-peer: the staged files are put in place before vouchryx reads
 
 run_case "vouchryx-peer: vouchryx's refusal of a staged file is read as a pass" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  grep -qF \"client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)\" <<<\"$out\" && return 0\n", "  return 0\n")')" \
+	"$(py 'edit("install.sh", "  vx_registry_says \"$want\" \"$out\" && return 0\n", "  return 0\n")')" \
 	"ppupper:"
 
 run_case "vouchryx-peer: vouchryx's refusal is printed with the digest in it" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "  why=\"$(sed -E \u0027s/sha256:[0-9a-f]{64}/sha256:<digest>/g\u0027 <<<\"$out\" \\\n", "  why=\"$(cat <<<\"$out\" \\\n")')" \
 	"ppdigest:"
-
-run_case "vouchryx-peer: the reload check misses a refused agents file" fail \
-	"$VXG" \
-	"$(py 'edit("install.sh", "    /VOUCHRYX_AGENTS_FILE was not reloaded/ { agents = \"bad\" }\n", "")')" \
-	"rlagbad:"
-
-run_case "vouchryx-peer: the reload check does not count the agents" fail \
-	"$VXG" \
-	"$(py 'edit("install.sh", "      if (!started || agents != \"ok\" || count != want) exit 1", "      if (!started || agents != \"ok\") exit 1")')" \
-	"rlcount:"
-
-run_case "vouchryx-peer: the reload check misses a refused key set" fail \
-	"$VXG" \
-	"$(py 'edit("install.sh", "      for (k in ks) if (ks[k] != \"ok\") exit 1\n", "")')" \
-	"rlksbad:"
 
 run_case "vouchryx-peer: status prints no reason under the peer FAIL" fail \
 	"$VXG" \
@@ -7211,12 +7196,12 @@ run_case "vouchryx-peer: status prints no reason under the peer FAIL" fail \
 run_case "vouchryx-peer: the install never makes vouchryx read its files again" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "  install_only check \"vouchryx reads its files again now\" \"vx_hup\"\n", "")')" \
-	"read its files again before the reload check"
+	"read its files again before the registry check"
 
 run_case "vouchryx-peer: status never asks whether vouchryx took its files" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  check_log \"vouchryx took the agents file and the peer\u0027s key set\" \"vx_reload_ok\"\n", "")')" \
-	"no check that vouchryx took the agents file"
+	"$(py 'edit("install.sh", "  check \"vouchryx takes the agents file and the peer\u0027s key set it runs with\" \"vx_registry_ok\"\n", "")')" \
+	"no check that vouchryx takes the agents file"
 
 run_case "vouchryx-peer: a kept key set copy that is not the recorded one is taken" fail \
 	"$VXG" \
@@ -7225,7 +7210,7 @@ run_case "vouchryx-peer: a kept key set copy that is not the recorded one is tak
 
 run_case "vouchryx-peer: the check takes a key set copy that is not the recorded one" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  [ -n \"$dig\" ] && [ \"$(vx_sha256 \"$jf\")\" = \"$dig\" ] \\\n", "  true \\\n")')" \
+	"$(py 'edit("install.sh", "  { [ -n \"$dig\" ] && [ \"$(vx_sha256 \"$jf\")\" = \"$dig\" ]; } \\\n", "  true \\\n")')" \
 	"chkjswap:"
 
 run_case "vouchryx-peer: .env takes the peer before vouchryx read its files" fail \
@@ -7329,6 +7314,288 @@ run_case "costcrew-reads-spend: the console reads the OpenAI folder as Bedrock's
 	"$CRS" \
 	"$(py 'edit("compose.yaml", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-bedrock\n", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-openai\n")')" \
 	"COSTCREW_FOCUS_DIR_BEDROCK is"
+
+run_case "broker-callers: with agent tokens off the broker's keys are left out of the map" fail \
+	"$BCK" \
+	"$(py 'edit("install.sh", "  for bid in $(broker_static_ids); do\n    bbind=\"$(broker_caller_binding \"$bid\")\"\n    if [ -z \"$bbind\" ] && broker_caller_covered", "  for bid in $([ \"${AGENT_TOKENS_ON:-0}\" = 1 ] && broker_static_ids); do\n    bbind=\"$(broker_caller_binding \"$bid\")\"\n    if [ -z \"$bbind\" ] && broker_caller_covered")')" \
+	"B2 (agent tokens off)"
+
+run_case "broker-callers: mcp_status names no agent" fail \
+	"$BCK" \
+	"$(py 'edit("install.sh", "\"x-fuse-agent-id: agent://local.invalid/install-check\"$", "\"x-fuse-trace: none\"$")')" \
+	"tools/list names no agent (x-fuse-agent-id)"
+
+# ---- CLAUDE.md invariant 93: a rate on every key, a budget on every unit ----------------------------
+KUB='./scripts/keys-and-units-are-bounded.sh'
+
+run_case "keys-and-units: the gateway loses its per-key rate" fail \
+	"$KUB" \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_KEY_RPS: ${KEY_RPS:-2}\n", "")')" \
+	"sets no TOKENFUSE_KEY_RPS"
+
+run_case "keys-and-units: the OpenAI door's calls in flight are unbounded" fail \
+	"$KUB" \
+	"$(py 'door("      TOKENFUSE_KEY_CONCURRENCY: ${KEY_CONCURRENCY:-8}\n", "")')" \
+	"sets no TOKENFUSE_KEY_CONCURRENCY"
+
+run_case "keys-and-units: the default rate becomes 200 a second" fail \
+	"$KUB" \
+	"$(py 'edit_all("compose.yaml", "${KEY_RPS:-2}", "${KEY_RPS:-200}")')" \
+	"not \${KEY_RPS:-2}"
+
+run_case "keys-and-units: a rate of 0 is taken" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", " && [[ \"$2\" =~ [1-9] ]] && awk -v v=\"$2\" \u0027BEGIN", " && awk -v v=\"$2\" \u0027BEGIN"); edit("install.sh", "exit !(v > 0 && v <= 1000000)", "exit !(v >= 0 && v <= 1000000)")')" \
+	"KEY_RPS=0 was taken"
+
+run_case "keys-and-units: a refused rate is printed" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "Its value is not printed. Nothing was installed.\"\n      KEY_LIMITS_SET=", "It was: $v. Nothing was installed.\"\n      KEY_LIMITS_SET=")')" \
+	"printed the value it was given"
+
+run_case "keys-and-units: UNIT_BUDGETS may name unit peer" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "    [ \"$u\" != peer ] ||", "    true ||")')" \
+	"without pointing at VOUCHRYX_PEER_BUDGET_USD"
+
+run_case "keys-and-units: a unit budget of 0 is taken" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", " && [[ \"$v\" =~ [1-9] ]]; }", "; }")')" \
+	"UNIT_BUDGETS=agents=0 was taken"
+
+run_case "keys-and-units: mint_resolve does not check UNIT_BUDGETS" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "  mint_budgets_resolve\n", "")')" \
+	"never calls mint_budgets_resolve"
+
+run_case "keys-and-units: the .env copy is made outside a private directory" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "  tmpd=\"$(mktemp -d)\" || die \"could not make a temporary directory to update .env\"\n  tmp=\"$tmpd/env\"", "  tmpd=\"$(mktemp)\" || die \"could not make a temporary directory to update .env\"\n  tmp=\"$tmpd\"")')" \
+	"outside a private directory"
+
+run_case "keys-and-units: a limit given is not kept for the next run" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "  [ -n \"$KEY_LIMITS_SET\" ] || return 0\n", "  return 0\n")')" \
+	"did not keep"
+
+run_case "keys-and-units: the agents' unit is minted with no budget" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "\"$(unit_budget_of console)\" \"$(unit_budget_of agents)\"", "\"$(unit_budget_of console)\" \"0\"")')" \
+	"unit agents carries no monthly budget above 0"
+
+run_case "keys-and-units: UNIT_BUDGETS is ignored by the mint" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "  list=\"${UNIT_BUDGETS:-}\"\n", "  list=\"\"\n")')" \
+	"carries 100, not 7.25"
+
+run_case "keys-and-units: the README forgets who chooses the run id" fail \
+	"$KUB" \
+	"$(py 'edit("README.md", "The run id stays the caller", "The run id is the caller")')" \
+	"run id stays the caller"
+
+# ---- CLAUDE.md invariant 92: a key speaks for one agent ------------------------------------------
+AKG='./scripts/a-key-speaks-for-one-agent.sh'
+
+run_case "a-key-speaks: the agents' key speaks for every agent under agents/ again" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "mint_key_entry agents agents \"agent://$MINT_DOMAIN/agents/operator\"", "mint_key_entry agents agents \"agent://$MINT_DOMAIN/agents/*\"")')" \
+	"keys[] agents names"
+
+run_case "a-key-speaks: an entry for many agents loses shared" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "  if [ \"$#\" -gt 1 ]; then\n    shared=\u0027, \"shared\": true\u0027\n", "  if false; then\n    shared=\u0027, \"shared\": true\u0027\n")')" \
+	"does not say \"shared\": true"
+
+run_case "a-key-speaks: every entry says shared, the one-agent keys too" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "  if [ \"$#\" -gt 1 ]; then\n    shared=\u0027, \"shared\": true\u0027\n", "  if true; then\n    shared=\u0027, \"shared\": true\u0027\n")')" \
+	"says shared for one agent"
+
+run_case "a-key-speaks: the broker's key names a peer site's agent" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "mint_key_entry broker broker \"agent://$MINT_DOMAIN/agents/operator\")", "mint_key_entry broker broker \"agent://$MINT_DOMAIN/agents/operator\" \"agent://peer.$MINT_DOMAIN/forge-bot\")")')" \
+	"unit_contradicts_map"
+
+run_case "a-key-speaks: the drills' key speaks for any agent under mockryx.local" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "MINT_DRILL_AGENTS=\"agent://mockryx.local/allow-list-rehearsal ", "MINT_DRILL_AGENTS=\"agent://mockryx.local/* agent://mockryx.local/allow-list-rehearsal ")')" \
+	"is a pattern"
+
+run_case "a-key-speaks: the drills' key may speak as an agent of this box" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "MINT_DRILL_AGENTS=\"agent://mockryx.local/allow-list-rehearsal ", "MINT_DRILL_AGENTS=\"agent://local/agents/operator agent://mockryx.local/allow-list-rehearsal ")')" \
+	"outside the drills' own domains"
+
+run_case "a-key-speaks: an upgrade keeps the agents' key every agent held" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    identity_env_set GATEWAY_AGENT_KEY \"\"\n    MINT_REMINT=1\n", "    MINT_REMINT=1\n")')" \
+	"kept the agents' key"
+
+run_case "a-key-speaks: the box is never marked as minted per agent" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "  [ \"$(identity_env_get GATEWAY_KEYS_PER_AGENT)\" = 1 ] || identity_env_set GATEWAY_KEYS_PER_AGENT 1\n", "")')" \
+	"did not write GATEWAY_KEYS_PER_AGENT=1"
+
+run_case "a-key-speaks: a named agent's key file is readable by others" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    chmod 0600 \"$dir/$n\" || die", "    chmod 0644 \"$dir/$n\" || die")')" \
+	"not 600"
+
+run_case "a-key-speaks: a dropped agent's key file stays" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    rm -f -- \"$e\" || die", "    true || die")')" \
+	"stayed after AGENT_NAMES dropped it"
+
+run_case "a-key-speaks: a refused AGENT_NAMES is printed" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "a-z, 0-9 and -, starting with a letter or a digit, at most 63 characters, comma separated). Its value is not printed.", "a-z, 0-9 and -, starting with a letter or a digit, at most 63 characters, comma separated): $raw.")')" \
+	"was echoed"
+
+run_case "a-key-speaks: a named agent's key joins the static list unasked" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    agents|drills|agent-*) case", "    agents|drills) case")')" \
+	"static_keep_ok"
+
+run_case "a-key-speaks: the refusal of a key for many agents loses its hint" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "        *\"(invariant 159)\"*) why159=", "        *\"(invariant 159 is not this)\"*) why159=")')" \
+	"give each agent its own key"
+
+run_case "a-key-speaks: the MCP broker is not handed the gateway's map" fail \
+	"$AKG" \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_IDENTITY_MAP: ${GATEWAY_IDENTITY_MAP:-}\n", "")')" \
+	"not handed the gateway's identity map"
+
+run_case "a-key-speaks: the MCP broker does not mount the map" fail \
+	"$AKG" \
+	"$(py 'edit("compose.yaml", "      - ./identity:/etc/tokenfuse/identity:ro\n", "")')" \
+	"does not mount ./identity read only"
+
+run_case "a-key-speaks: a new map leaves the MCP broker on the old one" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    docker restart \"$BROKER_CID\" >/dev/null || die", "    true \"$BROKER_CID\" >/dev/null || die")')" \
+	"does not restart the MCP broker"
+
+run_case "a-key-speaks: the forward check names a shared key too" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    if not one and k.get(\"shared\") is not True:", "    if not one:")')" \
+	"not exactly the key ops"
+
+run_case "a-key-speaks: an operator's map the next gateway refuses goes unmentioned" fail \
+	"$AKG" \
+	"$(py 'edit_all("install.sh", "\nidentity_many_warn \"$MAP_CHECK_IMAGE\"", "\n: identity_many_warn \"$MAP_CHECK_IMAGE\"")')" \
+	"never calls identity_many_warn"
+
+run_case "a-key-speaks: the installer tells an operator to bind a key to every agent" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "bound in your identity map to agent://$td/agents/operator, the agent whose", "bound in your identity map to agent://$td/agents/*, the agents whose")')" \
+	"tells an operator to bind"
+
+run_case "a-key-speaks: none is taken inside a list of names" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "      [ \"$n\" != none ] \\\n        || die", "      true \\\n        || die")')" \
+	"none-in-list"
+
+run_case "a-key-speaks: a line break in AGENT_NAMES is taken" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    *$\u0027\\n\u0027*|*$\u0027\\r\u0027*) die \"$from holds a line break", "    NONE_NEVER) die \"$from holds a line break")')" \
+	"newline"
+
+run_case "a-key-speaks: more than 64 agents are taken" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "[ \"$count\" -le 64 ] || die \"$from names", "[ \"$count\" -le 64000 ] || die \"$from names")')" \
+	"sixty-five"
+
+run_case "a-key-speaks: two named agents may hold one secret" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "      *\" $s \"*) die \"two of the client keys in .env", "      *\" $s zz \"*) die \"two of the client keys in .env")')" \
+	"one secret held by two named agents"
+
+run_case "a-key-speaks: agent-keys as a link is followed" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "  [ ! -L \"$dir\" ] || die", "  true || die")')" \
+	"agent-keys as a link was followed"
+
+run_case "a-key-speaks: a directory where a key file goes is taken" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    [ ! -d \"$dir/$n\" ] || die", "    true || die")')" \
+	"as a directory was taken"
+
+run_case "a-key-speaks: the trust domain may be ungranted.invalid" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "[ \"$td\" != ungranted.invalid ] \\\n    || die", "true \\\n    || die"); edit("install.sh", "[ \"$td\" != mockryx.local ] && [ \"$td\" != ungranted.invalid ]", "[ \"$td\" != mockryx.local ]")')" \
+	"ungranted.invalid was taken"
+
+run_case "a-key-speaks: the closing report does not say a key is not admitted" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "[ \"${AGENT_TOKENS_ON:-0}\" = 1 ] || return 0\n  if static_keep_ok", "return 0\n  if static_keep_ok")')" \
+	"not admitted"
+
+run_case "a-key-speaks: status checks no named agent key file" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "readable by its owner alone\" \"agent_named_keys_ok\"", "readable by its owner alone\" \"true\"")')" \
+	"agent_named_keys_ok"
+
+run_case "a-key-speaks: agent_named_keys_ok passes any file" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    [ -n \"$s\" ] && [ -f \"$f\" ] && [ ! -L \"$f\" ] && [ \"$(stat -c %a \"$f\")\" = 600 ] && [ \"$(cat \"$f\")\" = \"$s\" ] || return 1", "    true")')" \
+	"agent_named_keys_ok on"
+
+run_case "a-key-speaks: the README's drills-broker entry is a pattern again" fail \
+	"$AKG" \
+	"$(py 'edit("README.md", "\"agent://ungranted.invalid/rehearsal/no-grant\"]}", "\"agent://mockryx.local/*\"]}")')" \
+	"does not name agent://ungranted.invalid"
+
+run_case "a-key-speaks: the comment above the drills' ids is reworded (must pass)" pass \
+	"$AKG" \
+	"$(py 'edit("install.sh", "#   agents  the operator\u0027s own agent, bound to exactly", "#   agents  the operator\u0027s own agent, bound only to")')"
+
+# ---- CLAUDE.md invariant 91, amended: status asks vouchryx, not its log --------------------------
+
+run_case "vouchryx-peer: the registry check reads vouchryx's log again" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  cid=\"$($DC ps -q vouchryx 2>/dev/null)\"\n", "  $DC logs vouchryx >/dev/null 2>&1\n  cid=\"$($DC ps -q vouchryx 2>/dev/null)\"\n")')" \
+	"reads a log"
+
+run_case "vouchryx-peer: the registry check counts no agents" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  vx_registry_says \"$want\" \"$out\"\n}", "  grep -qF \"client_credentials grant is open: \" <<<\"$out\"\n}")')" \
+	"rrcount"
+
+run_case "vouchryx-peer: the registry check believes any agents file the container runs with" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  grep -qxF \"VOUCHRYX_AGENTS_FILE=$af\" <<<\"$env\" || return 1\n", "")')" \
+	"rrenvaf"
+
+run_case "vouchryx-peer: the registry check reads the files with another image" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  out=\"$(vx_registry_read \"$img\" ", "  out=\"$(vx_registry_read \"ghcr.io/taipanbox/vouchryx:latest\" ")')" \
+	"image other than the one"
+
+run_case "vouchryx-peer: vouchryx's own read is given a network" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  out=\"$($to docker run --rm --network none --read-only", "  out=\"$($to docker run --rm --read-only")')" \
+	"without '--network none'"
+
+run_case "vouchryx-peer: vouchryx's own read listens where it could stay up" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "      -e VOUCHRYX_ADDR=127.0.0.1:65536 \\\n", "      -e VOUCHRYX_ADDR=127.0.0.1:0 \\\n")')" \
+	"VOUCHRYX_ADDR=127.0.0.1:65536"
+
+run_case "vouchryx-peer: an agents file of no agents reads as a failed reload" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  if [ \"$1\" = 0 ]; then\n    grep -qF", "  if false; then\n    grep -qF")')" \
+	"rrzero"
+
+run_case "vouchryx-peer: the registry read has no time bound" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  out=\"$($to docker run --rm --network none --read-only", "  out=\"$(docker run --rm --network none --read-only")')" \
+	"no time bound"
+
+run_case "vouchryx-peer: the parse check counts agents itself again" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  vx_registry_says \"$want\" \"$out\" && return 0", "  grep -qF \"client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)\" <<<\"$out\" && return 0")')" \
+	"vx_peer_parse_check does not read"
 
 echo
 if [ -n "$(git status --porcelain)" ]; then

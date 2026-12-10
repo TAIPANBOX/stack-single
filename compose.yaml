@@ -26,7 +26,7 @@ name: agent-stack
 # The release this file belongs to, the same number as STACK_VERSION in install.sh: a piped
 # install fetches the two in separate requests, and refuses a pair that are not one tree.
 # A top-level x- key is no part of any service, so it recreates no container.
-x-stack-version: "1.16.0"
+x-stack-version: "1.17.0"
 
 x-restart: &restart
   restart: unless-stopped
@@ -947,7 +947,7 @@ services:
     pids_limit: 256
     mem_limit: 512m
     profiles: ["typed"]
-    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.6.1@sha256:77fc8d0f826bb840043c45ea3eb9f1dba1f73c1925c48502b942b2d491009239}
+    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}
     networks:
       - core
     # Group 10001, not 65532 alone, since 2026-09-26: the journal below moved
@@ -1058,7 +1058,7 @@ services:
     pids_limit: 1024
     mem_limit: 512m
     profiles: ["typed", "egress", "egress-browser"]
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.29.0@sha256:3a3cf0c6abc52ccb8bdc0daf513dbbc4ac20931ac0839bdd6e0a2f7557e6cb71}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.30.0@sha256:93fe7c8883588ce6ec93b8ea3686e4412abc3c52c031289030aaa9622b05a3fa}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20012:10001"
@@ -1098,6 +1098,12 @@ services:
       # (tokenfuse's own invariant 20); this launcher never sets
       # TOKENFUSE_MCP_ALLOW_OPEN_BIND.
       TOKENFUSE_MCP_KEYS: ${TOKENFUSE_MCP_KEYS:-}
+      # The gateway's identity map, read once at start (CLAUDE.md invariant 92): from tokenfuse's
+      # invariant 159 on, the broker holds a static key to the agents its keys[] entry names, under
+      # the same strict dial, and refuses 403 identity_mismatch. Every static key it admits is a
+      # gateway key bound in that map already (invariant 75). An older broker ignores the setting.
+      TOKENFUSE_IDENTITY_MAP: ${GATEWAY_IDENTITY_MAP:-}
+      TOKENFUSE_IDENTITY_STRICT: enforce
       # The one secret in the broker's vault, reusing typryx's own TYPRYX_KEYS
       # bare key (install.sh) rather than minting a second credential that
       # could drift from the one typryx itself checks. Scoped to typryx's
@@ -1196,6 +1202,8 @@ services:
       # the broker's own taint-gateway key (its directory, read only, this door alone).
       - ./delegation-public:/etc/tokenfuse/delegation:ro
       - ./broker:/run/broker:ro
+      # The gateway's identity map, read only, at the path GATEWAY_IDENTITY_MAP names (invariant 92).
+      - ./identity:/etc/tokenfuse/identity:ro
     # Agents reach the broker here; core reaches typryx, scopyx and the planes;
     # the risk-signal network reaches the proxy and wardryx; browser-broker
     # reaches scopyx-browser, which shares no other network with the broker;
@@ -1262,7 +1270,7 @@ services:
     pids_limit: 256
     mem_limit: 256m
     profiles: ["typed-risk-signal"]
-    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.6.1@sha256:77fc8d0f826bb840043c45ea3eb9f1dba1f73c1925c48502b942b2d491009239}
+    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}
     user: "65532:65532"
     command: ["wardryx-proxy"]
     environment:
@@ -1335,7 +1343,7 @@ services:
     pids_limit: 256
     mem_limit: 256m
     profiles: ["delegation"]
-    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.10.0@sha256:6bbd5dd135f203b45b955db0ca58c54cb10f64666e33798a6e869d170858cb5f}
+    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.11.0@sha256:b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b}
     # Not on guests: a declared container of another project gets its tokens
     # through guest-door, and never needs core for it (invariant 77).
     networks:
@@ -1436,7 +1444,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 512m
-    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.29.0@sha256:61d95eeb6c82eaf7e3585e769f15c803f9ed1ae729fe4478d1229db37f81f773}
+    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.30.0@sha256:feb30de02d9728bf835279b67da66f9df39e3edbc2a4e4d8bb4cea12123c6f1e}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20013:10001"
@@ -1484,7 +1492,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.29.0@sha256:3a3cf0c6abc52ccb8bdc0daf513dbbc4ac20931ac0839bdd6e0a2f7557e6cb71}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.30.0@sha256:93fe7c8883588ce6ec93b8ea3686e4412abc3c52c031289030aaa9622b05a3fa}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20010:10001"
@@ -1554,6 +1562,10 @@ services:
       # 2 on anything else, which `run-budget-ceiling.sh` and install.sh both
       # refuse first. `run-budget-ceiling.sh` holds that every gateway sets it.
       TOKENFUSE_MAX_RUN_BUDGET_USD: ${RUN_BUDGET_CEILING_USD:-5.00}
+      # A rate on every key (CLAUDE.md invariant 93): calls a second, the bucket, calls in flight.
+      TOKENFUSE_KEY_RPS: ${KEY_RPS:-2}
+      TOKENFUSE_KEY_BURST: ${KEY_BURST:-10}
+      TOKENFUSE_KEY_CONCURRENCY: ${KEY_CONCURRENCY:-8}
       TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway
       # With this unset, the gateway defaults its semantic response cache to
       # `shadow`: every call takes one global mutex, walks up to 10,000 cached
@@ -1728,7 +1740,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.29.0@sha256:3a3cf0c6abc52ccb8bdc0daf513dbbc4ac20931ac0839bdd6e0a2f7557e6cb71}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.30.0@sha256:93fe7c8883588ce6ec93b8ea3686e4412abc3c52c031289030aaa9622b05a3fa}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20011:10001"
@@ -1754,6 +1766,10 @@ services:
       TOKENFUSE_FIREWALL: ${TOKENFUSE_FIREWALL:-enforce}
       TOKENFUSE_DLP_PII: ${TOKENFUSE_DLP_PII:-shadow}
       TOKENFUSE_MAX_RUN_BUDGET_USD: ${RUN_BUDGET_CEILING_USD:-5.00}
+      # A rate on every key (CLAUDE.md invariant 93): calls a second, the bucket, calls in flight.
+      TOKENFUSE_KEY_RPS: ${KEY_RPS:-2}
+      TOKENFUSE_KEY_BURST: ${KEY_BURST:-10}
+      TOKENFUSE_KEY_CONCURRENCY: ${KEY_CONCURRENCY:-8}
       # OPENAI_DOOR_PROVIDER is `bedrock` when install.sh runs this door toward Amazon
       # Bedrock (BEDROCK_DOOR=1, invariant 90), and absent otherwise: the trace and the key
       # directory follow the provider, so a provider's key is never in the door while it
@@ -2162,7 +2178,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${TRAILRYX_IMAGE:-ghcr.io/taipanbox/trailryx-node:v1.7.0@sha256:a9b7ef893e422c18dd463cd9a54756ebfbff9d3f35ac592bbee8c59fc4d0105b}
+    image: ${TRAILRYX_IMAGE:-ghcr.io/taipanbox/trailryx-node:v1.8.0@sha256:e4b4306d5fb2576e3227313b9bc374f377fc7cae4ccadb966b6530dbff31e8b4}
     networks:
       - core
     user: "10001:10001"
@@ -2310,7 +2326,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.29.0@sha256:3a3cf0c6abc52ccb8bdc0daf513dbbc4ac20931ac0839bdd6e0a2f7557e6cb71}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.30.0@sha256:93fe7c8883588ce6ec93b8ea3686e4412abc3c52c031289030aaa9622b05a3fa}
     networks:
       - core
     user: "10001:10001"

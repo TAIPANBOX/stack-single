@@ -31,7 +31,7 @@
 #      install.sh and run in scratch STACK_DIRs:
 #        - a box with nothing given mints Felyx's key and the agents' key into .env (40
 #          characters, two different secrets), builds the spec `<felyx>:felyx,<agents>:agents`,
-#          a map binding `felyx` to exactly Felyx's id and `agents` to `agent://<td>/agents/*`
+#          a map binding `felyx` to exactly Felyx's id and `agents` to `agent://<td>/agents/operator`
 #          (a pattern that does not match Felyx's id), and writes the agents' key to
 #          $STACK_DIR/agent-key, 0600, holding that secret and nothing else, and the marker;
 #        - a re-run keeps every secret, the file and the map byte for byte;
@@ -216,7 +216,7 @@ K1="gate-secret-aaaaaaaaaaaaaaaaaaaaaa1"
 K2="gate-secret-bbbbbbbbbbbbbbbbbbbbbb2"
 printf '%s:treasury-bots\n%s:research-bots\n' "$K1" "$K2" >"$op/keys.txt"
 cat >"$op/map.json" <<'JSON'
-{"units":[{"id":"treasury"},{"id":"research"}],"keys":[{"key_id":"treasury-bots","unit":"treasury","agents":["agent://bank.example/treasury/*"]},{"key_id":"research-bots","unit":"research","agents":["agent://bank.example/research/*"]}]}
+{"units":[{"id":"treasury"},{"id":"research"}],"keys":[{"key_id":"treasury-bots","unit":"treasury","shared": true, "agents":["agent://bank.example/treasury/*"]},{"key_id":"research-bots","unit":"research","shared": true, "agents":["agent://bank.example/research/*"]}]}
 JSON
 FELYX_SET="gate-felyx-set-by-hand-cccccccccccccc"
 
@@ -285,7 +285,7 @@ if [ "$mint_ok" = 1 ]; then
     grep -qx 'SENTINEL=1' <<<"$(head -n 1 "$d/.env")" || fail "minting disturbed the rest of .env"
     if [ -s "$d/map.seen" ]; then
       python3 - "$d/map.seen" <<'PY' || problems=$((problems + 1))
-import fnmatch, json, sys
+import fnmatch, json, re, sys
 m = json.load(open(sys.argv[1]))
 units = {u.get("id") for u in m.get("units", [])}
 keys = {k.get("key_id"): k for k in m.get("keys", [])}
@@ -300,21 +300,36 @@ else:
     if keys["felyx"].get("agents") != [felyx_id]:
         no(f"the minted map binds felyx to {keys['felyx'].get('agents')}, not exactly [{felyx_id}]")
     pats = keys["agents"].get("agents") or []
-    if pats != ["agent://local/agents/*"]:
-        no(f"the minted map binds the agents' key to {pats}, not [agent://local/agents/*]")
+    if pats != ["agent://local/agents/operator"]:
+        no(f"the minted map binds the agents' key to {pats}, not [agent://local/agents/operator]: a key speaks for one agent")
+    if keys["agents"].get("shared") or keys["felyx"].get("shared"):
+        no("the minted map marks the agents' or Felyx's key shared, though each speaks for one agent")
     for p in pats:
         if p == "*" or (p.endswith("*") and felyx_id.startswith(p[:-1])) or p == felyx_id:
             no(f"the agents' key may speak as Felyx: its pattern {p} matches {felyx_id}")
-    if keys["drills"].get("agents") != ["agent://mockryx.local/*"]:
-        no(f"the minted map binds the drills' key to {keys['drills'].get('agents')}, not [agent://mockryx.local/*]")
+    want_drills = re.search(r'^MINT_DRILL_AGENTS="([^"]*)"', open("install.sh").read(), re.M)
+    want_drills = want_drills.group(1).split() if want_drills else []
+    if not want_drills:
+        no("install.sh has no MINT_DRILL_AGENTS, so the drills' agents could not be compared")
+    elif keys["drills"].get("agents") != want_drills:
+        no(f"the minted map binds the drills' key to {keys['drills'].get('agents')}, not the drills' own ids in MINT_DRILL_AGENTS")
+    if keys["drills"].get("shared") is not True:
+        no("the minted map does not mark the drills' key \"shared\": true, though it speaks for every drill agent")
+    for p in keys["drills"].get("agents") or []:
+        if "*" in p or not p.startswith("agent://mockryx.local/"):
+            no(f"the drills' key may speak for {p}, which is not one drill agent under agent://mockryx.local/")
     for p in keys["drills"].get("agents") or []:
         if p == "*" or (p.endswith("*") and felyx_id.startswith(p[:-1])) or p == felyx_id:
             no(f"the drills' key may speak as Felyx: its pattern {p} matches {felyx_id}")
     for k in keys.values():
         if k.get("unit") not in units:
             no(f"the minted map binds {k.get('key_id')} to unit {k.get('unit')!r}, which it does not declare")
-if any("budget_usd_month" in u for u in m.get("units", [])):
-    no("the minted map gives a unit a monthly budget: attribution only, a budget is the operator's decision")
+# Every minted unit carries a monthly budget above 0 (CLAUDE.md invariant 93, amending 35): one leaked key spends
+# no more than its unit's month. The amounts are judged by scripts/keys-and-units-are-bounded.sh.
+for u in m.get("units", []):
+    b = u.get("budget_usd_month")
+    if not isinstance(b, (int, float)) or isinstance(b, bool) or b <= 0:
+        no(f"the minted map's unit {u.get('id')!r} carries no monthly budget above 0, so a key in it spends without a bound")
 if m.get("prefixes"):
     no("the minted map has prefixes[], which attribute spend by a header the caller writes")
 sys.exit(1 if bad else 0)

@@ -365,7 +365,7 @@ fi
 # and must write the same one. A run that widens the list on its second pass admits, without a token, the
 # keys the installer minted for the agents and the fire drills: the defect this section exists to catch.
 lib2="$scratch/tworuns.sh"
-for fn in client_key_ids client_key_secret identity_env_get identity_env_set identity_env_has static_keep_ok broker_static_ids broker_caller_binding broker_caller_hint broker_caller_covered keys_file_id_secrets identity_map_binds_id agent_tokens_resolve agent_static_keys_apply; do
+for fn in client_key_ids client_key_secret identity_env_get identity_env_set identity_env_has static_keep_ok broker_static_ids broker_caller_binding broker_caller_hint broker_caller_covered keys_file_id_secrets identity_map_binds_id broker_callers_resolve agent_tokens_resolve agent_static_keys_apply; do
   awk -v n="$fn" 'index($0, n "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' install.sh
 done >"$lib2"
 if ! grep -q '^agent_tokens_resolve() {' "$lib2" || ! grep -q '^agent_static_keys_apply() {' "$lib2"; then

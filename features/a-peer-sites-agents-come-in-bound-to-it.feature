@@ -86,14 +86,22 @@ Feature: a peer site's agents come in only bound to that peer
 
   Scenario: the running vouchryx is asked whether it took the files
     Given a vouchryx that refused a file it read again and kept the agents it held
-    When the install or status reads its log
-    Then the check fails until the last word about each file is not a refusal and the agents it enrols are the file's lines, and status prints the reason under the FAIL
-    # -> gates-have-teeth.sh "vouchryx-peer: the reload check misses a refused agents file"
-    # -> gates-have-teeth.sh "vouchryx-peer: the reload check does not count the agents"
-    # -> gates-have-teeth.sh "vouchryx-peer: the reload check misses a refused key set"
+    When the install or status asks whether vouchryx takes its files
+    Then the check fails unless the container runs with the files .env names and vouchryx's own image, the one the container runs, enrols exactly the agents file's lines from them, and status prints the reason under the FAIL
+    # -> gates-have-teeth.sh "vouchryx-peer: the registry check counts no agents"
+    # -> gates-have-teeth.sh "vouchryx-peer: the registry check believes any agents file the container runs with"
+    # -> gates-have-teeth.sh "vouchryx-peer: the registry check reads the files with another image"
     # -> gates-have-teeth.sh "vouchryx-peer: the install never makes vouchryx read its files again"
     # -> gates-have-teeth.sh "vouchryx-peer: status never asks whether vouchryx took its files"
     # -> gates-have-teeth.sh "vouchryx-peer: status prints no reason under the peer FAIL"
+
+  Scenario: the answer does not depend on vouchryx's log
+    Given a vouchryx whose log was rotated away, emptied or never kept
+    When the install or status asks whether vouchryx takes its files
+    Then no log is read: vouchryx's own image reads the live files once, with no network, on a port it cannot listen on, and exits
+    # -> gates-have-teeth.sh "vouchryx-peer: the registry check reads vouchryx's log again"
+    # -> gates-have-teeth.sh "vouchryx-peer: vouchryx's own read is given a network"
+    # -> gates-have-teeth.sh "vouchryx-peer: vouchryx's own read listens where it could stay up"
 
   Scenario: rotating the peer's key set keeps its agents
     Given a site with a peer and its agents kept
@@ -125,3 +133,11 @@ Feature: a peer site's agents come in only bound to that peer
     # -> gates-have-teeth.sh "vouchryx-peer: a kept key set copy that is not the recorded one is taken"
     # -> gates-have-teeth.sh "vouchryx-peer: the check takes a key set copy that is not the recorded one"
     # -> gates-have-teeth.sh "vouchryx-peer: .env takes the peer before vouchryx read its files"
+
+  Scenario: a peer site with no agents is a valid state of vouchryx, not a failed reload
+    Given an agents file of no agents, which vouchryx v0.11.0 reads as a grant that refuses every agent
+    When the installer or status asks vouchryx what it took
+    Then it reads vouchryx's own words for that state, bounded in time, and does not call it a failed reload
+    # -> gates-have-teeth.sh "vouchryx-peer: an agents file of no agents reads as a failed reload"
+    # -> gates-have-teeth.sh "vouchryx-peer: the registry read has no time bound"
+    # -> gates-have-teeth.sh "vouchryx-peer: the parse check counts agents itself again"
