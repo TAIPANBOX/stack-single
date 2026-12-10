@@ -551,41 +551,77 @@ agent://peer.$TD/two|peer|local|workload:$PEER#agent://forge.example/agents/two"
   chk chkupper "chmod u+w delegation/agents && sed 's#peer.$TD/two#peer.$TD/Two#' delegation/agents >a && cat a >delegation/agents && rm a" \
     "an agents file with an upper-case local id" 'agents file'
 
-  # The running vouchryx took what the files say (vx_reload_ok), read from its log: a fake compose
-  # that prints a log fixture. vouchryx says a refused re-read once and keeps what it held, so the
-  # last word about each file is the state in force.
-  printf '#!/bin/sh\ncat "$FAKELOG"\n' >"$scratch/fakedc"
-  chmod +x "$scratch/fakedc"
-  L="$scratch/logs"
-  mkdir -p "$L"
-  START='vouchryx: the client_credentials grant is open: 3 agent(s) enrolled, 1 workload issuer(s)
-vouchryx: re-reading 2 watched file(s) every 30s and on SIGHUP
-vouchryx: version v0.10.0, listening on :4310, issuing as x, trusting 0 issuer(s), ttl 5m0s'
-  AGBAD='vouchryx: VOUCHRYX_AGENTS_FILE was not reloaded, the agents already enrolled stay enrolled: no'
-  AGOK='vouchryx: VOUCHRYX_AGENTS_FILE: the enrolled agents changed in /etc/vouchryx/agents, now 3 agent(s)'
-  KSBAD="vouchryx: VOUCHRYX_WORKLOAD_ISSUERS: the key set of $PEER was not reloaded, the keys already held stay in force: no kid"
-  KSOK="vouchryx: VOUCHRYX_WORKLOAD_ISSUERS: the key set file of $PEER at /etc/vouchryx/peer.jwks.json is usable again"
-  printf '%s\n' "$START" >"$L/good"
-  printf '%s\n' "${START/3 agent/2 agent}" >"$L/count"
-  printf '%s\n' "$START" "$AGBAD" >"$L/agbad"
-  printf '%s\n' "$START" "$AGBAD" "$AGOK" >"$L/agback"
-  printf '%s\n' "$START" "$AGOK" "$AGBAD" >"$L/agworse"
-  printf '%s\n' "$START" "${AGOK/now 3/now 4}" >"$L/agcount"
-  printf '%s\n' "$START" "$KSBAD" >"$L/ksbad"
-  printf '%s\n' "$START" "$KSBAD" "$KSOK" >"$L/ksback"
-  printf '%s\n' "$START" "$AGBAD" "$KSBAD" "$START" >"$L/restart"
-  : >"$L/empty"
-  rl() { run "$1" "@pgood" vx_reload_ok DC="$scratch/fakedc" FAKELOG="$L/$2"; }
-  for c in good agback ksback restart; do
-    rl "rl$c" "$c"
-    [ "$(rc "rl$c")" = 0 ] || fail "D. rl$c: the reload check failed on a vouchryx that took its files ($c): $(out "rl$c" | head -1)"
+  # The running vouchryx takes what the files say (vx_registry_ok), asked of vouchryx itself and
+  # never read from its log: a stub docker answers inspect with the container's image and
+  # environment and run with what vouchryx's own image would print over the live files, and records
+  # every call, so a check that read the log, or ran another image, is seen. A rotated or empty log
+  # changes nothing: the stub's logs answers nothing at all.
+  VXB="$scratch/vxbin"
+  mkdir -p "$VXB"
+  cat >"$VXB/docker" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$VXCALLS"
+case "$1" in
+  inspect) case "$3" in '{{.Image}}') printf '%s\n' "$VXIMG" ;; *) printf '%b' "$VXENV" ;; esac ;;
+  logs) exit 0 ;;
+  run) printf '%b\n' "$VXRUN"; exit "$VXRC" ;;
+  *) exit 0 ;;
+esac
+STUB
+  chmod +x "$VXB/docker"
+  printf '#!/bin/sh\nprintf "%%s\\n" "dc $*" >>"$VXCALLS"\n[ -z "$VXCID" ] || printf "%%s\\n" "$VXCID"\n' >"$scratch/vxdc"
+  chmod +x "$scratch/vxdc"
+  NAG="$(grep -c . "$scratch/box-pgood/delegation/agents")"
+  VXOK="vouchryx: the client_credentials grant is open: $NAG agent(s) enrolled, 1 workload issuer(s)\nvouchryx: listen tcp: address 65536: invalid port"
+  VXENV_OK="PATH=/x\nVOUCHRYX_ISSUER=$OWN\nVOUCHRYX_AGENTS_FILE=/etc/vouchryx/agents\nVOUCHRYX_WORKLOAD_ISSUERS=$WL\n"
+  # rr NAME [VAR=VALUE...]: vx_registry_ok on a copy of the good peer box, the stub's answers from the VARs.
+  rr() {
+    local n="$1"
+    shift
+    : >"$scratch/vxcalls-$n"
+    run "$n" "@pgood" vx_registry_ok PATH="$VXB:$PATH" DC="$scratch/vxdc" VXCALLS="$scratch/vxcalls-$n" \
+      VXCID=c0ffee VXIMG=sha256:vximage VXENV="$VXENV_OK" VXRUN="$VXOK" VXRC=1 "$@"
+  }
+  calls() { cat "$scratch/vxcalls-$1"; }
+  rr rrgood
+  [ "$(rc rrgood)" = 0 ] || fail "D. rrgood: the registry check failed on a vouchryx whose own image takes the live files: $(out rrgood | head -1)"
+  c="$(calls rrgood)"
+  grep -q '^logs' <<<"$c" && fail "D. rrgood: the registry check read vouchryx's log, which a rotation empties"
+  grep -q ' logs ' <<<"$c" && fail "D. rrgood: the registry check read vouchryx's log through compose, which a rotation empties"
+  runl="$(grep '^run ' <<<"$c")"
+  [ -n "$runl" ] || fail "D. rrgood: the registry check never ran vouchryx's image over the live files"
+  for want in "--rm" "--network none" "--read-only" "--cap-drop ALL" "--user 20002:10001" \
+    "-v $scratch/box-rrgood/delegation:/etc/vouchryx:ro" "VOUCHRYX_ADDR=127.0.0.1:65536" \
+    "VOUCHRYX_AGENTS_FILE=/etc/vouchryx/agents" "VOUCHRYX_WORKLOAD_ISSUERS=$WL" "VOUCHRYX_ISSUER=$OWN" "VOUCHRYX_SIGNER=file"; do
+    grep -qF -- "$want" <<<"$runl" || fail "D. rrgood: vouchryx's image was run without '$want': $runl"
   done
-  for c in count agbad agworse agcount ksbad empty; do
-    rl "rl$c" "$c"
-    [ "$(rc "rl$c")" != 0 ] || fail "D. rl$c: the reload check passed on a vouchryx that holds what its files do not say ($c)"
-  done
-  run rlnopeer "$BASE" vx_reload_ok DC="$scratch/fakedc" FAKELOG="$L/empty"
-  [ "$(rc rlnopeer)" = 0 ] || fail "D. rlnopeer: the reload check failed on a box with no peer, whose vouchryx reads no agents file"
+  [ "${runl##* }" = "sha256:vximage" ] || fail "D. rrgood: the registry check ran an image other than the one the running container runs: $runl"
+  # A log that was rotated away, or never kept, is neither a fault nor health: the stub keeps no log
+  # and the check above is held to never asking for one. What fails is what vouchryx says of the files.
+  rrcase() { # NAME what VAR=VALUE...: must fail
+    local n="$1" what="$2"
+    shift 2
+    rr "$n" "$@"
+    [ "$(rc "$n")" != 0 ] || fail "D. $n: the registry check passed on $what"
+  }
+  rrcase rrcount "a vouchryx that enrols another number of agents than the agents file holds" \
+    VXRUN="vouchryx: the client_credentials grant is open: $((NAG + 1)) agent(s) enrolled, 1 workload issuer(s)"
+  rrcase rrrefused "a vouchryx that refuses the live agents file" \
+    VXRUN="vouchryx: refusing to start: VOUCHRYX_AGENTS_FILE: line 2: no such org" VXRC=2
+  rrcase rrnorun "a docker that could not run vouchryx's image" VXRUN="docker: Error response from daemon" VXRC=125
+  rrcase rrnocont "a box where vouchryx is not running" VXCID=
+  rrcase rrnoimg "a container whose image could not be read" VXIMG=
+  rrcase rrenvaf "a container that runs with no agents file" \
+    VXENV="VOUCHRYX_ISSUER=$OWN\nVOUCHRYX_WORKLOAD_ISSUERS=$WL\n"
+  rrcase rrenvwl "a container that runs with another workload issuer line than .env names" \
+    VXENV="VOUCHRYX_ISSUER=$OWN\nVOUCHRYX_AGENTS_FILE=/etc/vouchryx/agents\nVOUCHRYX_WORKLOAD_ISSUERS=https://vouchryx.third.example|$OWN|/etc/vouchryx/peer.jwks.json|peer\n"
+  rrcase rrnoiss "a container with no issuer" \
+    VXENV="VOUCHRYX_AGENTS_FILE=/etc/vouchryx/agents\nVOUCHRYX_WORKLOAD_ISSUERS=$WL\n"
+  PRE="rm -f delegation/agents" rrcase rrnofile "a box whose agents file is gone"
+  : >"$scratch/vxcalls-rrnopeer"
+  run rrnopeer "$BASE" vx_registry_ok PATH="$VXB:$PATH" DC="$scratch/vxdc" VXCALLS="$scratch/vxcalls-rrnopeer" VXCID= VXIMG= VXENV= VXRUN= VXRC=1
+  [ "$(rc rrnopeer)" = 0 ] || fail "D. rrnopeer: the registry check failed on a box with no peer, whose vouchryx reads no agents file"
+  [ -s "$scratch/vxcalls-rrnopeer" ] && fail "D. rrnopeer: the registry check asked docker about a box with no peer: $(calls rrnopeer | head -1)"
 fi
 
 # ---- D, continued: compose and the installer's order for the receiving side (invariant 91) -----
@@ -714,9 +750,13 @@ SC="$(sed -n '/^stack_checks() {$/,/^# ---- status: /p' install.sh)"
 grep -qE '^[[:space:]]*vx_check "[^"]*" vx_peer_check$' <<<"$SC" \
   || fail "D. stack_checks has no vx_check that runs vx_peer_check, so status says nothing (or no reason) of a peer vouchryx would refuse"
 grep -qE '^[[:space:]]*install_only check "[^"]*" "vx_hup"$' <<<"$SC" \
-  || fail "D. stack_checks does not make vouchryx read its files again before the reload check (install only)"
-grep -qE '^[[:space:]]*check_log "[^"]*" "vx_reload_ok"$' <<<"$SC" \
-  || fail "D. stack_checks has no check that vouchryx took the agents file and the peer's key set, so a refused re-read keeps the old registry while every check is green"
+  || fail "D. stack_checks does not make vouchryx read its files again before the registry check (install only)"
+grep -qE '^[[:space:]]*check "[^"]*" "vx_registry_ok"$' <<<"$SC" \
+  || fail "D. stack_checks has no check that vouchryx takes the agents file and the peer's key set, so a refused re-read keeps the old registry while every check is green"
+grep -qE 'vx_reload_ok' <<<"$SC" \
+  && fail "D. stack_checks still reads vouchryx's log for its registry (vx_reload_ok), which a rotation empties"
+grep -qE 'logs' <<<"$(sed -n '/^vx_registry_ok() {$/,/^}$/p;/^vx_registry_read() {$/,/^}$/p;/^vx_hup() {$/,/^}$/p' install.sh)" \
+  && fail "D. vx_registry_ok, vx_registry_read or vx_hup reads a log, so status and the install depend on a log a rotation empties"
 grep -qE '^[[:space:]]*\[ -z "\$\{VX_PEER_BUDGET:-\}" \] \|\| printf .*"id": "peer".*"budget_usd_month": %s.* "\$VX_PEER_BUDGET"$' <<<"$(sed -n '/^mint_prepare() {$/,/^}$/p' install.sh)" \
   || fail "D. the identity map this installer mints gives unit peer no budget_usd_month from VOUCHRYX_PEER_BUDGET_USD, so a peer's agents spend here with no unit limit"
 l_rb="$(line_of '^# vouchryx-read: begin$')"

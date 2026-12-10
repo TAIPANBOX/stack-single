@@ -160,7 +160,7 @@ jobs:
               "$@" -d '{"model":"claude-haiku-4-5","max_tokens":1,"messages":[{"role":"user","content":"ci"}]}'
             printf ' %s\n' "$(sed -n 's/.*"type":"\([a-z_]*\)".*/\1/p' "$RUNNER_TEMP/body.json")"
           }
-          a="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/agents/ci')"
+          a="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/agents/operator')"
           b="$(call -H "x-fuse-key: $fkey" -H 'x-fuse-agent-id: agent://local/genaryx/felyx')"
           echo "the agents' static key, not listed: $a | Felyx's listed key: $b"
           [ "$a" = "401 agent_token_required" ] || { echo "::error::a static key the box does not list was not refused 401 agent_token_required: $a"; exit 1; }
@@ -422,12 +422,13 @@ jobs:
               "$@" -d '{"model":"claude-haiku-4-5","max_tokens":1,"messages":[{"role":"user","content":"ci"}]}'
             printf ' %s\n' "$(sed -n 's/.*"type":"\([a-z_]*\)".*/\1/p' "$RUNNER_TEMP/body.json")"
           }
-          a="$(call -H 'x-fuse-agent-id: agent://local/agents/ci')"
-          b="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/agents/ci')"
+          a="$(call -H 'x-fuse-agent-id: agent://local/agents/operator')"
+          b="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/agents/operator')"
           c="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/genaryx/felyx')"
           d="$(call -H "x-fuse-key: $fkey" -H 'x-fuse-agent-id: agent://local/genaryx/felyx')"
-          e="$(call -H "x-fuse-key: $fkey" -H 'x-fuse-agent-id: agent://local/agents/ci')"
-          echo "no key: $a | agents' key as an agent: $b | agents' key as Felyx: $c | Felyx's key as Felyx: $d | Felyx's key as an agent: $e"
+          e="$(call -H "x-fuse-key: $fkey" -H 'x-fuse-agent-id: agent://local/agents/operator')"
+          f="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/agents/ci')"
+          echo "no key: $a | agents' key as the operator agent: $b | agents' key as Felyx: $c | Felyx's key as Felyx: $d | Felyx's key as the operator agent: $e | agents' key as another agent: $f"
           # With agent tokens on (the default) the gateway names a call with no credential agent_token_required;
           # with WITH_AGENT_TOKENS=0 (static-only) it is the plain 401 unauthorized (CLAUDE.md invariant 47).
           noauth="401 agent_token_required"
@@ -437,8 +438,10 @@ jobs:
           # with agent tokens on it is refused 401 agent_token_required before identity, as an agent and as Felyx.
           # Static-only admits every static key (the off path, invariant 47), so there it still passes identity.
           if [ "${{ matrix.profile }}" = static-only ]; then
-            [ "${b%% *}" = 402 ] || { echo "::error::the agents' key speaking as an agent did not get past identity to the budget (402)"; exit 1; }
+            [ "${b%% *}" = 402 ] || { echo "::error::the agents' key speaking as the operator agent did not get past identity to the budget (402)"; exit 1; }
             [ "$c" = "403 identity_mismatch" ] || { echo "::error::the agents' key speaking as Felyx was not refused 403 identity_mismatch"; exit 1; }
+            # CLAUDE.md invariant 92: the agents' key speaks for the operator agent alone.
+            [ "$f" = "403 identity_mismatch" ] || { echo "::error::the agents' key speaking as another agent was not refused 403 identity_mismatch: $f"; exit 1; }
           else
             [ "$b" = "401 agent_token_required" ] || { echo "::error::the agents' key, not on the static list, was not refused 401 agent_token_required as an agent: $b"; exit 1; }
             [ "$c" = "401 agent_token_required" ] || { echo "::error::the agents' key, not on the static list, was not refused 401 agent_token_required as Felyx: $c"; exit 1; }
@@ -476,14 +479,17 @@ jobs:
               "$@" -d '{"model":"claude-haiku-4-5","max_tokens":1,"messages":[{"role":"user","content":"ci"}]}'
             printf ' %s\n' "$(sed -n 's/.*"type":"\([a-z_]*\)".*/\1/p' "$RUNNER_TEMP/body.json")"
           }
-          a="$(call -H 'x-fuse-agent-id: agent://local/agents/ci')"
-          b="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/agents/ci')"
+          a="$(call -H 'x-fuse-agent-id: agent://local/agents/operator')"
+          b="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/agents/operator')"
           c="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/genaryx/felyx')"
           d="$(call -H "x-fuse-key: $fkey" -H 'x-fuse-agent-id: agent://local/genaryx/felyx')"
-          e="$(call -H "x-fuse-key: $fkey" -H 'x-fuse-agent-id: agent://local/agents/ci')"
-          echo "no key: $a | agents' key as an agent: $b | agents' key as Felyx: $c | Felyx's key as Felyx: $d | Felyx's key as an agent: $e"
+          e="$(call -H "x-fuse-key: $fkey" -H 'x-fuse-agent-id: agent://local/agents/operator')"
+          f="$(call -H "x-fuse-key: $akey" -H 'x-fuse-agent-id: agent://local/agents/ci')"
+          echo "no key: $a | agents' key as the operator agent: $b | agents' key as Felyx: $c | Felyx's key as Felyx: $d | Felyx's key as the operator agent: $e | agents' key as another agent: $f"
           [ "$a" = "401 agent_token_required" ] || { echo "::error::a call with no key was not refused 401 agent_token_required: $a"; exit 1; }
-          [ "${b%% *}" = 402 ] || { echo "::error::the agents' key, named in STATIC_KEY_IDS, did not get past identity to the budget (402) as an agent: $b"; exit 1; }
+          [ "${b%% *}" = 402 ] || { echo "::error::the agents' key, named in STATIC_KEY_IDS, did not get past identity to the budget (402) as the operator agent: $b"; exit 1; }
+          # CLAUDE.md invariant 92: named on the list, it still speaks for the operator agent alone.
+          [ "$f" = "403 identity_mismatch" ] || { echo "::error::the agents' key, named in STATIC_KEY_IDS, was not refused 403 identity_mismatch as another agent: $f"; exit 1; }
           [ "$c" = "403 identity_mismatch" ] || { echo "::error::the agents' key, named in STATIC_KEY_IDS, was not refused 403 identity_mismatch as Felyx: $c"; exit 1; }
           [ "${d%% *}" = 402 ] || { echo "::error::Felyx's key speaking as Felyx did not get past identity to the budget (402): $d"; exit 1; }
           [ "$e" = "403 identity_mismatch" ] || { echo "::error::Felyx's key speaking as an agent was not refused 403 identity_mismatch: $e"; exit 1; }
@@ -1015,6 +1021,36 @@ jobs:
           fi
           sudo env STACK_DIR=/opt/agent-stack ./install.sh status 2>&1 | grep 'install journal:'
 
+      # CLAUDE.md invariant 92: each other agent gets a key of its own with AGENT_NAMES, bound to that agent
+      # alone; dropping the name removes the key. Last on the static-only leg, where a static key answers on
+      # its own, so the gateway's own answer is the proof.
+      - name: "static-only: AGENT_NAMES gives an agent a key of its own, and dropping the name takes it away"
+        if: matrix.profile == 'static-only'
+        run: |
+          cd /opt/agent-stack
+          sudo env STACK_DIR=/opt/agent-stack AGENT_NAMES=recon WITH_AGENT_TOKENS=0 "$GITHUB_WORKSPACE/install.sh" 2>&1 | tee "$RUNNER_TEMP/names.log"
+          grep -q "every check passed" "$RUNNER_TEMP/names.log" || { echo "::error::the AGENT_NAMES run did not pass every check"; exit 1; }
+          [ "$(sudo stat -c '%a %U' agent-keys/recon)" = "600 root" ] || { echo "::error::agent-keys/recon is not 600 root"; exit 1; }
+          [ "$(sudo stat -c '%a' agent-keys)" = 700 ] || { echo "::error::agent-keys/ is not 700"; exit 1; }
+          rkey="$(sudo cat agent-keys/recon)"
+          if grep -qF -e "$rkey" "$RUNNER_TEMP/names.log"; then echo "::error::recon's key appears in the installer's output"; exit 1; fi
+          call() {
+            curl -s -o "$RUNNER_TEMP/body.json" -w '%{http_code}' -X POST http://127.0.0.1:4100/v1/messages \
+              -H 'content-type: application/json' -H "x-fuse-run-id: ci-$RANDOM" -H 'x-fuse-budget-usd: 0.000001' \
+              "$@" -d '{"model":"claude-haiku-4-5","max_tokens":1,"messages":[{"role":"user","content":"ci"}]}'
+            printf ' %s\n' "$(sed -n 's/.*"type":"\([a-z_]*\)".*/\1/p' "$RUNNER_TEMP/body.json")"
+          }
+          a="$(call -H "x-fuse-key: $rkey" -H 'x-fuse-agent-id: agent://local/agents/recon')"
+          b="$(call -H "x-fuse-key: $rkey" -H 'x-fuse-agent-id: agent://local/agents/operator')"
+          echo "recon's key as recon: $a | recon's key as the operator agent: $b"
+          [ "${a%% *}" = 402 ] || { echo "::error::recon's key speaking as recon did not get past identity to the budget (402): $a"; exit 1; }
+          [ "$b" = "403 identity_mismatch" ] || { echo "::error::recon's key speaking as the operator agent was not refused 403 identity_mismatch: $b"; exit 1; }
+          sudo env STACK_DIR=/opt/agent-stack AGENT_NAMES=none WITH_AGENT_TOKENS=0 "$GITHUB_WORKSPACE/install.sh" 2>&1 | tee "$RUNNER_TEMP/names-none.log"
+          grep -q "every check passed" "$RUNNER_TEMP/names-none.log" || { echo "::error::the AGENT_NAMES=none run did not pass every check"; exit 1; }
+          if sudo test -e agent-keys/recon; then echo "::error::AGENT_NAMES=none left recon's key file"; exit 1; fi
+          c="$(call -H "x-fuse-key: $rkey" -H 'x-fuse-agent-id: agent://local/agents/recon')"
+          [ "$c" = "401 unauthorized" ] || { echo "::error::recon's key was not refused 401 once its name was dropped: $c"; exit 1; }
+
       - name: state on failure
         if: failure()
         run: |
@@ -1342,8 +1378,19 @@ jobs:
 
       - name: upgrade to this tree, and count what was recreated
         run: |
+          sudo sha256sum /opt/agent-stack/agent-key >"$RUNNER_TEMP/agent-key-before.sha"
           sudo env STACK_DIR=/opt/agent-stack ./install.sh 2>&1 | tee "$RUNNER_TEMP/upgrade.log"
           grep -q "every check passed" "$RUNNER_TEMP/upgrade.log" || { echo "::error::the upgrade did not pass every check"; exit 1; }
+          # CLAUDE.md invariant 92: a box minted before gets its agents' key minted again, once, and says so.
+          if grep -q 'GATEWAY_KEYS_PER_AGENT' "$RUNNER_TEMP/prev/install.sh"; then
+            echo "the previous tag already mints a key per agent, so nothing is minted again"
+          else
+            if sudo sha256sum /opt/agent-stack/agent-key | diff -q "$RUNNER_TEMP/agent-key-before.sha" - >/dev/null; then
+              echo "::error::the upgrade kept the agents' key every agent under agents/ held"; exit 1
+            fi
+            grep -q "minted again" "$RUNNER_TEMP/upgrade.log" || { echo "::error::the upgrade did not say the agents' key was minted again"; exit 1; }
+          fi
+          sudo grep -qx "GATEWAY_KEYS_PER_AGENT='1'" /opt/agent-stack/.env || { echo "::error::the upgrade did not mark the box GATEWAY_KEYS_PER_AGENT=1"; exit 1; }
           seen="$(grep -cE 'Container agent-stack-[a-z0-9-]+-1  (Recreate|Running|Started|Created)' "$RUNNER_TEMP/upgrade.log" || true)"
           [ "$seen" -gt 0 ] || { echo "::error::no line of compose's own in the log, so a count of nothing would mean nothing"; exit 1; }
           grep -E 'Container agent-stack-[a-z0-9-]+-1  Recreate$' "$RUNNER_TEMP/upgrade.log" | sort -u | tee "$RUNNER_TEMP/recreated.txt" || true

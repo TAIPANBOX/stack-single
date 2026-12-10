@@ -2146,7 +2146,7 @@ run_case "costcrew-runner-spends-through-the-gateway: the crew's key is not mint
 
 run_case "costcrew-runner-spends-through-the-gateway: the crew's key is bound to every agent" fail \
 	'./scripts/costcrew-runner-spends-through-the-gateway.sh' \
-	"$(py 'edit("install.sh", "agents\": [\"agent://%s/costcrew/*\"]}", "agents\": [\"agent://%s/*\"]}")')" \
+	"$(py 'edit("install.sh", "mint_key_entry costcrew costcrew \"agent://$MINT_DOMAIN/costcrew/*\"", "mint_key_entry costcrew costcrew \"agent://$MINT_DOMAIN/*\"")')" \
 	"does not bind the crew"
 
 run_case "costcrew-runner-spends-through-the-gateway: the console is given a gateway" fail \
@@ -4536,7 +4536,7 @@ run_case "metered-doors-require-keys: a box with the operator's own keys gets mi
 
 run_case "metered-doors-require-keys: the agents' key may speak as Felyx" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "\"agents\": [\"agent://%s/agents/*\"]", "\"agents\": [\"agent://%s/*\"]")')" \
+	"$(py 'edit("install.sh", "mint_key_entry agents agents \"agent://$MINT_DOMAIN/agents/operator\"", "mint_key_entry agents agents \"agent://$MINT_DOMAIN/*\"")')" \
 	"the agents' key may speak as Felyx"
 
 run_case "metered-doors-require-keys: the agent key file is readable by others" fail \
@@ -7188,21 +7188,6 @@ run_case "vouchryx-peer: vouchryx's refusal is printed with the digest in it" fa
 	"$(py 'edit("install.sh", "  why=\"$(sed -E \u0027s/sha256:[0-9a-f]{64}/sha256:<digest>/g\u0027 <<<\"$out\" \\\n", "  why=\"$(cat <<<\"$out\" \\\n")')" \
 	"ppdigest:"
 
-run_case "vouchryx-peer: the reload check misses a refused agents file" fail \
-	"$VXG" \
-	"$(py 'edit("install.sh", "    /VOUCHRYX_AGENTS_FILE was not reloaded/ { agents = \"bad\" }\n", "")')" \
-	"rlagbad:"
-
-run_case "vouchryx-peer: the reload check does not count the agents" fail \
-	"$VXG" \
-	"$(py 'edit("install.sh", "      if (!started || agents != \"ok\" || count != want) exit 1", "      if (!started || agents != \"ok\") exit 1")')" \
-	"rlcount:"
-
-run_case "vouchryx-peer: the reload check misses a refused key set" fail \
-	"$VXG" \
-	"$(py 'edit("install.sh", "      for (k in ks) if (ks[k] != \"ok\") exit 1\n", "")')" \
-	"rlksbad:"
-
 run_case "vouchryx-peer: status prints no reason under the peer FAIL" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "    [ -z \"$why\" ] || printf \u0027          %s\\n\u0027 \"$why\"\n", "")')" \
@@ -7211,12 +7196,12 @@ run_case "vouchryx-peer: status prints no reason under the peer FAIL" fail \
 run_case "vouchryx-peer: the install never makes vouchryx read its files again" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "  install_only check \"vouchryx reads its files again now\" \"vx_hup\"\n", "")')" \
-	"read its files again before the reload check"
+	"read its files again before the registry check"
 
 run_case "vouchryx-peer: status never asks whether vouchryx took its files" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  check_log \"vouchryx took the agents file and the peer\u0027s key set\" \"vx_reload_ok\"\n", "")')" \
-	"no check that vouchryx took the agents file"
+	"$(py 'edit("install.sh", "  check \"vouchryx takes the agents file and the peer\u0027s key set it runs with\" \"vx_registry_ok\"\n", "")')" \
+	"no check that vouchryx takes the agents file"
 
 run_case "vouchryx-peer: a kept key set copy that is not the recorded one is taken" fail \
 	"$VXG" \
@@ -7329,6 +7314,130 @@ run_case "costcrew-reads-spend: the console reads the OpenAI folder as Bedrock's
 	"$CRS" \
 	"$(py 'edit("compose.yaml", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-bedrock\n", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-openai\n")')" \
 	"COSTCREW_FOCUS_DIR_BEDROCK is"
+
+# ---- CLAUDE.md invariant 92: a key speaks for one agent ------------------------------------------
+AKG='./scripts/a-key-speaks-for-one-agent.sh'
+
+run_case "a-key-speaks: the agents' key speaks for every agent under agents/ again" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "mint_key_entry agents agents \"agent://$MINT_DOMAIN/agents/operator\"", "mint_key_entry agents agents \"agent://$MINT_DOMAIN/agents/*\"")')" \
+	"keys[] agents names"
+
+run_case "a-key-speaks: an entry for many agents loses shared" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "  if [ \"$#\" -gt 1 ]; then\n    shared=\u0027, \"shared\": true\u0027\n", "  if false; then\n    shared=\u0027, \"shared\": true\u0027\n")')" \
+	"does not say \"shared\": true"
+
+run_case "a-key-speaks: every entry says shared, the one-agent keys too" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "  if [ \"$#\" -gt 1 ]; then\n    shared=\u0027, \"shared\": true\u0027\n", "  if true; then\n    shared=\u0027, \"shared\": true\u0027\n")')" \
+	"says shared for one agent"
+
+run_case "a-key-speaks: the drills' key speaks for any agent under mockryx.local" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "MINT_DRILL_AGENTS=\"agent://mockryx.local/allow-list-rehearsal ", "MINT_DRILL_AGENTS=\"agent://mockryx.local/* agent://mockryx.local/allow-list-rehearsal ")')" \
+	"is a pattern"
+
+run_case "a-key-speaks: the drills' key may speak as an agent of this box" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "MINT_DRILL_AGENTS=\"agent://mockryx.local/allow-list-rehearsal ", "MINT_DRILL_AGENTS=\"agent://local/agents/operator agent://mockryx.local/allow-list-rehearsal ")')" \
+	"outside the drills' own domains"
+
+run_case "a-key-speaks: an upgrade keeps the agents' key every agent held" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    identity_env_set GATEWAY_AGENT_KEY \"\"\n    MINT_REMINT=1\n", "    MINT_REMINT=1\n")')" \
+	"kept the agents' key"
+
+run_case "a-key-speaks: the box is never marked as minted per agent" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "  [ \"$(identity_env_get GATEWAY_KEYS_PER_AGENT)\" = 1 ] || identity_env_set GATEWAY_KEYS_PER_AGENT 1\n", "")')" \
+	"did not write GATEWAY_KEYS_PER_AGENT=1"
+
+run_case "a-key-speaks: a named agent's key file is readable by others" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    chmod 0600 \"$dir/$n\" || die", "    chmod 0644 \"$dir/$n\" || die")')" \
+	"not 600"
+
+run_case "a-key-speaks: a dropped agent's key file stays" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    rm -f -- \"$e\" || die", "    true || die")')" \
+	"stayed after AGENT_NAMES dropped it"
+
+run_case "a-key-speaks: a refused AGENT_NAMES is printed" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "a-z, 0-9 and -, starting with a letter or a digit, at most 63 characters, comma separated). Its value is not printed.", "a-z, 0-9 and -, starting with a letter or a digit, at most 63 characters, comma separated): $raw.")')" \
+	"was echoed"
+
+run_case "a-key-speaks: a named agent's key joins the static list unasked" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    agents|drills|agent-*) case", "    agents|drills) case")')" \
+	"static_keep_ok"
+
+run_case "a-key-speaks: the refusal of a key for many agents loses its hint" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "        *\"(invariant 159)\"*) why159=", "        *\"(invariant 159 is not this)\"*) why159=")')" \
+	"give each agent its own key"
+
+run_case "a-key-speaks: the MCP broker is not handed the gateway's map" fail \
+	"$AKG" \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_IDENTITY_MAP: ${GATEWAY_IDENTITY_MAP:-}\n", "")')" \
+	"not handed the gateway's identity map"
+
+run_case "a-key-speaks: the MCP broker does not mount the map" fail \
+	"$AKG" \
+	"$(py 'edit("compose.yaml", "      - ./identity:/etc/tokenfuse/identity:ro\n", "")')" \
+	"does not mount ./identity read only"
+
+run_case "a-key-speaks: a new map leaves the MCP broker on the old one" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    docker restart \"$BROKER_CID\" >/dev/null || die", "    true \"$BROKER_CID\" >/dev/null || die")')" \
+	"does not restart the MCP broker"
+
+run_case "a-key-speaks: an operator's map the next gateway refuses goes unmentioned" fail \
+	"$AKG" \
+	"$(py 'edit_all("install.sh", "\nidentity_many_warn \"$MAP_CHECK_IMAGE\"", "\n: identity_many_warn \"$MAP_CHECK_IMAGE\"")')" \
+	"never calls identity_many_warn"
+
+run_case "a-key-speaks: the installer tells an operator to bind a key to every agent" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "bound in your identity map to agent://$td/agents/operator, the agent whose", "bound in your identity map to agent://$td/agents/*, the agents whose")')" \
+	"tells an operator to bind"
+
+run_case "a-key-speaks: the comment above the drills' ids is reworded (must pass)" pass \
+	"$AKG" \
+	"$(py 'edit("install.sh", "#   agents  the operator\u0027s own agent, bound to exactly", "#   agents  the operator\u0027s own agent, bound only to")')"
+
+# ---- CLAUDE.md invariant 91, amended: status asks vouchryx, not its log --------------------------
+
+run_case "vouchryx-peer: the registry check reads vouchryx's log again" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  cid=\"$($DC ps -q vouchryx 2>/dev/null)\"\n", "  $DC logs vouchryx >/dev/null 2>&1\n  cid=\"$($DC ps -q vouchryx 2>/dev/null)\"\n")')" \
+	"reads a log"
+
+run_case "vouchryx-peer: the registry check counts no agents" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  grep -qF \"client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)\" <<<\"$out\"\n}", "  grep -qF \"client_credentials grant is open: \" <<<\"$out\"\n}")')" \
+	"rrcount"
+
+run_case "vouchryx-peer: the registry check believes any agents file the container runs with" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  grep -qxF \"VOUCHRYX_AGENTS_FILE=$af\" <<<\"$env\" || return 1\n", "")')" \
+	"rrenvaf"
+
+run_case "vouchryx-peer: the registry check reads the files with another image" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  out=\"$(vx_registry_read \"$img\" ", "  out=\"$(vx_registry_read \"ghcr.io/taipanbox/vouchryx:latest\" ")')" \
+	"image other than the one"
+
+run_case "vouchryx-peer: vouchryx's own read is given a network" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  out=\"$(docker run --rm --network none --read-only", "  out=\"$(docker run --rm --read-only")')" \
+	"without '--network none'"
+
+run_case "vouchryx-peer: vouchryx's own read listens where it could stay up" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "      -e VOUCHRYX_ADDR=127.0.0.1:65536 \\\n", "      -e VOUCHRYX_ADDR=127.0.0.1:0 \\\n")')" \
+	"VOUCHRYX_ADDR=127.0.0.1:65536"
 
 echo
 if [ -n "$(git status --porcelain)" ]; then

@@ -203,6 +203,8 @@ jobs:
         run: ./scripts/vouchryx-issuer-is-the-doors.sh
       - name: the Bedrock door is the OpenAI door forwarding to Bedrock, opt-in (invariant 90)
         run: ./scripts/bedrock-door.sh
+      - name: a gateway key the installer mints speaks for one agent (invariant 92)
+        run: ./scripts/a-key-speaks-for-one-agent.sh
 
       # Last, because it mutates tracked files and restores them. It needs a
       # clean tree and says so plainly, so it also reports any earlier step

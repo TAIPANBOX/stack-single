@@ -25,7 +25,7 @@
 #      the same secret as the broker's own key for it: (1) an entry of GATEWAY_CLIENT_KEYS, (2) named
 #      on TOKENFUSE_AGENT_TOKENS_STATIC_KEYS, (3) bound in the minted identity map to the agent ids of
 #      its own caller and nothing wider (the installer's check key to agent://local.invalid/install-check,
-#      the drills' key to agent://mockryx.local/*), in a unit the map declares.
+#      the drills' key to each broker drill's own id), in a unit the map declares.
 #   C. TWO RUNS. A second run over the same .env writes the same spec, the same map and the same lists.
 #   D. A BROKER KEY THE INSTALLER DID NOT MINT is refused on a minted box before anything is started,
 #      naming the id, rather than listed without a gateway key.
@@ -109,7 +109,7 @@ for pair in "GEN:gen" "IDB:identity-files" "MINT:identity-mint" "TOK:agent-token
     fail "install.sh has no '# ${pair#*:}: begin' .. 'end' block, so this gate measured NOTHING about the broker's callers"
   fi
 done
-for fn in mint_prepare broker_static_ids agent_static_keys_apply broker_callers_apply; do
+for fn in mint_prepare mint_apply broker_static_ids agent_static_keys_apply broker_callers_apply; do
   grep -q "^$fn()" <<<"$MINT$TOK" || fail "install.sh defines no $fn, so this gate measured NOTHING about the broker's callers"
 done
 [ "$problems" -eq 0 ] || { printf 'broker-callers-are-gateway-keys: %d problem(s)\n' "$problems"; exit 1; }
@@ -117,7 +117,7 @@ done
 fx() { local s; s="$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9')"; printf '%s' "${s:0:40}"; }
 
 # run DIR [VAR=VALUE...]: one run of the installer's key steps over DIR/.env, as sections 3 and 3e do them:
-# mint_prepare (the spec and the map), identity_apply's write of the spec, then the static lists.
+# mint_prepare (the spec and the map), identity_apply's write of the spec, mint_apply, then the static lists.
 run() {
   local d="$1"
   shift
@@ -133,6 +133,7 @@ run() {
     mint_prepare
     cp "$IDENTITY_MAP_SRC" "$STACK_DIR/map.seen"
     identity_env_set GATEWAY_CLIENT_KEYS "$IDENTITY_KEYS_NEW"
+    mint_apply
     agent_static_keys_apply
     echo APPLIED' 2>&1
   printf 'rc=%s\n' "$?"
@@ -183,7 +184,7 @@ for e in (mm.group(1) if mm else "").split(","):
 listed = set(gl.split(","))
 narrow = {
     "stack-single": ["agent://local.invalid/install-check"],
-    "drills-broker": ["agent://mockryx.local/*"],
+    "drills-broker": re.search(r'^MINT_DRILLS_BROKER_AGENTS="([^"]*)"', open("install.sh").read(), re.M).group(1).split(),
 }
 bad = 0
 def no(msg):

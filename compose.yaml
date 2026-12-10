@@ -1098,6 +1098,12 @@ services:
       # (tokenfuse's own invariant 20); this launcher never sets
       # TOKENFUSE_MCP_ALLOW_OPEN_BIND.
       TOKENFUSE_MCP_KEYS: ${TOKENFUSE_MCP_KEYS:-}
+      # The gateway's identity map, read once at start (CLAUDE.md invariant 92): from tokenfuse's
+      # invariant 159 on, the broker holds a static key to the agents its keys[] entry names, under
+      # the same strict dial, and refuses 403 identity_mismatch. Every static key it admits is a
+      # gateway key bound in that map already (invariant 75). An older broker ignores the setting.
+      TOKENFUSE_IDENTITY_MAP: ${GATEWAY_IDENTITY_MAP:-}
+      TOKENFUSE_IDENTITY_STRICT: enforce
       # The one secret in the broker's vault, reusing typryx's own TYPRYX_KEYS
       # bare key (install.sh) rather than minting a second credential that
       # could drift from the one typryx itself checks. Scoped to typryx's
@@ -1196,6 +1202,8 @@ services:
       # the broker's own taint-gateway key (its directory, read only, this door alone).
       - ./delegation-public:/etc/tokenfuse/delegation:ro
       - ./broker:/run/broker:ro
+      # The gateway's identity map, read only, at the path GATEWAY_IDENTITY_MAP names (invariant 92).
+      - ./identity:/etc/tokenfuse/identity:ro
     # Agents reach the broker here; core reaches typryx, scopyx and the planes;
     # the risk-signal network reaches the proxy and wardryx; browser-broker
     # reaches scopyx-browser, which shares no other network with the broker;
