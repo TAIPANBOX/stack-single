@@ -630,7 +630,7 @@ else
   printf '%s\n' "$BLOCK" >"$scratch/k-block.sh"
   # Invariant 88: the doors' issuers are written from this site's vouchryx issuer, which the
   # `# vouchryx-issuer:` block resolves; lifted here too, so the doors are judged as install.sh writes them.
-  sed -n '/^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh >"$scratch/k-vx.sh"
+  sed -n '/^# vouchryx-read: begin$/,/^# vouchryx-read: end$/p; /^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh >"$scratch/k-vx.sh"
   [ -s "$scratch/k-vx.sh" ] || fail "K. install.sh has no '# vouchryx-issuer:' block, so the doors' issuer was not measured"
   cat >"$scratch/k-stubs.sh" <<'STUBS'
 die()  { echo "DIE: $*"; exit 3; }

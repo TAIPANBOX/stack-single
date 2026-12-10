@@ -2352,9 +2352,46 @@ VOUCHRYX_ISSUER=https://vouchryx.forge.example \
   to it. It needs agent tokens on and an issuer of this site's own, not the default and
   not the peer's; otherwise the installer refuses before touching the box.
   `VOUCHRYX_PEER_AUDIENCE=none` forgets it.
-- This launcher sends to a peer and takes no peer's tokens: taking them is the cluster
-  launcher's side (stack-k8s), and `VOUCHRYX_PEER_ISSUER`, `VOUCHRYX_PEER_JWKS_FILE` or
-  `VOUCHRYX_PEER_AGENTS` given here is refused, naming it.
+
+**Taking a peer site's agents** (CLAUDE.md invariant 91). The same settings and rules as
+the cluster launcher (stack-k8s), so either launcher can be either end, and one small
+cloud machine can be the hub two sites both name:
+
+```bash
+VOUCHRYX_ISSUER=https://vouchryx.cloud.example \
+  VOUCHRYX_PEER_ISSUER=https://vouchryx.forge.example \
+  VOUCHRYX_PEER_JWKS_FILE=/root/forge.jwks.json \
+  VOUCHRYX_PEER_AGENTS='agent://peer.cloud.example/forge-bot=agent://forge.example/agents/operator' \
+  ./install.sh
+```
+
+- `VOUCHRYX_PEER_ISSUER` is the peer site's own `VOUCHRYX_ISSUER`, and
+  `VOUCHRYX_PEER_JWKS_FILE` the public key set it signs with (its
+  `/.well-known/jwks.json`). They come together, with an issuer of this site's own. The
+  installer copies the key set to `delegation/peer.jwks.json` and writes vouchryx's
+  workload line `<peer>|<this issuer>|/etc/vouchryx/peer.jwks.json|peer` (vouchryx
+  invariant 34: a peer's agent token is taken only bound to its key, short-lived and
+  once). The peer's issuer also becomes an audience agents here may ask for, so the
+  two sites name each other.
+- `VOUCHRYX_PEER_AGENTS` is a comma-separated list of `<local id>=<peer subject>`. The
+  subject is the `sub` of the peer's agent token (a forge agent's is
+  `agent://<forge trust domain>/agents/<name>`); the local id is the agent's name here,
+  `agent://peer.<this trust domain>/<name>`, in unit `peer`, apart from this site's own
+  agents and their budget. Only an agent named here is taken; vouchryx binds it to the
+  peer's issuer and its subject, never to a key enrolled here.
+- The registry then lives in a file, `delegation/agents` (root, 0444, read only in
+  vouchryx through `VOUCHRYX_AGENTS_FILE`): this site's own agent first, one peer agent
+  per line after it. A refusal names the setting and the rule, never the value.
+- Every setting is kept in `.env` (the key set in `delegation/`) until it is changed;
+  to change the agents, give the three settings again. `VOUCHRYX_PEER_ISSUER=none` takes
+  the peer, its agents and both files away.
+- Before anything starts, and in `./install.sh status`, the installer reads the workload
+  line, the registry file and the key set back and stops on anything vouchryx would
+  refuse or this installer did not write (a line binding another issuer, a file others
+  can write, a peer that is also a trusted issuer).
+- A peer's revocations are not read here (vouchryx's README, Limits): revoke at both
+  sites, or ban here. When the peer rotates its key, give the new key set with the three
+  settings again.
 
 ## The FinOps console (CostCrew), optional
 

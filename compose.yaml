@@ -1402,6 +1402,14 @@ services:
       # its secret held only as a SHA-256 digest; install.sh writes the line when
       # WITH_AGENT_TOKENS=1. Empty, vouchryx enrols nobody and closes the grant.
       VOUCHRYX_AGENTS: ${VOUCHRYX_AGENTS:-}
+      # A peer site (CLAUDE.md invariant 91): with VOUCHRYX_PEER_ISSUER, install.sh moves the
+      # line above into ./delegation/agents, beside the peer's agents (one per line, which an
+      # .env value cannot hold), and names that file here, read only through the ./delegation
+      # mount below; vouchryx refuses both set. The workload line marks the peer's vouchryx
+      # `|peer` (vouchryx invariant 34) with its key set copied to ./delegation/peer.jwks.json.
+      # Both empty on a box with no peer, which vouchryx reads as unset.
+      VOUCHRYX_AGENTS_FILE: ${VOUCHRYX_AGENTS_FILE:-}
+      VOUCHRYX_WORKLOAD_ISSUERS: ${VOUCHRYX_WORKLOAD_ISSUERS:-}
       # The audiences a token may be issued for: exactly the two doors that verify
       # agent tokens, written by install.sh with the switch. Empty, the issuer alone.
       VOUCHRYX_ALLOWED_AUDIENCES: ${VOUCHRYX_ALLOWED_AUDIENCES:-}

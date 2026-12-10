@@ -75,7 +75,7 @@ fi
 
 # This site's vouchryx issuer (CLAUDE.md invariant 88): the slice writes the gateway's issuer
 # from it and checks every door against it before anything starts, so the block is lifted too.
-sed -n '/^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh >"$work/vx.sh"
+sed -n '/^# vouchryx-read: begin$/,/^# vouchryx-read: end$/p; /^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh >"$work/vx.sh"
 if ! grep -q '^vx_issuer_resolve()' "$work/vx.sh"; then
   echo "FAIL: install.sh has no '# vouchryx-issuer: begin' .. 'end' block, so the slice"
   echo "      cannot resolve the issuer it writes and this gate measured NOTHING."

@@ -398,6 +398,213 @@ install_only() {
   "$@"
 }
 
+# vouchryx-read: begin
+# The read-only half of this site's vouchryx settings (CLAUDE.md invariants 88 and 91): the helpers
+# that read .env and judge an issuer, and the check of a peer site's settings. Defined here, before
+# stack_checks, because `status` runs before the rest of this file is read and asks the same check.
+# Writes nothing. The `# vouchryx-issuer:` block below resolves and writes; the gates lift both.
+VX_ISSUER_DEFAULT='http://vouchryx:4310'
+
+vx_env_get() { # NAME: what .env holds for NAME, single quotes removed
+  local v
+  [ -f "$STACK_DIR/.env" ] || return 0
+  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
+  v="${v#\'}"
+  v="${v%\'}"
+  printf '%s' "$v"
+}
+
+# URL: what vouchryx's own validIssuerURL accepts, narrowed to plain text for the
+# shell that sources .env: http or https, a host (a name or a bracketed IPv6
+# literal), an optional port, an optional path of URL-safe characters, and no
+# userinfo, query, fragment, space, quote or dollar. At most 255 characters. One
+# spelling per site: a lower-case host of whole labels with no trailing dot, and a
+# port with no leading zero, so two spellings of one address cannot pass as two
+# sites' issuers (http://VOUCHRYX:4310 is http://vouchryx:4310 to every resolver).
+vx_issuer_ok() {
+  local LC_ALL=C label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
+  local re="^https?://(${label}(\\.${label})*|\\[[0-9a-f:.]+\\])(:[1-9][0-9]{0,4})?(/[A-Za-z0-9._~%+-]+)*/?\$"
+  [ "${#1}" -le 255 ] && [[ "$1" =~ $re ]]
+}
+
+# NAME: true when .env holds more than one line for NAME. compose and the shell that
+# sources .env take the last; vx_env_get reads the first, so two would let a check pass
+# on a line nothing uses.
+vx_env_twice() {
+  [ -f "$STACK_DIR/.env" ] || return 1
+  [ "$(grep -c "^$1=" "$STACK_DIR/.env")" -gt 1 ]
+}
+
+# Two issuers are the same site when they differ only by a trailing slash:
+# vouchryx trims it before it builds an htu (api.expectedHTU).
+vx_same() { [ "${1%/}" = "${2%/}" ]; }
+
+# Where vouchryx reads a peer site's public key set and its agent registry (CLAUDE.md invariant 91):
+# files in ./delegation, which compose.yaml mounts read only at /etc/vouchryx, into vouchryx alone.
+VX_PEER_JWKS_PATH='/etc/vouchryx/peer.jwks.json'
+VX_AGENTS_PATH='/etc/vouchryx/agents'
+
+# The trust domain this site's agent ids are in: .env, else this run's environment, else local.
+vx_td() {
+  local td
+  td="$(vx_env_get RECORD_TRUST_DOMAIN)"
+  [ -n "$td" ] || td="${RECORD_TRUST_DOMAIN:-local}"
+  printf '%s' "$td"
+}
+
+# FILE: why FILE is not a public key set a peer can be trusted by, printed; nothing when it is.
+# The rules stack-k8s applies to the same file (its lib/vouchryx-federation.sh): a JSON object with a
+# "keys" list holding at least one key, and no private or symmetric member. Never prints the file.
+vx_jwks_file_why() {
+  local f="$1" flat
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then echo "is not a readable regular file"; return 0; fi
+  [ "$(wc -c <"$f")" -le 65536 ] || { echo "is over 64 KiB, which no key set is"; return 0; }
+  [ "$(LC_ALL=C tr -d '[:print:][:space:]' <"$f" | wc -c)" -eq 0 ] || { echo "holds bytes that are not text"; return 0; }
+  flat="$(LC_ALL=C tr -d ' \t\r\n' <"$f")"
+  case "$flat" in "{"*"}") ;; *) echo "is not one JSON object"; return 0 ;; esac
+  [[ "$flat" =~ \"keys\":\[ ]] || { echo 'is not a JSON key set (no "keys" list)'; return 0; }
+  if [[ "$flat" =~ \"keys\":\[\] ]] || ! [[ "$flat" =~ \"kty\": ]]; then
+    echo "holds no key: a peer with an empty key set is trusted for nothing and fails every token"; return 0
+  fi
+  if [[ "$flat" =~ \"(d|p|q|dp|dq|qi|k|oth)\": ]]; then
+    echo "carries a private or symmetric key member (d, p, q, dp, dq, qi, k or oth): a peer's key set is public, and its private key never leaves the peer"
+  fi
+  return 0
+}
+
+# SPEC: the peer agents, one `<local id> <peer subject>` line per comma-separated pair, trimmed.
+vx_peer_pairs() {
+  local e loc sub
+  local -a es
+  IFS=, read -r -a es <<<"$1"
+  for e in "${es[@]}"; do
+    loc="${e%%=*}"
+    sub="${e#*=}"
+    loc="${loc#"${loc%%[! ]*}"}"; loc="${loc%"${loc##*[! ]}"}"
+    sub="${sub#"${sub%%[! ]*}"}"; sub="${sub%"${sub##*[! ]}"}"
+    [ -n "$loc$sub" ] || continue
+    printf '%s %s\n' "$loc" "$sub"
+  done
+}
+
+# SPEC TD: why SPEC is not a list of peer agents this site can enrol, printed; nothing when it is.
+# Each pair is `agent://peer.<TD>/<name>=<the peer token's sub>`: the local id in a namespace of its
+# own, apart from this site's agents and their unit, and the subject an agent id (vouchryx finds a
+# peer's agent by ForWorkload(peer issuer, sub)). Each side once. A refusal names the entry by its
+# place, never its text.
+vx_peer_agents_why() {
+  local spec="$1" td="$2" e loc sub n=0 locs=" " subs=" " LC_ALL=C
+  local idre='^agent://[a-z0-9]([a-z0-9.-]*[a-z0-9])?/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$'
+  local namere='^[A-Za-z0-9._-]+$'
+  local -a es
+  [ "${#spec}" -le 16384 ] || { echo "is over 16 KiB"; return 0; }
+  [[ "$spec" =~ ^[A-Za-z0-9._:/=,\ -]*$ ]] \
+    || { echo "carries a character no agent id holds (only letters, digits, '.', '_', '-', ':', '/', '=', ',' and spaces)"; return 0; }
+  IFS=, read -r -a es <<<"$spec"
+  for e in "${es[@]}"; do
+    [ -n "${e// /}" ] || continue
+    n=$((n + 1))
+    case "$e" in
+      *=*=*) echo "entry $n is not one '<local id>=<peer subject>' pair"; return 0 ;;
+      *=*) ;;
+      *) echo "entry $n is not a '<local id>=<peer subject>' pair"; return 0 ;;
+    esac
+    loc="${e%%=*}"; sub="${e#*=}"
+    loc="${loc#"${loc%%[! ]*}"}"; loc="${loc%"${loc##*[! ]}"}"
+    sub="${sub#"${sub%%[! ]*}"}"; sub="${sub%"${sub##*[! ]}"}"
+    case "$loc" in
+      "agent://peer.$td/"*) [[ "${loc#"agent://peer.$td/"}" =~ $namere ]] \
+        || { echo "entry $n: the local id is not agent://peer.$td/<name>, a name of letters, digits, '.', '_' and '-'"; return 0; } ;;
+      *) echo "entry $n: the local id is not in this site's peer namespace, agent://peer.$td/<name>, apart from its own agents"; return 0 ;;
+    esac
+    [[ "$sub" =~ $idre ]] || { echo "entry $n: the peer subject is not an agent id, agent://<peer trust domain>/<path>, the sub of the peer's token"; return 0; }
+    case "$locs" in *" $loc "*) echo "entry $n names a local id an earlier entry names"; return 0 ;; esac
+    case "$subs" in *" $sub "*) echo "entry $n binds a peer subject an earlier entry binds"; return 0 ;; esac
+    locs="$locs$loc "; subs="$subs$sub "
+  done
+  [ "$n" -gt 0 ] || echo "names no pair"
+  return 0
+}
+
+# PEER SPEC: the registry lines of the peer's agents, one per pair: unit `peer`, this site's org
+# (`local`, the org its own agent is enrolled in), bound to the peer's issuer and the agent's sub.
+vx_peer_lines() {
+  local loc sub
+  while IFS=' ' read -r loc sub; do
+    [ -n "$loc" ] || continue
+    printf '%s|peer|local|workload:%s#%s\n' "$loc" "$1" "$sub"
+  done <<<"$(vx_peer_pairs "$2")"
+}
+
+# ISSUER LIST: true when ISSUER is the iss of an entry of LIST (VOUCHRYX_TRUSTED_ISSUERS: entries
+# `iss|aud|jwks-path[|unbound]`, one per line).
+vx_in_trusted() {
+  local e
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    ! vx_same "${e%%|*}" "$1" || return 0
+  done <<<"$2"
+  return 1
+}
+
+# The peer check (CLAUDE.md invariant 91), at start (vx_doors_issuer_check) and in `status`: what
+# .env and ./delegation hold for a peer is what vouchryx takes and what this installer writes, or
+# the run stops before anything starts. Reads only; prints no value it judges.
+vx_peer_check() {
+  local v own peer spec wl af f jf why enrolled want rest
+  for v in VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_AGENTS VOUCHRYX_WORKLOAD_ISSUERS VOUCHRYX_AGENTS_FILE VOUCHRYX_AGENTS VOUCHRYX_TRUSTED_ISSUERS; do
+    ! vx_env_twice "$v" \
+      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and this check would read the first. Keep one line. Nothing was started."
+  done
+  own="$(vx_env_get VOUCHRYX_ISSUER)"
+  [ -n "$own" ] || own="$VX_ISSUER_DEFAULT"
+  peer="$(vx_env_get VOUCHRYX_PEER_ISSUER)"
+  spec="$(vx_env_get VOUCHRYX_PEER_AGENTS)"
+  wl="$(vx_env_get VOUCHRYX_WORKLOAD_ISSUERS)"
+  af="$(vx_env_get VOUCHRYX_AGENTS_FILE)"
+  f="$STACK_DIR/delegation/agents"
+  jf="$STACK_DIR/delegation/peer.jwks.json"
+  if [ -z "$peer" ]; then
+    [ -z "$spec$wl$af" ] \
+      || die "$STACK_DIR/.env holds peer agents, a workload issuer or an agents file and no VOUCHRYX_PEER_ISSUER: vouchryx would trust or enrol by settings no run of this installer wrote. Run the installer again, or VOUCHRYX_PEER_ISSUER=none. Nothing was started."
+    return 0
+  fi
+  vx_issuer_ok "$peer" \
+    || die "VOUCHRYX_PEER_ISSUER in $STACK_DIR/.env is not an absolute http or https URL with a host and no userinfo, query or fragment. Nothing was started."
+  ! vx_same "$own" "$VX_ISSUER_DEFAULT" \
+    || die "$STACK_DIR/.env names a peer site (VOUCHRYX_PEER_ISSUER) and this site's VOUCHRYX_ISSUER is still $VX_ISSUER_DEFAULT, which every site of this estate starts with. Give this site an issuer of its own. Nothing was started."
+  { ! vx_same "$peer" "$VX_ISSUER_DEFAULT" && ! vx_same "$peer" "$own"; } \
+    || die "VOUCHRYX_PEER_ISSUER in $STACK_DIR/.env is this site's own issuer or the default every site starts with, and vouchryx refuses a peer line naming its own issuer. Nothing was started."
+  ! vx_in_trusted "$peer" "$(vx_env_get VOUCHRYX_TRUSTED_ISSUERS)" \
+    || die "VOUCHRYX_TRUSTED_ISSUERS in $STACK_DIR/.env trusts the peer site too, and vouchryx refuses to start with a peer that is also a trusted issuer: there its agent token would be an exchange's actor token, asked none of the peer rules. Nothing was started."
+  [ "$wl" = "$peer|$own|$VX_PEER_JWKS_PATH|peer" ] \
+    || die "VOUCHRYX_WORKLOAD_ISSUERS in $STACK_DIR/.env is not exactly the peer's line, '<VOUCHRYX_PEER_ISSUER>|<VOUCHRYX_ISSUER>|$VX_PEER_JWKS_PATH|peer'. Run the installer again and it writes it. Nothing was started."
+  [ "$af" = "$VX_AGENTS_PATH" ] \
+    || die "VOUCHRYX_AGENTS_FILE in $STACK_DIR/.env is not $VX_AGENTS_PATH, the agents file this installer writes for a site with a peer. Run the installer again. Nothing was started."
+  [ -z "$(vx_env_get VOUCHRYX_AGENTS)" ] \
+    || die "$STACK_DIR/.env holds both VOUCHRYX_AGENTS and VOUCHRYX_AGENTS_FILE, and vouchryx refuses to start with both. Run the installer again and it moves this site's agent into the file. Nothing was started."
+  { [ -f "$jf" ] && [ ! -L "$jf" ]; } \
+    || die "the peer's key set copy, $jf, is gone or is not a plain file. Name VOUCHRYX_PEER_ISSUER and VOUCHRYX_PEER_JWKS_FILE again. Nothing was started."
+  why="$(vx_jwks_file_why "$jf")"
+  [ -z "$why" ] || die "the peer's key set copy, $jf, $why. Nothing was started."
+  { [ -f "$f" ] && [ ! -L "$f" ]; } \
+    || die "the agents file, $f, is gone or is not a plain file. Run the installer again. Nothing was started."
+  [ -z "$(find "$f" -prune \( -perm -020 -o -perm -002 \) -print)" ] \
+    || die "the agents file, $f, is writable by its group or by others, and whoever can write it enrols an agent (vouchryx refuses it too). Nothing was started."
+  if [ -n "$spec" ]; then
+    why="$(vx_peer_agents_why "$spec" "$(vx_td)")"
+    [ -z "$why" ] || die "VOUCHRYX_PEER_AGENTS in $STACK_DIR/.env $why. Nothing was started."
+  fi
+  enrolled="$(head -n 1 "$f")"
+  rest="$(tail -n +2 "$f")"
+  want=""
+  [ -z "$spec" ] || want="$(vx_peer_lines "$peer" "$spec")"
+  { [[ "${enrolled#"agent://$(vx_td)/agents/operator"}" =~ ^\|agents\|local\|sha256:[0-9a-f]{64}$ ]] && [ "$rest" = "$want" ]; } \
+    || die "the agents file, $f, is not this site's own agent and the peer's agents of VOUCHRYX_PEER_AGENTS, each bound workload:<VOUCHRYX_PEER_ISSUER>#<sub> in unit peer, and nothing else. Run the installer again and it writes it. Nothing was started."
+}
+
+# vouchryx-read: end
+
 # every check the verification runs, in the order it runs them. section 8 calls it
 # after the install; `status` calls it against a stack that is already up. The list is
 # written once, here, and both callers run this function (see status_main below).
@@ -868,6 +1075,8 @@ if compose_has vouchryx; then
         "! curl -fsS -m3 -o /dev/null http://127.0.0.1:4310/.well-known/jwks.json"
   check "vouchryx answers inside" "probe http://vouchryx:4310/.well-known/jwks.json"
   check "vouchryx holds a certified key, so it can issue a token" "vouchryx_can_sign"
+  # A peer site's settings in .env and ./delegation are ones vouchryx takes (CLAUDE.md invariant 91).
+  check "vouchryx's peer settings are ones it takes" "vx_peer_check"
   # Reachability is not the same as the gateway actually trusting it: this
   # reads the environment variable this run wrote, the same shape "console
   # resolves the money plane" checks a wired value rather than a live call.
@@ -4778,12 +4987,23 @@ agent_tokens_reach_note() {
 #                                  forgets it. Needs agent tokens on, and an issuer
 #                                  of this site's own.
 #
-# This site issues tokens addressed to a peer; it does not take a peer's tokens.
-# The receiving side, the `|peer` line in VOUCHRYX_WORKLOAD_ISSUERS and the peer's
-# agents in the registry, is the cluster launcher's (stack-k8s): vouchryx reads
-# its registry one agent per line, and this installer keeps .env one line per
-# value. So VOUCHRYX_PEER_ISSUER, VOUCHRYX_PEER_JWKS_FILE and VOUCHRYX_PEER_AGENTS
-# are refused here rather than ignored.
+#   VOUCHRYX_PEER_ISSUER=https://...  the receiving side (CLAUDE.md invariant 91): another
+#   VOUCHRYX_PEER_JWKS_FILE=/path      site's vouchryx trusted as a `|peer` workload issuer
+#                                  (vouchryx invariant 34), with its public key set,
+#                                  copied to ./delegation/peer.jwks.json. The peer's
+#                                  issuer is an audience here too, so the two sites name
+#                                  each other. Both come together, with this site's own
+#                                  issuer; `VOUCHRYX_PEER_ISSUER=none` takes the peer away.
+#   VOUCHRYX_PEER_AGENTS=...       comma-separated `<local id>=<peer subject>` pairs, given
+#                                  with the two above: each one registry line
+#                                  `<local id>|peer|local|workload:<peer>#<peer subject>`,
+#                                  the local id `agent://peer.<trust domain>/<name>`.
+#
+# The same settings and rules as the cluster launcher's (stack-k8s, its invariant 99).
+# vouchryx reads its registry one agent per line, and this installer keeps .env one
+# line per value, so a site with a peer has its registry in a file, ./delegation/agents
+# (VOUCHRYX_AGENTS_FILE), this site's own agent first and the peer's after it, and every
+# setting is kept in .env until it is changed.
 #
 # The doors' issuers (TOKENFUSE_DELEGATION_ISSUER on the gateway and the MCP
 # broker, WARDRYX_AGENT_TOKEN_ISSUER on wardryx) are written from VX_ISSUER and
@@ -4791,20 +5011,10 @@ agent_tokens_reach_note() {
 # starts and refuses a door that names another issuer. (gate:
 # scripts/vouchryx-issuer-is-the-doors.sh lifts this block out and runs it.)
 # vouchryx-issuer: begin
-VX_ISSUER_DEFAULT='http://vouchryx:4310'
 VX_ISSUER=""            # this site's issuer after this run
 VX_ISSUER_NEW=""        # the issuer this run named, "" when it named none
 VX_PEER_AUDIENCE=""     # the peer issuer agents here may address after this run, "" none
 VX_PEER_AUDIENCE_SET="" # what this run said: "" nothing, a URL, or none
-
-vx_env_get() { # NAME: what .env holds for NAME, single quotes removed
-  local v
-  [ -f "$STACK_DIR/.env" ] || return 0
-  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
-  v="${v#\'}"
-  v="${v%\'}"
-  printf '%s' "$v"
-}
 
 vx_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted
   local tmp
@@ -4823,39 +5033,10 @@ vx_env_forget() { # NAME: drop NAME's line from .env
   rm -f "$tmp"
 }
 
-# URL: what vouchryx's own validIssuerURL accepts, narrowed to plain text for the
-# shell that sources .env: http or https, a host (a name or a bracketed IPv6
-# literal), an optional port, an optional path of URL-safe characters, and no
-# userinfo, query, fragment, space, quote or dollar. At most 255 characters. One
-# spelling per site: a lower-case host of whole labels with no trailing dot, and a
-# port with no leading zero, so two spellings of one address cannot pass as two
-# sites' issuers (http://VOUCHRYX:4310 is http://vouchryx:4310 to every resolver).
-vx_issuer_ok() {
-  local LC_ALL=C label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
-  local re="^https?://(${label}(\\.${label})*|\\[[0-9a-f:.]+\\])(:[1-9][0-9]{0,4})?(/[A-Za-z0-9._~%+-]+)*/?\$"
-  [ "${#1}" -le 255 ] && [[ "$1" =~ $re ]]
-}
-
-# NAME: true when .env holds more than one line for NAME. compose and the shell that
-# sources .env take the last; vx_env_get reads the first, so two would let a check pass
-# on a line nothing uses.
-vx_env_twice() {
-  [ -f "$STACK_DIR/.env" ] || return 1
-  [ "$(grep -c "^$1=" "$STACK_DIR/.env")" -gt 1 ]
-}
-
-# Two issuers are the same site when they differ only by a trailing slash:
-# vouchryx trims it before it builds an htu (api.expectedHTU).
-vx_same() { [ "${1%/}" = "${2%/}" ]; }
-
 # Section 0, before anything is installed: this site's issuer and its peer
 # audience, refused here, naming what is wrong, with nothing touched. AGENT_TOKENS_ON
 # is agent_tokens_resolve's answer and is read, not set.
 vx_issuer_resolve() {
-  local v
-  for v in VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_JWKS_FILE VOUCHRYX_PEER_AGENTS; do
-    [ -z "${!v:-}" ] || die "$v is a setting of the site that takes a peer's tokens (the |peer line in VOUCHRYX_WORKLOAD_ISSUERS and the peer's agents in the registry), which is the cluster launcher, stack-k8s. This launcher issues tokens addressed to a peer: VOUCHRYX_PEER_AUDIENCE. Nothing was installed."
-  done
   VX_ISSUER_NEW="${VOUCHRYX_ISSUER:-}"
   VX_ISSUER="$VX_ISSUER_NEW"
   [ -n "$VX_ISSUER" ] || VX_ISSUER="$(vx_env_get VOUCHRYX_ISSUER)"
@@ -4868,6 +5049,15 @@ vx_issuer_resolve() {
     "") VX_PEER_AUDIENCE="$(vx_env_get VOUCHRYX_PEER_AUDIENCE)" ;;
     *) VX_PEER_AUDIENCE="$VX_PEER_AUDIENCE_SET" ;;
   esac
+  # A peer site this one takes tokens from is also an audience agents here may address (the two
+  # sites name each other, as on the cluster launcher). One peer per site: an audience naming
+  # another site than the peer is refused.
+  vx_peer_resolve
+  if [ -n "$VX_PEER" ]; then
+    [ -z "$VX_PEER_AUDIENCE" ] || vx_same "$VX_PEER_AUDIENCE" "$VX_PEER" \
+      || die "VOUCHRYX_PEER_AUDIENCE and VOUCHRYX_PEER_ISSUER (given now or kept in .env) name two different sites. A site has one peer, and the peer's issuer is already an audience agents here may ask for. Drop VOUCHRYX_PEER_AUDIENCE (VOUCHRYX_PEER_AUDIENCE=none), or name the same site. Nothing was installed."
+    VX_PEER_AUDIENCE="$VX_PEER"
+  fi
   [ -n "$VX_PEER_AUDIENCE" ] || return 0
   vx_issuer_ok "$VX_PEER_AUDIENCE" \
     || die "VOUCHRYX_PEER_AUDIENCE (given now or kept in .env) must be the peer site's VOUCHRYX_ISSUER exactly: an absolute http or https URL with a host and no userinfo, query or fragment. Nothing was installed."
@@ -4881,6 +5071,60 @@ vx_issuer_resolve() {
   fi
   if vx_same "$VX_PEER_AUDIENCE" "$VX_ISSUER"; then
     die "VOUCHRYX_PEER_AUDIENCE is this site's own VOUCHRYX_ISSUER ($VX_ISSUER). A peer is another site's vouchryx, with an issuer of its own. Nothing was installed."
+  fi
+}
+
+VX_PEER=""          # the peer site this one takes tokens from after this run, "" none (invariant 91)
+VX_PEER_SPEC=""     # its agents, the comma-separated pairs, "" none
+VX_PEER_JWKS_SRC="" # the key set this run copies in, or the copy kept in ./delegation
+
+# Section 0, from vx_issuer_resolve, before anything is installed: the receiving side's settings,
+# judged as the cluster launcher judges them, with nothing touched. A refusal names the variable and
+# the rule, never the value.
+vx_peer_resolve() {
+  local set="${VOUCHRYX_PEER_ISSUER:-}" kept why
+  kept="$(vx_env_get VOUCHRYX_PEER_ISSUER)"
+  VX_PEER=""; VX_PEER_SPEC=""; VX_PEER_JWKS_SRC=""
+  case "$set" in
+    none)
+      [ -z "${VOUCHRYX_PEER_JWKS_FILE:-}${VOUCHRYX_PEER_AGENTS:-}" ] \
+        || die "VOUCHRYX_PEER_ISSUER=none takes the peer away, and a peer key set or peer agents were given with it. Nothing was installed."
+      return 0 ;;
+    "")
+      [ -z "${VOUCHRYX_PEER_JWKS_FILE:-}" ] \
+        || die "VOUCHRYX_PEER_JWKS_FILE needs VOUCHRYX_PEER_ISSUER, the peer it is the key set of, given with it. Nothing was installed."
+      [ -z "${VOUCHRYX_PEER_AGENTS:-}" ] \
+        || die "VOUCHRYX_PEER_AGENTS needs VOUCHRYX_PEER_ISSUER and VOUCHRYX_PEER_JWKS_FILE given with it: the three come together. Nothing was installed."
+      [ -n "$kept" ] || return 0
+      VX_PEER="$kept"
+      VX_PEER_SPEC="$(vx_env_get VOUCHRYX_PEER_AGENTS)"
+      VX_PEER_JWKS_SRC="$STACK_DIR/delegation/peer.jwks.json"
+      { [ -f "$VX_PEER_JWKS_SRC" ] && [ ! -L "$VX_PEER_JWKS_SRC" ]; } \
+        || die "a peer is kept in .env (VOUCHRYX_PEER_ISSUER) and the copy of its key set in $STACK_DIR/delegation is gone. Name VOUCHRYX_PEER_ISSUER and VOUCHRYX_PEER_JWKS_FILE again, or VOUCHRYX_PEER_ISSUER=none. Nothing was installed." ;;
+    *)
+      VX_PEER="$set"
+      VX_PEER_SPEC="${VOUCHRYX_PEER_AGENTS:-}"
+      VX_PEER_JWKS_SRC="${VOUCHRYX_PEER_JWKS_FILE:-}"
+      [ -n "$VX_PEER_JWKS_SRC" ] \
+        || die "VOUCHRYX_PEER_ISSUER needs VOUCHRYX_PEER_JWKS_FILE, the peer's public key set, given with it. Nothing was installed." ;;
+  esac
+  vx_issuer_ok "$VX_PEER" \
+    || die "VOUCHRYX_PEER_ISSUER (given now or kept in .env) must be the peer site's VOUCHRYX_ISSUER exactly: an absolute http or https URL with a lower-case host and no userinfo, query, fragment, quote, '|', ',' or space. Nothing was installed."
+  [ "${AGENT_TOKENS_ON:-0}" = 1 ] \
+    || die "VOUCHRYX_PEER_ISSUER enrols a peer's agents for agent tokens, and agent tokens are off (WITH_AGENT_TOKENS=0), so the doors would take none of them. Turn agent tokens on, or VOUCHRYX_PEER_ISSUER=none. Nothing was installed."
+  ! vx_same "$VX_ISSUER" "$VX_ISSUER_DEFAULT" \
+    || die "a peer (VOUCHRYX_PEER_ISSUER) needs this site's own VOUCHRYX_ISSUER, an issuer of its own and not $VX_ISSUER_DEFAULT, which every site of this estate starts with: the peer's line names this site's issuer as the audience of its tokens. Nothing was installed."
+  ! vx_same "$VX_PEER" "$VX_ISSUER_DEFAULT" \
+    || die "VOUCHRYX_PEER_ISSUER is $VX_ISSUER_DEFAULT, the issuer every site of this estate starts with, so it names no one site. Nothing was installed."
+  ! vx_same "$VX_PEER" "$VX_ISSUER" \
+    || die "VOUCHRYX_PEER_ISSUER is this site's own VOUCHRYX_ISSUER: a peer is another site, and vouchryx refuses a peer line naming its own issuer. Nothing was installed."
+  ! vx_in_trusted "$VX_PEER" "${VOUCHRYX_TRUSTED_ISSUERS:-$(vx_env_get VOUCHRYX_TRUSTED_ISSUERS)}" \
+    || die "VOUCHRYX_TRUSTED_ISSUERS trusts the peer site too, and vouchryx refuses to start with a peer that is also a trusted issuer. Nothing was installed."
+  why="$(vx_jwks_file_why "$VX_PEER_JWKS_SRC")"
+  [ -z "$why" ] || die "VOUCHRYX_PEER_JWKS_FILE (or the copy of it kept in $STACK_DIR/delegation) $why. Nothing was installed."
+  if [ -n "$VX_PEER_SPEC" ]; then
+    why="$(vx_peer_agents_why "$VX_PEER_SPEC" "$(vx_td)")"
+    [ -z "$why" ] || die "VOUCHRYX_PEER_AGENTS (given now or kept in .env) $why. Nothing was installed."
   fi
 }
 
@@ -4909,6 +5153,46 @@ vx_issuer_apply() {
   [ -z "$VX_PEER_AUDIENCE" ] || note "vouchryx: agents here may ask for a token addressed to the peer $VX_PEER_AUDIENCE (vouchryx's peer exchange); the peer takes it only if it lists $VX_ISSUER as a |peer issuer and binds the agent to it"
 }
 
+# Section 3, right after agent_tokens_apply, which writes this site's own agent as VOUCHRYX_AGENTS:
+# with a peer, that line and the peer's agents go into ./delegation/agents (root, 0444, read only in
+# vouchryx at /etc/vouchryx/agents), the key set into ./delegation/peer.jwks.json the same way, and
+# .env names both; with none, every peer line and file goes and VOUCHRYX_AGENTS stays as written.
+vx_peer_apply() {
+  local d="$STACK_DIR/delegation" enrolled tmp v had
+  if [ -z "$VX_PEER" ]; then
+    had="$(vx_env_get VOUCHRYX_PEER_ISSUER)"
+    for v in VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_AGENTS VOUCHRYX_WORKLOAD_ISSUERS VOUCHRYX_AGENTS_FILE; do
+      vx_env_forget "$v"
+    done
+    rm -f "$d/agents" "$d/peer.jwks.json" || die "could not remove the peer's files from $d"
+    [ -z "$had" ] || note "vouchryx: the peer site $had is no longer trusted, and its agents are no longer enrolled here"
+    return 0
+  fi
+  enrolled="$(vx_env_get VOUCHRYX_AGENTS)"
+  [[ "$enrolled" =~ ^agent://[^\|]+\|agents\|local\|sha256:[0-9a-f]{64}$ ]] \
+    || die "internal: this site's own agent was not enrolled (VOUCHRYX_AGENTS) before the peer's agents were written beside it. Nothing was started."
+  mkdir -p "$d" || die "could not make $d"
+  tmp="$(mktemp "$d/.agents.XXXXXX")" || die "could not make a temporary file in $d"
+  if ! { { printf '%s\n' "$enrolled"; [ -z "$VX_PEER_SPEC" ] || vx_peer_lines "$VX_PEER" "$VX_PEER_SPEC"; } >"$tmp" \
+      && chmod 0444 "$tmp" && chown 0:0 "$tmp" && mv -f "$tmp" "$d/agents"; }; then
+    rm -f "$tmp"
+    die "could not write the agents file $d/agents"
+  fi
+  if [ "$VX_PEER_JWKS_SRC" != "$d/peer.jwks.json" ]; then
+    tmp="$(mktemp "$d/.peer-jwks.XXXXXX")" || die "could not make a temporary file in $d"
+    if ! { cat "$VX_PEER_JWKS_SRC" >"$tmp" && chmod 0444 "$tmp" && chown 0:0 "$tmp" && mv -f "$tmp" "$d/peer.jwks.json"; }; then
+      rm -f "$tmp"
+      die "could not copy the peer's key set into $d"
+    fi
+  fi
+  vx_env_set VOUCHRYX_PEER_ISSUER "$VX_PEER"
+  if [ -n "$VX_PEER_SPEC" ]; then vx_env_set VOUCHRYX_PEER_AGENTS "$VX_PEER_SPEC"; else vx_env_forget VOUCHRYX_PEER_AGENTS; fi
+  vx_env_set VOUCHRYX_WORKLOAD_ISSUERS "$VX_PEER|$VX_ISSUER|$VX_PEER_JWKS_PATH|peer"
+  vx_env_set VOUCHRYX_AGENTS_FILE "$VX_AGENTS_PATH"
+  vx_env_forget VOUCHRYX_AGENTS
+  note "vouchryx: takes tokens from the peer site $VX_PEER (a |peer workload issuer) for $(vx_peer_pairs "$VX_PEER_SPEC" | grep -c .) agent(s) bound to it, in unit peer; the registry is $d/agents"
+}
+
 # The startup check (CLAUDE.md invariant 88), run once every line is written and
 # before anything starts: every door issuer in .env is this site's issuer, and a
 # site with a peer has an issuer of its own that is not the peer's. Reads .env
@@ -4928,6 +5212,8 @@ vx_doors_issuer_check() {
     [ "$door" = "$own" ] \
       || die "$v in $STACK_DIR/.env is not this site's issuer: vouchryx issues as $own (VOUCHRYX_ISSUER), and the door compares a token's iss with its line exactly. A door that trusts another issuer refuses every token this site's vouchryx mints, or takes tokens another site minted. Run the installer again and it writes the doors from VOUCHRYX_ISSUER. Nothing was started."
   done
+  # A peer site's settings are ones vouchryx takes (CLAUDE.md invariant 91).
+  vx_peer_check
   peer="$(vx_env_get VOUCHRYX_PEER_AUDIENCE)"
   [ -n "$peer" ] || return 0
   ! vx_same "$own" "$VX_ISSUER_DEFAULT" \
@@ -5949,6 +6235,7 @@ bedrock_apply
 # This site's vouchryx issuer first (invariant 88): agent_tokens_apply writes the doors from it.
 vx_issuer_apply
 agent_tokens_apply
+vx_peer_apply
 scopyx_broker_keys_apply
 # The fire drills' key at the MCP broker (invariant 74): before section 3e names it on the broker's static list.
 drills_broker_key_apply
