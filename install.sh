@@ -3616,10 +3616,13 @@ key_limits_resolve() {
 
 # Write what this run was given where compose and the next run read it. Called once .env exists.
 key_limits_apply() {
-  local line name tmp
+  local line name tmp tmpd
   [ -n "$KEY_LIMITS_SET" ] || return 0
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  cp "$STACK_DIR/.env" "$tmp" || die "could not read $STACK_DIR/.env"
+  # A copy of .env holds every secret of the box: it lives in a directory only this user can enter (mktemp -d is
+  # 0700), whatever the umask, and is removed again.
+  tmpd="$(mktemp -d)" || die "could not make a temporary directory to update .env"
+  tmp="$tmpd/env"
+  cp "$STACK_DIR/.env" "$tmp" || { rm -rf "$tmpd"; die "could not read $STACK_DIR/.env"; }
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     name="${line%%=*}"
@@ -3627,8 +3630,8 @@ key_limits_apply() {
     printf "%s='%s'\n" "$name" "${line#*=}" >>"$tmp.n"
     mv -f "$tmp.n" "$tmp"
   done <<<"$KEY_LIMITS_SET"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
+  cat "$tmp" >"$STACK_DIR/.env" || { rm -rf "$tmpd"; die "could not update $STACK_DIR/.env"; }
+  rm -rf "$tmpd"
   note "per-key limits and unit budgets: kept in .env (KEY_RPS, KEY_BURST, KEY_CONCURRENCY, UNIT_BUDGETS)"
 }
 # key-limits: end

@@ -27,6 +27,7 @@ Feature: a key and a unit are bounded
     When the installer writes .env
     Then the value is there for the next run
     # -> gates-have-teeth.sh "keys-and-units: a limit given is not kept for the next run"
+    # -> gates-have-teeth.sh "keys-and-units: the .env copy is made outside a private directory"
 
   Scenario: every minted unit carries a monthly budget
     Given a box whose keys the installer mints

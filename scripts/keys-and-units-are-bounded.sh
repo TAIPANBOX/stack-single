@@ -114,6 +114,10 @@ grep -q '^  mint_budgets_resolve$' <<<"$(sed -n '/^mint_resolve() {/,/^}$/p' ins
   || fail "mint_resolve never calls mint_budgets_resolve, so UNIT_BUDGETS is taken unchecked and a bad figure reaches the minted map"
 [ "$problems" -eq 0 ] || { printf 'keys-and-units-are-bounded: %d problem(s)\n' "$problems"; exit 1; }
 
+grep -q 'mktemp -d' <<<"$(sed -n '/^key_limits_apply() {/,/^}$/p' <<<"$KL" | grep -v '^[[:space:]]*#')" \
+  || fail "key_limits_apply copies .env, which holds every secret of the box, outside a private directory (mktemp -d): a copy made with the default umask is readable by every local user"
+[ "$problems" -eq 0 ] || { printf 'keys-and-units-are-bounded: %d problem(s)\n' "$problems"; exit 1; }
+
 # kl DIR [VAR=VALUE...]: key_limits_resolve and mint_budgets_resolve (UNIT_BUDGETS lives with the units it budgets),
 # then key_limits_apply, over DIR/.env.
 kl() {

@@ -7368,6 +7368,11 @@ run_case "keys-and-units: mint_resolve does not check UNIT_BUDGETS" fail \
 	"$(py 'edit("install.sh", "  mint_budgets_resolve\n", "")')" \
 	"never calls mint_budgets_resolve"
 
+run_case "keys-and-units: the .env copy is made outside a private directory" fail \
+	"$KUB" \
+	"$(py 'edit("install.sh", "  tmpd=\"$(mktemp -d)\" || die \"could not make a temporary directory to update .env\"\n  tmp=\"$tmpd/env\"", "  tmpd=\"$(mktemp)\" || die \"could not make a temporary directory to update .env\"\n  tmp=\"$tmpd\"")')" \
+	"outside a private directory"
+
 run_case "keys-and-units: a limit given is not kept for the next run" fail \
 	"$KUB" \
 	"$(py 'edit("install.sh", "  [ -n \"$KEY_LIMITS_SET\" ] || return 0\n  tmp=\"$(mktemp)\"", "  return 0\n  tmp=\"$(mktemp)\"")')" \
