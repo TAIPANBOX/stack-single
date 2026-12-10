@@ -4810,14 +4810,14 @@ agent_tokens_resolve() {
       die "this box gave its own CLIENT_KEYS_FILE, and the MCP broker needs its own key in it, as a line '<secret>:broker' (the secret, a colon, then the word broker), bound in your identity map to agent://$td/agents/operator, the agent whose tool-call checks it relays. Add that line yourself, or set ADD_BROKER_KEY=1 and the installer mints the secret and appends the line, keeping the file's mode. Or WITH_AGENT_TOKENS=0 keeps static keys only (the weaker way out). Nothing was installed."
     fi
     if [ -n "${IDENTITY_MAP_FILE:-}" ] && ! identity_map_binds_broker "$IDENTITY_MAP_FILE"; then
-      die "your identity map does not bind key_id broker. Add a keys[] entry with key_id broker and agents ["agent://$td/agents/operator"] (with "shared": true and each agent if it relays for more) to the file named by IDENTITY_MAP_FILE, then run again. Nothing was installed."
+      die "your identity map does not bind key_id broker. Add a keys[] entry with key_id broker and agents [\"agent://$td/agents/operator\"] (with \"shared\": true and each agent if it relays for more) to the file named by IDENTITY_MAP_FILE, then run again. Nothing was installed."
     fi
     # The operator agent is enrolled at vouchryx in unit agents, and the gateway refuses its token as
     # unit_contradicts_map unless the map binds that agent in the same unit. Measured on forge 2026-10-25: a map
     # binding agent://<td>/agents/* only to the broker's unit answered 403 to a valid token. The binding is the operator's
     # agent alone since invariant 92: a key that speaks for many agents is one the next tokenfuse refuses.
     if [ -n "${IDENTITY_MAP_FILE:-}" ] && ! identity_map_has_agents_unit "$IDENTITY_MAP_FILE"; then
-      die "your identity map binds no key in unit agents, the unit this installer enrols agent://$td/agents/operator in at vouchryx, so the gateway would refuse that agent's token (unit_contradicts_map). Add a unit with id agents, a keys[] entry with key_id agents, unit agents and agents ["agent://$td/agents/operator"], and a matching '<secret>:agents' line in your keys file (the installer keeps that key off the static allow-list), then run again. Nothing was installed."
+      die "your identity map binds no key in unit agents, the unit this installer enrols agent://$td/agents/operator in at vouchryx, so the gateway would refuse that agent's token (unit_contradicts_map). Add a unit with id agents, a keys[] entry with key_id agents, unit agents and agents [\"agent://$td/agents/operator\"], and a matching '<secret>:agents' line in your keys file (the installer keeps that key off the static allow-list), then run again. Nothing was installed."
     fi
   fi
   # The broker's static callers are gateway keys too (CLAUDE.md invariant 75). Refused here, before anything is
