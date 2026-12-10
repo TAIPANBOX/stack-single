@@ -657,6 +657,7 @@ vx_check() {
 # Install only, before vx_reload_ok: the running vouchryx reads its files again now, not at its next
 # tick. Only once it says it watches them: a hang-up that arrives before vouchryx sets its handler
 # ends the process. A box with no agents file has nothing of the peer's to read again.
+# shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check`
 vx_hup() {
   local left=20
   [ -n "$(vx_env_get VOUCHRYX_AGENTS_FILE)" ] || return 0
@@ -674,6 +675,7 @@ vx_hup() {
 # force (a removed agent still gets tokens). The last word about each file since the last start is the
 # one in force, and the agents vouchryx enrols are the agents file's lines. A box with no peer reads no
 # agents file and passes.
+# shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check_log`
 vx_reload_ok() {
   local log want
   [ -n "$(vx_env_get VOUCHRYX_WORKLOAD_ISSUERS)" ] || return 0
@@ -5220,8 +5222,9 @@ vx_peer_resolve() {
         none) VX_PEER_SPEC="" ;;
         "")
           if [ -n "$kspec" ]; then
-            [ -n "$kept" ] && vx_same "$set" "$kept" \
-              || die "VOUCHRYX_PEER_ISSUER names another peer than the one kept in .env, and the peer agents kept there (VOUCHRYX_PEER_AGENTS) are that peer's subjects. Name VOUCHRYX_PEER_AGENTS for the new peer, or VOUCHRYX_PEER_AGENTS=none. Nothing was installed."
+            if [ -z "$kept" ] || ! vx_same "$set" "$kept"; then
+              die "VOUCHRYX_PEER_ISSUER names another peer than the one kept in .env, and the peer agents kept there (VOUCHRYX_PEER_AGENTS) are that peer's subjects. Name VOUCHRYX_PEER_AGENTS for the new peer, or VOUCHRYX_PEER_AGENTS=none. Nothing was installed."
+            fi
             VX_PEER_SPEC="$kspec"
           fi ;;
         *) VX_PEER_SPEC="$agents" ;;

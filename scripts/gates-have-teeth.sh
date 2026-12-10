@@ -7130,7 +7130,7 @@ run_case "vouchryx-peer: a key set rotated with no agents named drops the kept a
 
 run_case "vouchryx-peer: another peer over a kept list keeps the old peer's subjects" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "            [ -n \"$kept\" ] && vx_same \"$set\" \"$kept\" \\\n", "            true \\\n")')" \
+	"$(py 'edit("install.sh", "            if [ -z \"$kept\" ] || ! vx_same \"$set\" \"$kept\"; then\n", "            if false; then\n")')" \
 	"pmove:"
 
 run_case "vouchryx-peer: VOUCHRYX_PEER_AUDIENCE=none beside a peer is ignored" fail \
