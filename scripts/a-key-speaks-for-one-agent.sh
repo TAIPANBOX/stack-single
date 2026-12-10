@@ -22,11 +22,12 @@
 #   A. THE MINTED MAP, the `# identity-mint:` block run in scratch boxes (fresh, with
 #      agent tokens, the broker's callers, a CostCrew ceiling and a peer site's agents):
 #      every entry names one literal agent and says nothing of shared, or it is one of
-#      broker, drills, drills-broker, costcrew, says "shared": true and names exactly
-#      the agents its process speaks for: the operator's agent and the peer's agents
-#      (broker), the drills' own ids (drills, drills-broker), the crew (costcrew). The
-#      operator's key `agents` names agent://<td>/agents/operator alone. An entry the
-#      next tokenfuse would refuse is named as such.
+#      drills, drills-broker, costcrew, says "shared": true and names exactly
+#      the agents its process speaks for: the drills' own ids (drills, drills-broker),
+#      the crew (costcrew). The operator's key `agents` and the broker's key `broker`
+#      name agent://<td>/agents/operator alone, and no key names a peer site's agent
+#      (its token carries unit peer, which a key in another unit contradicts). An entry
+#      the next tokenfuse would refuse is named as such.
 #   B. THE UPGRADE: a .env an earlier release minted (the agents' key bound to every
 #      agent) gets a new agents' key, once, written to agent-key, and the marker; the
 #      other minted secrets stay; a second run changes nothing; nothing printed holds a
@@ -136,7 +137,7 @@ def no(msg):
     bad += 1
 
 
-SHARED_OK = {"broker", "drills", "drills-broker", "costcrew"}
+SHARED_OK = {"drills", "drills-broker", "costcrew"}
 for k in m.get("keys", []):
     kid = k.get("key_id")
     if kid in keys:
@@ -151,7 +152,13 @@ for k in m.get("keys", []):
     if shared and not many:
         no(f"keys[] {kid} says shared for one agent, which makes the gateway warn on every start for nothing")
     if shared and kid not in SHARED_OK:
-        no(f"keys[] {kid} says shared, and only the broker, the drills and the crew's runner are one process speaking for many")
+        no(f"keys[] {kid} says shared, and only the drills and the crew's runner are one process speaking for many")
+    # A peer site's agent comes in with a token whose unit is peer (CLAUDE.md invariant 91). The gateway refuses that
+    # token 403 unit_contradicts_map once any key of the map names the agent in another unit, so no key names one.
+    for a in agents if isinstance(agents, list) else []:
+        if isinstance(a, str) and a.startswith("agent://peer."):
+            no(f"keys[] {kid} names {a}, a peer site's agent: its token carries unit peer, and a key naming it in "
+               f"unit {k.get('unit')!r} makes the gateway refuse that token 403 unit_contradicts_map")
 for kid, want in expect.items():
     if want is None:
         if kid in keys:
@@ -190,7 +197,7 @@ if [ "$(rc_of "$out")" != 0 ]; then
 elif [ ! -s "$d/map.seen" ]; then
   fail "A. the installer composed no identity map with agent tokens on, so this gate measured NOTHING"
 else
-  judge "$d/map.seen" "A. agent tokens, a crew and a peer" "{\"felyx\": [\"agent://local/genaryx/felyx\"], \"agents\": [\"agent://local/agents/operator\"], \"drills\": $(ids_json "$DRILLS_GW"), \"broker\": [\"agent://local/agents/operator\", \"agent://peer.local/forge-bot\", \"agent://peer.local/two\"], \"costcrew\": [\"agent://local/costcrew/*\"], \"stack-single\": [\"agent://local.invalid/install-check\"], \"drills-broker\": $(ids_json "$DRILLS_MCP")}"
+  judge "$d/map.seen" "A. agent tokens, a crew and a peer" "{\"felyx\": [\"agent://local/genaryx/felyx\"], \"agents\": [\"agent://local/agents/operator\"], \"drills\": $(ids_json "$DRILLS_GW"), \"broker\": [\"agent://local/agents/operator\"], \"costcrew\": [\"agent://local/costcrew/*\"], \"stack-single\": [\"agent://local.invalid/install-check\"], \"drills-broker\": $(ids_json "$DRILLS_MCP")}"
 fi
 d="$(mk tokens)"
 out="$(run "$d" GATE_TOKENS=1)"

@@ -832,7 +832,7 @@ agent tokens on, the default, these keys are static, so the gateway admits one o
 `STATIC_KEY_IDS` names it (`STATIC_KEY_IDS=agent-recon`); an agent that can sign a proof
 should use its own token instead.
 
-The fire drills, the MCP broker and CostCrew's runner each speak for several agents, so
+The fire drills and CostCrew's runner each speak for several agents, so
 their entries say `"shared": true` and name each agent they serve (the crew's runner names
 `agent://<trust domain>/costcrew/*`, because the analysts a person hires are not known at
 install). From tokenfuse's invariant 159 on, the gateway refuses to start on an entry that

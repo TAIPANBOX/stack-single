@@ -4199,18 +4199,6 @@ mint_spec_secret() {
   return 0
 }
 
-# The local ids of a peer site's agents (VX_PEER_SPEC, <local id>=<peer subject> pairs), space-separated: the
-# agents the MCP broker relays tool-call checks for beside the operator's own.
-mint_peer_locals() {
-  local IFS=',' e loc out=""
-  for e in ${VX_PEER_SPEC:-}; do
-    loc="${e%%=*}"
-    loc="${loc#"${loc%%[! ]*}"}"; loc="${loc%"${loc##*[! ]}"}"
-    [ -z "$loc" ] || out="$out $loc"
-  done
-  printf '%s' "${out# }"
-}
-
 # Section 0f: the operator's named agents, from AGENT_NAMES (comma-separated, `none` for none) or what .env kept.
 # Each gets a key of its own; a value that is not a list of names is refused before anything is installed, and a
 # value the operator gave is never printed.
@@ -4307,7 +4295,7 @@ mint_env_secret() {
 # 3e as if they were the operator's files.
 mint_prepare() {
   local felyx agents drills costcrew broker why seen s bid bsecret bbind bc_spec="" bc_units="" bc_keys=""
-  local n nk_old nk_new="" named_spec="" named_keys="" served
+  local n nk_old nk_new="" named_spec="" named_keys=""
   [ "$MINT_ON" = 1 ] || return 0
   mint_env_secret GENARYX_COPILOT_FUSE_KEY
   # The agents' key an earlier release minted spoke for every agent under agents/, so any agent the operator
@@ -4413,20 +4401,18 @@ mint_prepare() {
     # A peer site's agents spend here in unit peer, with the budget VOUCHRYX_PEER_BUDGET_USD names
     # (CLAUDE.md invariant 91); without peer agents there is no such unit.
     [ -z "${VX_PEER_BUDGET:-}" ] || printf ',\n    {"id": "peer", "name": "A peer site agents (VOUCHRYX_PEER_AGENTS)", "budget_usd_month": %s}' "$VX_PEER_BUDGET"
-    # One key per agent (CLAUDE.md invariant 92): felyx and the operator's agent each name one id; the drills
-    # and the broker are one process speaking for many, so they say shared and name exactly those agents; the
-    # crew's runner speaks for whichever analysts the operator hires in the console, so it names the crew's
-    # namespace, shared, and no other agent of the domain.
+    # One key per agent (CLAUDE.md invariant 92): felyx, the operator's agent and the broker each name one id; the
+    # drills are one process speaking for many, so they say shared and name exactly those agents; the crew's runner
+    # speaks for whichever analysts the operator hires in the console, so it names the crew's namespace, shared, and
+    # no other agent of the domain. The broker names the operator's agent alone and no peer site's agent: the
+    # gateway's tool-call check reads no map, and a peer agent's token carries unit peer, which the gateway refuses
+    # 403 unit_contradicts_map once a key names that agent in another unit (CLAUDE.md invariant 91).
     printf '\n  ],\n  "keys": [\n    %s,\n    %s,\n    ' \
       "$(mint_key_entry felyx console "agent://$MINT_DOMAIN/genaryx/felyx")" \
       "$(mint_key_entry agents agents "agent://$MINT_DOMAIN/agents/operator")"
     # shellcheck disable=SC2086  # the drills' agent ids, one word each
     mint_key_entry drills drills $MINT_DRILL_AGENTS
-    if [ -n "$broker" ]; then
-      served="agent://$MINT_DOMAIN/agents/operator $(mint_peer_locals)"
-      # shellcheck disable=SC2086  # the agents whose tool-call checks the broker relays, one word each
-      printf ',\n    %s' "$(mint_key_entry broker broker $served)"
-    fi
+    [ -z "$broker" ] || printf ',\n    %s' "$(mint_key_entry broker broker "agent://$MINT_DOMAIN/agents/operator")"
     if [ "$costcrew_on" = 1 ]; then
       printf ',\n    %s' "$(mint_key_entry costcrew costcrew "agent://$MINT_DOMAIN/costcrew/*")"
     fi
@@ -4810,7 +4796,7 @@ agent_tokens_resolve() {
       die "this box gave its own CLIENT_KEYS_FILE, and the MCP broker needs its own key in it, as a line '<secret>:broker' (the secret, a colon, then the word broker), bound in your identity map to agent://$td/agents/operator, the agent whose tool-call checks it relays. Add that line yourself, or set ADD_BROKER_KEY=1 and the installer mints the secret and appends the line, keeping the file's mode. Or WITH_AGENT_TOKENS=0 keeps static keys only (the weaker way out). Nothing was installed."
     fi
     if [ -n "${IDENTITY_MAP_FILE:-}" ] && ! identity_map_binds_broker "$IDENTITY_MAP_FILE"; then
-      die "your identity map does not bind key_id broker. Add a keys[] entry with key_id broker and agents [\"agent://$td/agents/operator\"] (with \"shared\": true and each agent if it relays for more) to the file named by IDENTITY_MAP_FILE, then run again. Nothing was installed."
+      die "your identity map does not bind key_id broker. Add a keys[] entry with key_id broker and agents [\"agent://$td/agents/operator\"] to the file named by IDENTITY_MAP_FILE, then run again. Nothing was installed."
     fi
     # The operator agent is enrolled at vouchryx in unit agents, and the gateway refuses its token as
     # unit_contradicts_map unless the map binds that agent in the same unit. Measured on forge 2026-10-25: a map

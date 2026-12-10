@@ -7333,6 +7333,11 @@ run_case "a-key-speaks: every entry says shared, the one-agent keys too" fail \
 	"$(py 'edit("install.sh", "  if [ \"$#\" -gt 1 ]; then\n    shared=\u0027, \"shared\": true\u0027\n", "  if true; then\n    shared=\u0027, \"shared\": true\u0027\n")')" \
 	"says shared for one agent"
 
+run_case "a-key-speaks: the broker's key names a peer site's agent" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "mint_key_entry broker broker \"agent://$MINT_DOMAIN/agents/operator\")", "mint_key_entry broker broker \"agent://$MINT_DOMAIN/agents/operator\" \"agent://peer.$MINT_DOMAIN/forge-bot\")")')" \
+	"unit_contradicts_map"
+
 run_case "a-key-speaks: the drills' key speaks for any agent under mockryx.local" fail \
 	"$AKG" \
 	"$(py 'edit("install.sh", "MINT_DRILL_AGENTS=\"agent://mockryx.local/allow-list-rehearsal ", "MINT_DRILL_AGENTS=\"agent://mockryx.local/* agent://mockryx.local/allow-list-rehearsal ")')" \
