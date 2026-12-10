@@ -6201,7 +6201,7 @@ run_case "broker-callers: the failmode becomes an operator switch" fail \
 
 run_case "broker-callers: the broker admits a key only it holds" fail \
 	"$BCK" \
-	"$(py 'edit("install.sh", "${broker:+,$broker:broker}$bc_spec\"", "${broker:+,$broker:broker}\"")')" \
+	"$(py 'edit("install.sh", "${broker:+,$broker:broker}$bc_spec$named_spec\"", "${broker:+,$broker:broker}$named_spec\"")')" \
 	"gateway holds no key of that id"
 
 run_case "broker-callers: the map binds none of the broker's callers" fail \
