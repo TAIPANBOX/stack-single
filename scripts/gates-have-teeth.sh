@@ -4546,12 +4546,12 @@ run_case "metered-doors-require-keys: the agent key file is readable by others" 
 
 run_case "metered-doors-require-keys: the closing report prints the agents' key" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "printf \x27  agent://%s/agents/operator  %s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\"", "printf \x27  agent://%s/agents/operator  %s %s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\" \"$(identity_env_get GATEWAY_AGENT_KEY)\"")')" \
+	"$(py 'edit("install.sh", "printf \x27  agent://%s/agents/operator  %s%s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\" \"$(mint_static_mark agents)\"", "printf \x27  agent://%s/agents/operator  %s %s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\" \"$(identity_env_get GATEWAY_AGENT_KEY)\"")')" \
 	"a minted secret appears"
 
 run_case "metered-doors-require-keys: the closing report stops naming the agents' key file" fail \
 	'./scripts/metered-doors-require-keys.sh' \
-	"$(py 'edit("install.sh", "printf \x27  agent://%s/agents/operator  %s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\"", "printf \x27  agent://%s/agents/operator  %s\\n\x27 \"$MINT_DOMAIN\" \".env\"")')" \
+	"$(py 'edit("install.sh", "printf \x27  agent://%s/agents/operator  %s%s\\n\x27 \"$MINT_DOMAIN\" \"$STACK_DIR/agent-key\" \"$(mint_static_mark agents)\"", "printf \x27  agent://%s/agents/operator  %s\\n\x27 \"$MINT_DOMAIN\" \".env\"")')" \
 	"does not name the agents' key file"
 
 run_case "metered-doors-require-keys: a map without keys is accepted" fail \
@@ -5412,7 +5412,7 @@ run_case "images-are-digest-pinned: the third-party postgres loses its digest" f
 
 run_case "images-are-digest-pinned: the installer names a digest compose does not run" fail \
 	'./scripts/images-are-digest-pinned.sh' \
-	"$(py 'edit_all("install.sh", "6bbd5dd135f203b45b955db0ca58c54cb10f64666e33798a6e869d170858cb5f", "1111111111111111111111111111111111111111111111111111111111111111")')" \
+	"$(py 'edit_all("install.sh", "b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b", "1111111111111111111111111111111111111111111111111111111111111111")')" \
 	"pinned to a digest compose.yaml does not run"
 
 run_case "images-are-digest-pinned: no image line left to judge" fail \
@@ -7180,7 +7180,7 @@ run_case "vouchryx-peer: the staged files are put in place before vouchryx reads
 
 run_case "vouchryx-peer: vouchryx's refusal of a staged file is read as a pass" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  grep -qF \"client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)\" <<<\"$out\" && return 0\n", "  return 0\n")')" \
+	"$(py 'edit("install.sh", "  vx_registry_says \"$want\" \"$out\" && return 0\n", "  return 0\n")')" \
 	"ppupper:"
 
 run_case "vouchryx-peer: vouchryx's refusal is printed with the digest in it" fail \
@@ -7210,7 +7210,7 @@ run_case "vouchryx-peer: a kept key set copy that is not the recorded one is tak
 
 run_case "vouchryx-peer: the check takes a key set copy that is not the recorded one" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  [ -n \"$dig\" ] && [ \"$(vx_sha256 \"$jf\")\" = \"$dig\" ] \\\n", "  true \\\n")')" \
+	"$(py 'edit("install.sh", "  { [ -n \"$dig\" ] && [ \"$(vx_sha256 \"$jf\")\" = \"$dig\" ]; } \\\n", "  true \\\n")')" \
 	"chkjswap:"
 
 run_case "vouchryx-peer: .env takes the peer before vouchryx read its files" fail \
@@ -7375,7 +7375,7 @@ run_case "keys-and-units: the .env copy is made outside a private directory" fai
 
 run_case "keys-and-units: a limit given is not kept for the next run" fail \
 	"$KUB" \
-	"$(py 'edit("install.sh", "  [ -n \"$KEY_LIMITS_SET\" ] || return 0\n  tmp=\"$(mktemp)\"", "  return 0\n  tmp=\"$(mktemp)\"")')" \
+	"$(py 'edit("install.sh", "  [ -n \"$KEY_LIMITS_SET\" ] || return 0\n", "  return 0\n")')" \
 	"did not keep"
 
 run_case "keys-and-units: the agents' unit is minted with no budget" fail \
@@ -7559,7 +7559,7 @@ run_case "vouchryx-peer: the registry check reads vouchryx's log again" fail \
 
 run_case "vouchryx-peer: the registry check counts no agents" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "  grep -qF \"client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)\" <<<\"$out\"\n}", "  grep -qF \"client_credentials grant is open: \" <<<\"$out\"\n}")')" \
+	"$(py 'edit("install.sh", "  vx_registry_says \"$want\" \"$out\"\n}", "  grep -qF \"client_credentials grant is open: \" <<<\"$out\"\n}")')" \
 	"rrcount"
 
 run_case "vouchryx-peer: the registry check believes any agents file the container runs with" fail \
@@ -7584,7 +7584,7 @@ run_case "vouchryx-peer: vouchryx's own read listens where it could stay up" fai
 
 run_case "vouchryx-peer: an agents file of no agents reads as a failed reload" fail \
 	"$VXG" \
-	"$(py 'edit("install.sh", "    grep -qF 'enrols no agent, so the client_credentials grant refuses every agent' <<<\"$2\"", "    false")')" \
+	"$(py 'edit("install.sh", "  if [ \"$1\" = 0 ]; then\n    grep -qF", "  if false; then\n    grep -qF")')" \
 	"rrzero"
 
 run_case "vouchryx-peer: the registry read has no time bound" fail \
