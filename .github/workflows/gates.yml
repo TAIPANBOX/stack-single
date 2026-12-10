@@ -199,6 +199,10 @@ jobs:
         run: ./scripts/keyryx-custody-announces-on-the-bus.sh
       - name: the console reads its three Assure tabs from the planes, read only (invariant 87)
         run: ./scripts/console-reads-the-assure-tabs.sh
+      - name: this site's vouchryx issuer is its own and every door trusts it (invariant 88)
+        run: ./scripts/vouchryx-issuer-is-the-doors.sh
+      - name: the Bedrock door is the OpenAI door forwarding to Bedrock, opt-in (invariant 90)
+        run: ./scripts/bedrock-door.sh
 
       # Last, because it mutates tracked files and restores them. It needs a
       # clean tree and says so plainly, so it also reports any earlier step
