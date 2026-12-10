@@ -3080,7 +3080,7 @@ run_case "finops: its root filesystem becomes writable" fail \
 
 run_case "finops: its image is unpinned" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.11.0@sha256:5b828c6f7aae675d591beefce3f1dbe91828ca6c3cbe3e65ba04e9524f6ba0d4}", "ghcr.io/taipanbox/costcrew:latest}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.12.0@sha256:5e176647df38aaf221a41f9a0cf06947f0481dfb8133a3daa6d40e7eb5a93646}", "ghcr.io/taipanbox/costcrew:latest}")')" \
 	"is not the pinned"
 
 run_case "finops: it is published on every address" fail \
@@ -3131,7 +3131,7 @@ run_case "finops: the console stops waiting for its one-shot" fail \
 
 run_case "finops: no console left to judge" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.11.0@sha256:5b828c6f7aae675d591beefce3f1dbe91828ca6c3cbe3e65ba04e9524f6ba0d4}", "${COSTCREW_IMAGE:-registry.invalid/costcrew}")')" \
+	"$(py 'edit("compose.yaml", "${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.12.0@sha256:5e176647df38aaf221a41f9a0cf06947f0481dfb8133a3daa6d40e7eb5a93646}", "${COSTCREW_IMAGE:-registry.invalid/costcrew}")')" \
 	"measured NOTHING about the FinOps console"
 
 # The rendering half: text a parser accepts and compose does not.
@@ -3221,7 +3221,7 @@ run_case "finops: the owner default changes" pass \
 
 run_case "finops: the pinned tag moves" pass \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.11.0@sha256:5b828c6f7aae675d591beefce3f1dbe91828ca6c3cbe3e65ba04e9524f6ba0d4}", "ghcr.io/taipanbox/costcrew:v0.6.1}")')"
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.12.0@sha256:5e176647df38aaf221a41f9a0cf06947f0481dfb8133a3daa6d40e7eb5a93646}", "ghcr.io/taipanbox/costcrew:v0.6.1}")')"
 
 run_case "finops: the loopback port moves" pass \
 	'./scripts/finops-is-opt-in.sh' \
@@ -6443,7 +6443,7 @@ run_case "costcrew-reads-spend: an idle door gets a file written for it" fail \
 
 run_case "costcrew-reads-spend: the console is pinned below the empty-folder fix" fail \
 	"$CRS" \
-	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.11.0@", "ghcr.io/taipanbox/costcrew:v0.10.2@")')" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.12.0@", "ghcr.io/taipanbox/costcrew:v0.10.2@")')" \
 	"older than v0.11.0"
 
 run_case "costcrew-reads-spend: install.sh stops checking the export" fail \
