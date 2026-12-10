@@ -295,10 +295,13 @@ STUB_LOG='tokenfuse: TOKENFUSE_IDENTITY_MAP: invalid identity map: keys[].key_id
 d="$(mk)"
 printf '%s:agents\n' "$(fx)" >"$scratch/k2.txt"
 printf '{"units":[{"id":"u"}],"keys":[{"key_id":"agents","unit":"u","agents":["agent://x/agents/*"]}]}\n' >"$scratch/m2.json"
-out="$(env -i PATH="$PATH" HOME="$d" STACK_DIR="$d" IDB="$IDB" STUB_LOG="$STUB_LOG" CLIENT_KEYS_FILE="$scratch/k2.txt" IDENTITY_MAP_FILE="$scratch/m2.json" bash -c '
+# A stub docker on PATH, not a shell function (shell-lint refuses a function named after a real command).
+mkdir -p "$scratch/stubbin"
+printf '#!/bin/sh\ncase "$1" in run) echo stub ;; logs) printf "%%s\\n" "$STUB_LOG" ;; inspect) echo exited ;; *) : ;; esac\n' >"$scratch/stubbin/docker"
+chmod +x "$scratch/stubbin/docker"
+out="$(env -i PATH="$scratch/stubbin:$PATH" HOME="$d" STACK_DIR="$d" IDB="$IDB" STUB_LOG="$STUB_LOG" CLIENT_KEYS_FILE="$scratch/k2.txt" IDENTITY_MAP_FILE="$scratch/m2.json" bash -c '
   set -euo pipefail
   note() { :; }; die() { printf "die: %s\n" "$*"; exit 1; }
-  docker() { case "$1" in run) echo stub ;; logs) printf "%s\n" "$STUB_LOG" ;; inspect) echo exited ;; *) : ;; esac; }
   eval "$IDB"
   identity_door main
   identity_resolve

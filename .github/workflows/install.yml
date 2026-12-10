@@ -1138,7 +1138,7 @@ jobs:
             VOUCHRYX_PEER_AGENTS="agent://peer.local/forge-bot=agent://site-b.test/agents/forge-bot,agent://peer.local/two=agent://site-b.test/agents/two" \
             VOUCHRYX_PEER_BUDGET_USD=25 ./install.sh 2>&1 | tee "$RUNNER_TEMP/peer-1.log"
           grep -q "every check passed" "$RUNNER_TEMP/peer-1.log" || { echo "::error::the first install with a peer did not pass every check"; exit 1; }
-          grep -q "ok    vouchryx took the agents file and the peer's key set" "$RUNNER_TEMP/peer-1.log" \
+          grep -q "ok    vouchryx takes the agents file and the peer's key set it runs with" "$RUNNER_TEMP/peer-1.log" \
             || { echo "::error::the install did not check that vouchryx took the agents file"; exit 1; }
           cd /opt/agent-stack
           sudo docker compose logs --no-log-prefix vouchryx >"$RUNNER_TEMP/vx-1.log" 2>&1
@@ -1176,6 +1176,26 @@ jobs:
           sudo grep -qx "VOUCHRYX_PEER_AGENTS='agent://peer.local/forge-new=agent://site-b.test/agents/forge-new'" /opt/agent-stack/.env \
             || { echo "::error::the re-run did not keep the peer agents"; exit 1; }
           sudo env STACK_DIR=/opt/agent-stack ./install.sh status
+      # CLAUDE.md invariant 91, amended: status asks vouchryx itself, so a log that was rotated away says
+      # nothing. The container's log is emptied, and status must still find the registry in force; then an
+      # agents file vouchryx refuses must still turn it red, with the log still empty.
+      - name: status reads the registry from vouchryx, not from a log that was emptied
+        run: |
+          cd /opt/agent-stack
+          cid="$(sudo docker compose ps -q vouchryx)"
+          sudo truncate -s 0 "$(sudo docker inspect -f '{{.LogPath}}' "$cid")"
+          [ -z "$(sudo docker compose logs --no-log-prefix vouchryx 2>&1)" ] || { echo "::error::vouchryx's log was not emptied, so this measures nothing"; exit 1; }
+          sudo env STACK_DIR=/opt/agent-stack ./install.sh status 2>&1 | tee "$RUNNER_TEMP/status-empty.log" || true
+          grep -q "ok    vouchryx takes the agents file and the peer's key set it runs with" "$RUNNER_TEMP/status-empty.log" \
+            || { echo "::error::status did not find the registry in force once vouchryx's log was emptied"; exit 1; }
+          sudo cp -p delegation/agents "$RUNNER_TEMP/agents.keep"
+          sudo sh -c 'printf "%s\n" "agent://peer.local/Upper|peer|local|workload:x#y" >>delegation/agents'
+          if sudo env STACK_DIR=/opt/agent-stack ./install.sh status >"$RUNNER_TEMP/status-bad.log" 2>&1; then
+            echo "::error::status passed with an agents file vouchryx refuses"; exit 1
+          fi
+          grep -q "FAIL  vouchryx takes the agents file and the peer's key set it runs with" "$RUNNER_TEMP/status-bad.log" \
+            || { echo "::error::status did not name the registry check as failed for an agents file vouchryx refuses"; cat "$RUNNER_TEMP/status-bad.log"; exit 1; }
+          sudo cp -p "$RUNNER_TEMP/agents.keep" delegation/agents
       - name: state on failure
         if: failure()
         run: |
