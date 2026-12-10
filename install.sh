@@ -70,9 +70,10 @@
 #     # who may call the gateway (secret:key_id lines) and which agent ids and
 #     # unit each key speaks for; kept on a re-run, checked by the gateway image
 #     # itself before anything restarts. Given neither, the installer mints a key
-#     # for the console's copilot and one for your agents (written to
-#     # $STACK_DIR/agent-key), each bound to its own agent ids: the gateway never
-#     # answers a caller without a key. See section 0f.
+#     # for the console's copilot, one for the operator's agent (written to
+#     # $STACK_DIR/agent-key) and one per agent AGENT_NAMES=a,b names (written to
+#     # $STACK_DIR/agent-keys/<name>), each bound to exactly its own agent id: the
+#     # gateway never answers a caller without a key. See section 0f.
 #   OPENAI_DOOR=1 OPENAI_DOOR_UPSTREAM=https://api.openai.com/v1/chat/completions \
 #     OPENAI_DOOR_CLIENT_KEYS_FILE=/path/keys.txt OPENAI_DOOR_IDENTITY_MAP_FILE=/path/map.json ./install.sh
 #     # a second gateway on port 4110 for agents that speak the OpenAI wire, with
@@ -621,7 +622,7 @@ vx_peer_check() {
     || die "the peer's key set copy, $jf, is gone or is not a plain file. Name VOUCHRYX_PEER_ISSUER and VOUCHRYX_PEER_JWKS_FILE again. Nothing was started."
   why="$(vx_jwks_file_why "$jf")"
   [ -z "$why" ] || die "the peer's key set copy, $jf, $why. Nothing was started."
-  [ -n "$dig" ] && [ "$(vx_sha256 "$jf")" = "$dig" ] \
+  { [ -n "$dig" ] && [ "$(vx_sha256 "$jf")" = "$dig" ]; } \
     || die "the peer's key set copy, $jf, is not the one recorded for VOUCHRYX_PEER_ISSUER (VOUCHRYX_PEER_JWKS_SHA256 in $STACK_DIR/.env), so it may be another site's keys. Name VOUCHRYX_PEER_ISSUER and VOUCHRYX_PEER_JWKS_FILE again. Nothing was started."
   { [ -f "$f" ] && [ ! -L "$f" ]; } \
     || die "the agents file, $f, is gone or is not a plain file. Run the installer again. Nothing was started."
@@ -668,7 +669,11 @@ vx_registry_read() { # IMG DIR ISSUER AGENTS_FILE WORKLOAD_ISSUERS
     rm -rf "$tmp"
     return 1
   fi
-  out="$(docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 20002:10001 \
+  # Bounded: vouchryx cannot listen on the port it is given, but a future one that could would keep this run (and
+  # `status`) waiting for ever. A box without timeout(1) runs it unbounded.
+  local to=""
+  ! command -v timeout >/dev/null 2>&1 || to="timeout 60"
+  out="$($to docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 20002:10001 \
       -v "$dir:/etc/vouchryx:ro" -v "$tmp:/run/vxparse:ro" \
       -e VOUCHRYX_ADDR=127.0.0.1:65536 \
       -e VOUCHRYX_ISSUER="$iss" -e VOUCHRYX_SIGNER=file -e VOUCHRYX_SIGNING_KEY=/run/vxparse/key.pem \
@@ -697,6 +702,17 @@ vx_hup() {
   $DC kill -s HUP vouchryx >/dev/null
 }
 
+# Whether vouchryx's own words OUT say it enrolled WANT agents and the workload issuer. A file of no agents is a valid
+# fail-closed state (vouchryx v0.11.0, its invariant 35): it starts, says the grant refuses every agent, and prints no
+# `grant is open` line, so WANT 0 reads that sentence and not the count (CLAUDE.md invariant 91).
+vx_registry_says() { # WANT OUT
+  if [ "$1" = 0 ]; then
+    grep -qF 'enrols no agent, so the client_credentials grant refuses every agent' <<<"$2"
+  else
+    grep -qF "client_credentials grant is open: $1 agent(s) enrolled, 1 workload issuer(s)" <<<"$2"
+  fi
+}
+
 # The running vouchryx takes the agents file and the peer's key set (CLAUDE.md invariant 91), asked of
 # vouchryx itself rather than read from its log. Given a file it refuses, vouchryx keeps the registry it
 # holds, so a box whose new file it refused looks healthy while the old agents stay enrolled. So: the
@@ -720,9 +736,10 @@ vx_registry_ok() {
   grep -qxF "VOUCHRYX_WORKLOAD_ISSUERS=$wi" <<<"$env" || return 1
   iss="$(sed -n 's/^VOUCHRYX_ISSUER=//p' <<<"$env" | tail -n 1)"
   [ -n "$iss" ] || return 1
-  want="$(grep -c . "$STACK_DIR/delegation/agents" 2>/dev/null)" || return 1
+  want="$(grep -c . "$STACK_DIR/delegation/agents" 2>/dev/null || true)"
+  [ -f "$STACK_DIR/delegation/agents" ] || return 1
   out="$(vx_registry_read "$img" "$STACK_DIR/delegation" "$iss" "$af" "$wi")" || return 1
-  grep -qF "client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)" <<<"$out"
+  vx_registry_says "$want" "$out"
 }
 
 # vouchryx-read: end
@@ -853,6 +870,21 @@ agent_key_file_ok() {
   local f="$STACK_DIR/agent-key"
   [ -n "${GATEWAY_AGENT_KEY:-}" ] && [ -f "$f" ] && [ "$(stat -c %a "$f")" = 600 ] && [ "$(cat "$f")" = "$GATEWAY_AGENT_KEY" ]
 }
+# The named agents' key files (AGENT_NAMES, invariant 92): each in agent-keys/, readable by its owner alone, holding the
+# secret .env keeps for agent-<name>. Self-contained: status runs it before the rest of this file is read.
+# shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check`
+agent_named_keys_ok() {
+  local n e s f
+  for n in ${GATEWAY_AGENT_NAMES//,/ }; do
+    f="$STACK_DIR/agent-keys/$n"
+    s=""
+    # shellcheck disable=SC2153  # GATEWAY_AGENT_KEYS is a line of .env, sourced before status runs; GATEWAY_AGENT_KEY is another one
+    for e in ${GATEWAY_AGENT_KEYS//,/ }; do
+      if [ "${e##*:}" = "agent-$n" ]; then s="${e%:*}"; fi
+    done
+    [ -n "$s" ] && [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %a "$f")" = 600 ] && [ "$(cat "$f")" = "$s" ] || return 1
+  done
+}
 # shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check`
 felyx_key_bound() {
   local id
@@ -862,6 +894,9 @@ felyx_key_bound() {
 }
 if [ "${IDENTITY_MINTED:-0}" = 1 ]; then
   check "client keys: the agents' key is in $STACK_DIR/agent-key, readable by its owner alone" "agent_key_file_ok"
+  if [ -n "${GATEWAY_AGENT_NAMES:-}" ]; then
+    check "client keys: each named agent's key is in $STACK_DIR/agent-keys, readable by its owner alone" "agent_named_keys_ok"
+  fi
   if compose_has console; then
     check "client keys: Felyx holds its own key, bound to the id the console names it with" "felyx_key_bound"
   fi
@@ -1035,7 +1070,9 @@ if compose_has tokenfuse-mcp-broker && compose_has typryx; then
   mcp_status() { # url, key (may be empty), method
     local url="$1" key="${2:-}" method="$3" hdrs body
     hdrs="Content-Type: application/json"$'\r\n'"X-Fuse-Mcp-Upstream: typryx"$'\r\n'
-    [ -z "$key" ] || hdrs+="x-fuse-key: $key"$'\r\n'
+    # From tokenfuse v1.30.0 the broker holds a static key to the agent its map entry names and refuses a call that
+    # names none (agent_id_missing), tools/list included: the installer's key speaks for its own check id.
+    [ -z "$key" ] || hdrs+="x-fuse-key: $key"$'\r\n'"x-fuse-agent-id: agent://local.invalid/install-check"$'\r\n'
     body="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\"}"
     status_of "$(http_request POST "$url" "$hdrs" "$body")"
   }
@@ -2004,7 +2041,7 @@ browser_profile_status() {
 #
 # STACK_VERSION is what the journal records: the newest docs/releases/vX.Y.Z.md, the same
 # number as x-stack-version in compose.yaml (scripts/version-is-one-number.sh).
-STACK_VERSION="1.16.0"
+STACK_VERSION="1.17.0"
 # Raised only when an older tree has become unsafe to run on a box that ran this one, and
 # only with a line in that release's notes that starts `security:` or `irreversible:` and
 # names `rollback index N` (scripts/rollback-floor.sh).
@@ -3538,6 +3575,64 @@ ceiling_apply() {
 }
 # run-budget-ceiling: end
 ceiling_resolve
+# key-limits: begin
+# A rate on every key and a monthly budget on every unit the installer mints (CLAUDE.md invariant 93). One key per
+# agent (invariant 92) splits who speaks; these bound what one key, leaked or looping, can spend: KEY_RPS calls a
+# second, a bucket of KEY_BURST, KEY_CONCURRENCY in flight (tokenfuse's TOKENFUSE_KEY_RPS, _BURST, _CONCURRENCY on
+# both gateways, defaults 2, 10 and 8 in compose.yaml), and UNIT_BUDGETS, unit=usd,... over the minted units
+# (defaults below; a peer site's agents keep VOUCHRYX_PEER_BUDGET_USD). The run id stays the caller's: tokenfuse
+# neither assigns one nor binds one, so a caller that names a new run per call is bounded by its key's rate and its
+# unit's month, not by the run ceiling. UNIT_BUDGETS is checked in mint_resolve, beside the units it budgets (the
+# identity-mint block). Each value is checked before anything is installed, refused by name and
+# never echoed, and a value given is kept in .env for the next run.
+KEY_LIMITS_SET=""    # NAME=VALUE lines this run writes to .env
+
+key_limit_valid() { # KIND VALUE: rps (0 < n <= 1000000, three decimals), burst (1..1000000), conc (whole 1..1000000)
+  local LC_ALL=C
+  case "$1" in
+    rps) [[ "$2" =~ ^[0-9]{1,7}(\.[0-9]{1,3})?$ ]] && [[ "$2" =~ [1-9] ]] && awk -v v="$2" 'BEGIN { exit !(v > 0 && v <= 1000000) }' ;;
+    burst) [[ "$2" =~ ^[0-9]{1,7}(\.[0-9]{1,3})?$ ]] && awk -v v="$2" 'BEGIN { exit !(v >= 1 && v <= 1000000) }' ;;
+    conc) [[ "$2" =~ ^[1-9][0-9]{0,6}$ ]] && [ "$2" -le 1000000 ] ;;
+    *) return 1 ;;
+  esac
+}
+
+key_limits_resolve() {
+  local name kind v saved
+  KEY_LIMITS_SET=""
+  for name in KEY_RPS:rps KEY_BURST:burst KEY_CONCURRENCY:conc; do
+    kind="${name#*:}"; name="${name%%:*}"
+    v="${!name:-}"
+    if [ -n "$v" ]; then
+      key_limit_valid "$kind" "$v" || die "$name is not a value tokenfuse reads (KEY_RPS: calls a second above 0 and at most 1000000, at most three decimals; KEY_BURST: 1 to 1000000; KEY_CONCURRENCY: a whole number 1 to 1000000). Its value is not printed. Nothing was installed."
+      KEY_LIMITS_SET="$KEY_LIMITS_SET$name=$v"$'\n'
+    elif [ -f "$STACK_DIR/.env" ]; then
+      saved="$(sed -n "/^$name=/{s///p;q;}" "$STACK_DIR/.env")"; saved="${saved#\'}"; saved="${saved%\'}"
+      [ -z "$saved" ] || key_limit_valid "$kind" "$saved" \
+        || die ".env holds a $name the gateway would refuse to start on. Fix or remove that line. Nothing was changed."
+    fi
+  done
+}
+
+# Write what this run was given where compose and the next run read it. Called once .env exists.
+key_limits_apply() {
+  local line name tmp
+  [ -n "$KEY_LIMITS_SET" ] || return 0
+  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
+  cp "$STACK_DIR/.env" "$tmp" || die "could not read $STACK_DIR/.env"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    name="${line%%=*}"
+    { grep -v "^$name=" "$tmp" || true; } >"$tmp.n"
+    printf "%s='%s'\n" "$name" "${line#*=}" >>"$tmp.n"
+    mv -f "$tmp.n" "$tmp"
+  done <<<"$KEY_LIMITS_SET"
+  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
+  rm -f "$tmp"
+  note "per-key limits and unit budgets: kept in .env (KEY_RPS, KEY_BURST, KEY_CONCURRENCY, UNIT_BUDGETS)"
+}
+# key-limits: end
+key_limits_resolve
 # costcrew-runner: begin
 # CostCrew's runner (costcrew-run) spends by calling a model, and COSTCREW_CEILING
 # bounds what one run may spend, in dollars: a decimal with at most two places, zero
@@ -4042,8 +4137,9 @@ identity_check() {
 }
 
 # IMAGE LABEL MAP: names, as a warning, each keys[] entry of MAP that can speak as more than one agent and does not
-# say "shared": true (CLAUDE.md invariant 92). tokenfuse v1.29.0 loads such a map; its next release refuses it at
-# start (its invariant 159), so this is said while the operator can still change it. A shell cannot read JSON, so
+# say "shared": true (CLAUDE.md invariant 92). tokenfuse v1.29.0 loaded such a map; v1.30.0, the pin since 1.17.0, refuses it at
+# start (its invariant 159), so this names the keys while the operator can still change them, and a box that
+# runs an older image of its own still loads it. A shell cannot read JSON, so
 # python3 reads it in a throwaway container of IMAGE (the console's image, as door_units_shared does) with no
 # network. A map the gateway image already refused never reaches this; a check that could not run says so and
 # stops nothing, because the gateway image is the judge.
@@ -4064,10 +4160,10 @@ for k in (m.get("keys") or []) if isinstance(m, dict) else []:
         out.append(kid if isinstance(kid, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", kid) else "(an id that is not printed)")
 print(" ".join(out))
 ' 2>/dev/null)"; then
-    note "WARNING: could not read the identity map of $2 for keys that speak for more than one agent (python3 in ${1}); the next tokenfuse release refuses such a key at start unless its entry says \"shared\": true"
+    note "WARNING: could not read the identity map of $2 for keys that speak for more than one agent (python3 in ${1}); tokenfuse v1.30.0 and later refuse such a key at start unless its entry says \"shared\": true"
     return 0
   fi
-  [ -z "$out" ] || note "WARNING: in the identity map of $2, key id(s) $out can each speak as more than one agent and say nothing of \"shared\". tokenfuse v1.29.0, pinned here, takes that; its next release refuses it at start (its invariant 159), because whoever holds such a key can speak as any of those agents and spend under its budget. Give each agent its own key whose entry names exactly that agent, or add \"shared\": true where one process speaks for many (README, \"Client keys and the identity map\")"
+  [ -z "$out" ] || note "WARNING: in the identity map of $2, key id(s) $out can each speak as more than one agent and say nothing of \"shared\". tokenfuse refuses it at start since v1.30.0, the version pinned here (its invariant 159), and an older image of your own takes it, because whoever holds such a key can speak as any of those agents and spend under its budget. Give each agent its own key whose entry names exactly that agent, or add \"shared\": true where one process speaks for many (README, \"Client keys and the identity map\")"
   return 0
 }
 
@@ -4165,6 +4261,44 @@ MINT_ON=0              # 1 when this run's client keys and map are the installer
 MINT_DOMAIN=""         # the trust domain the minted map names
 MINT_MAP=""            # the map composed for section 3e, removed once it is installed
 IDENTITY_MINTED=0      # 1 when the gateway runs minted keys after this run
+# The monthly budget of each minted unit unless UNIT_BUDGETS says otherwise (CLAUDE.md invariant 93, the key-limits block).
+KEY_LIMITS_DEFAULT_BUDGETS="console=50,agents=100,drills=10,broker=25,install-check=5,costcrew=50"
+KEY_LIMITS_UNITS="$(printf '%s' "$KEY_LIMITS_DEFAULT_BUDGETS" | sed 's/=[^,]*//g; s/,/ /g')"   # the units the installer mints
+
+# LIST: why a UNIT_BUDGETS list is not unit=usd,... over the minted units, each once, above 0; nothing when it is.
+unit_budgets_why() {
+  local LC_ALL=C e u v seen=" "
+  local -a es
+  [ -n "$1" ] || { printf 'is empty'; return 0; }
+  case "$1" in *$'\n'*|*$'\r'*) printf 'holds a line break'; return 0 ;; esac
+  case "$1" in ,*|*,|*,,*) printf 'holds an empty entry between its commas'; return 0 ;; esac
+  IFS=, read -r -a es <<<"$1"
+  for e in "${es[@]}"; do
+    u="${e%%=*}"; v="${e#*=}"
+    [ "$u" != "$e" ] || { printf 'holds an entry that is not unit=usd'; return 0; }
+    [ "$u" != peer ] || { printf 'names unit peer, whose budget is VOUCHRYX_PEER_BUDGET_USD'; return 0; }
+    case " $KEY_LIMITS_UNITS " in *" $u "*) ;; *) printf 'names a unit that is not one of: %s' "$KEY_LIMITS_UNITS"; return 0 ;; esac
+    case "$seen" in *" $u "*) printf 'names unit %s twice' "$u"; return 0 ;; esac
+    seen="$seen$u "
+    { [[ "$v" =~ ^[0-9]{1,9}(\.[0-9]{1,6})?$ ]] && [[ "$v" =~ [1-9] ]]; } \
+      || { printf 'gives unit %s a budget that is not a number of US dollars a month above 0 with at most six decimals' "$u"; return 0; }
+  done
+}
+
+# UNIT_BUDGETS, from this run or kept in .env, checked before anything is installed; a value given is kept (the
+# key-limits block's key_limits_apply writes it). Refused by name, never echoed.
+mint_budgets_resolve() {
+  local why saved
+  if [ -n "${UNIT_BUDGETS+x}" ]; then
+    why="$(unit_budgets_why "$UNIT_BUDGETS")"
+    [ -z "$why" ] || die "UNIT_BUDGETS $why. It is unit=usd,... (for example agents=100,drills=10), each unit once; unset it to keep the budgets in force. Its value is not printed. Nothing was installed."
+    KEY_LIMITS_SET="${KEY_LIMITS_SET:-}UNIT_BUDGETS=$UNIT_BUDGETS"$'\n'
+  elif [ -f "$STACK_DIR/.env" ]; then
+    saved="$(sed -n "/^UNIT_BUDGETS=/{s///p;q;}" "$STACK_DIR/.env")"; saved="${saved#\'}"; saved="${saved%\'}"
+    [ -z "$saved" ] || [ -z "$(unit_budgets_why "$saved")" ] \
+      || die ".env holds a UNIT_BUDGETS that is not unit=usd,... over the minted units. Fix or remove that line. Nothing was changed."
+  fi
+}
 MINT_AGENT_NAMES=""    # the operator's named agents (AGENT_NAMES, or what .env kept), space-separated
 MINT_REMINT=0          # 1 when this run mints the agents' key again (CLAUDE.md invariant 92)
 # A key speaks for one agent (CLAUDE.md invariant 92, tokenfuse invariant 159): the next tokenfuse refuses at start
@@ -4175,6 +4309,17 @@ MINT_REMINT=0          # 1 when this run mints the agents' key again (CLAUDE.md 
 # (drill-scenarios/); scripts/a-key-speaks-for-one-agent.sh compares both lists with the image.
 MINT_DRILL_AGENTS="agent://mockryx.local/allow-list-rehearsal agent://mockryx.local/rehearsal/game-day agent://mockryx.local/rehearsal/game-day-429 agent://mockryx.local/rehearsal/game-day-5xx agent://mockryx.local/rehearsal/game-day-timeout agent://mockryx.local/rehearsal/notetaker agent://mockryx.local/rehearsal/ops-helper agent://mockryx.local/rehearsal/payments-bot agent://mockryx.local/rehearsal/reaction-chain agent://mockryx.local/rehearsal/researcher agent://mockryx.local/rehearsal/support-bot agent://mockryx.local/rehearsal/tier1-bot"
 MINT_DRILLS_BROKER_AGENTS="agent://mockryx.local/rehearsal/notetaker agent://mockryx.local/rehearsal/support-bot agent://mockryx.local/rehearsal/tool-hold agent://ungranted.invalid/rehearsal/no-grant"
+
+# UNIT: the monthly budget of a minted unit: UNIT_BUDGETS (this run, else .env), else the default.
+unit_budget_of() {
+  local list e
+  list="${UNIT_BUDGETS:-}"
+  [ -n "$list" ] || list="$(identity_env_get UNIT_BUDGETS 2>/dev/null || true)"
+  for e in ${list//,/ } ${KEY_LIMITS_DEFAULT_BUDGETS//,/ }; do
+    [ "${e%%=*}" = "$1" ] && { printf '%s' "${e#*=}"; return 0; }
+  done
+  return 1
+}
 
 # KEY_ID UNIT AGENT...: one keys[] entry of the map. It says "shared": true exactly when it names more than one
 # agent or a pattern, the entries the next tokenfuse loads only with that word, and names every agent it speaks for.
@@ -4207,6 +4352,9 @@ mint_names_resolve() {
   local -a ns
   if [ -n "${AGENT_NAMES:-}" ]; then raw="$AGENT_NAMES"; from="AGENT_NAMES"; else raw="$(identity_env_get GATEWAY_AGENT_NAMES)"; from="GATEWAY_AGENT_NAMES in .env (AGENT_NAMES from an earlier run)"; fi
   [ "$raw" != none ] || raw=""
+  case "$raw" in
+    *$'\n'*|*$'\r'*) die "$from holds a line break. Its value is not printed. Nothing was installed." ;;
+  esac
   if [ -n "$raw" ]; then
     case "$raw" in
       ,*|*,|*,,*) die "$from holds an empty name between its commas. Its value is not printed. Nothing was installed." ;;
@@ -4215,6 +4363,8 @@ mint_names_resolve() {
     for n in "${ns[@]}"; do
       [[ "$n" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]] \
         || die "$from holds an entry that is not an agent name (a-z, 0-9 and -, starting with a letter or a digit, at most 63 characters, comma separated). Its value is not printed. Nothing was installed."
+      [ "$n" != none ] \
+        || die "$from names none inside a list; none alone clears the names. Nothing was installed."
       [ "$n" != operator ] \
         || die "$from names operator, the agent the agents' key (agent-key) already speaks for. Leave it out. Nothing was installed."
       case " $seen " in *" $n "*) die "$from names the agent $n twice. Nothing was installed." ;; esac
@@ -4239,6 +4389,7 @@ mint_env_forget() { # NAME: drop NAME's line from .env
 mint_resolve() {
   local LC_ALL=C marker keys map td
   [ "$IDENTITY_DOOR" = main ] || die "internal: mint_resolve ran with the ${IDENTITY_DOOR:-no} door selected"
+  mint_budgets_resolve
   marker="$(identity_env_get GATEWAY_IDENTITY_MINTED)"
   keys="$(identity_env_get GATEWAY_CLIENT_KEYS)"
   map="$(identity_env_get GATEWAY_IDENTITY_MAP)"
@@ -4278,6 +4429,8 @@ mint_resolve() {
   [ -n "$td" ] || td="${RECORD_TRUST_DOMAIN:-local}"
   [[ "$td" =~ ^[A-Za-z0-9.-]{1,253}$ ]] \
     || die "RECORD_TRUST_DOMAIN must be a name of A-Z a-z 0-9 . and -: the keys this installer mints are bound to agent ids in it. Nothing was installed."
+  [ "$td" != ungranted.invalid ] \
+    || die "RECORD_TRUST_DOMAIN is ungranted.invalid, the domain of the broker drill that must be refused, so an agent of this box could speak as it. Give another name. Nothing was installed."
   [ "$td" != mockryx.local ] \
     || die "RECORD_TRUST_DOMAIN is mockryx.local, the domain the fire drills' key is bound to, so an agent of this box could speak as a drill. Give another name. Nothing was installed."
   MINT_DOMAIN="$td"
@@ -4308,7 +4461,7 @@ mint_prepare() {
   fi
   mint_env_secret GATEWAY_AGENT_KEY
   [ "$MINT_REMINT" != 1 ] \
-    || note "the agents' key spoke for every agent under agent://$MINT_DOMAIN/agents/; it speaks for agent://$MINT_DOMAIN/agents/operator alone now, so it was minted again (the old one is refused from this run on). Give each other agent its own key with AGENT_NAMES (README, \"Client keys and the identity map\")"
+    || note "the agents' key spoke for every agent under agent://$MINT_DOMAIN/agents/; it speaks for agent://$MINT_DOMAIN/agents/operator alone now, so it was minted again (the gateway refuses the old one once this run has installed the new key set). Give each other agent its own key with AGENT_NAMES (README, \"Client keys and the identity map\")"
   mint_env_secret GATEWAY_DRILLS_KEY
   # The operator's named agents (AGENT_NAMES): one key each, agent-<name>, kept in .env as GATEWAY_AGENT_KEYS and
   # in agent-keys/<name>. A key already there is kept byte for byte; a name dropped loses its key.
@@ -4368,35 +4521,37 @@ mint_prepare() {
   done
   # The broker's static callers (invariant 75): each key the broker admits without a token is also a gateway key of
   # the same id and secret, bound as narrowly as its caller. The secrets are the broker's own, from TOKENFUSE_MCP_KEYS
-  # (written before this runs), so a re-run builds the same spec and the same map.
-  if [ "${AGENT_TOKENS_ON:-0}" = 1 ]; then
-    for bid in $(broker_static_ids); do
-      bbind="$(broker_caller_binding "$bid")"
-      if [ -z "$bbind" ] && broker_caller_covered "$bid" "$felyx:felyx,$agents:agents,$drills:drills${costcrew:+,$costcrew:costcrew}${broker:+,$broker:broker}"; then continue; fi
-      [ -n "$bbind" ] || die "the MCP broker admits the static key $bid, which this installer did not mint, so it cannot say which agent ids the gateway's key for it may speak as. The broker asks the gateway with that caller's own key, and a key the gateway does not hold is refused there. Give CLIENT_KEYS_FILE with IDENTITY_MAP_FILE (your keys file holds a line '<secret>:$bid' with the broker's secret, and your map binds it), or take $bid out of TOKENFUSE_MCP_KEYS in $STACK_DIR/.env. Nothing was started."
-      bsecret="$(client_key_secret "$(identity_env_get TOKENFUSE_MCP_KEYS)" "$bid")"
-      why="$(identity_entry_why "$bsecret:$bid")"
-      [ -z "$why" ] || die "the MCP broker's key $bid in TOKENFUSE_MCP_KEYS (.env), $why. Remove that entry and the installer mints one. Nothing was started."
-      case " $seen " in
-        *" $bsecret "*) die "the MCP broker's key $bid holds the same secret as a gateway client key, so one caller could speak as another. Remove that entry of TOKENFUSE_MCP_KEYS and the installer mints a new one. Nothing was started." ;;
-      esac
-      seen="$seen $bsecret"
-      bc_spec="$bc_spec,$bsecret:$bid"
-      case "${bbind%%|*}" in
-        drills) ;;
-        *) bc_units="$bc_units"$',\n    '"{\"id\": \"${bbind%%|*}\", \"name\": \"The installer's own checks of the MCP broker\"}" ;;
-      esac
-      # shellcheck disable=SC2086  # the binding's agent ids, one word each
-      bc_keys="$bc_keys"$',\n    '"$(mint_key_entry "$bid" "${bbind%%|*}" ${bbind#*|})"
-    done
-  fi
+  # (written before this runs), so a re-run builds the same spec and the same map. With agent tokens off too: from
+  # tokenfuse v1.30.0 the broker holds every static key it admits to the gateway's map and refuses one the map does
+  # not bind (key_has_no_unit_binding), and a key the map binds must be one the gateway holds (section 3e).
+  for bid in $(broker_static_ids); do
+    bbind="$(broker_caller_binding "$bid")"
+    if [ -z "$bbind" ] && broker_caller_covered "$bid" "$felyx:felyx,$agents:agents,$drills:drills${costcrew:+,$costcrew:costcrew}${broker:+,$broker:broker}"; then continue; fi
+    [ -n "$bbind" ] || die "the MCP broker admits the static key $bid, which this installer did not mint, so it cannot say which agent ids the gateway's key for it may speak as. The broker asks the gateway with that caller's own key, and a key the gateway does not hold is refused there. Give CLIENT_KEYS_FILE with IDENTITY_MAP_FILE (your keys file holds a line '<secret>:$bid' with the broker's secret, and your map binds it), or take $bid out of TOKENFUSE_MCP_KEYS in $STACK_DIR/.env. Nothing was started."
+    bsecret="$(client_key_secret "$(identity_env_get TOKENFUSE_MCP_KEYS)" "$bid")"
+    why="$(identity_entry_why "$bsecret:$bid")"
+    [ -z "$why" ] || die "the MCP broker's key $bid in TOKENFUSE_MCP_KEYS (.env), $why. Remove that entry and the installer mints one. Nothing was started."
+    case " $seen " in
+      *" $bsecret "*) die "the MCP broker's key $bid holds the same secret as a gateway client key, so one caller could speak as another. Remove that entry of TOKENFUSE_MCP_KEYS and the installer mints a new one. Nothing was started." ;;
+    esac
+    seen="$seen $bsecret"
+    bc_spec="$bc_spec,$bsecret:$bid"
+    case "${bbind%%|*}" in
+      drills) ;;
+      *) bc_units="$bc_units"$',\n    '"{\"id\": \"${bbind%%|*}\", \"name\": \"The installer's own checks of the MCP broker\", \"budget_usd_month\": $(unit_budget_of "${bbind%%|*}")}" ;;
+    esac
+    # shellcheck disable=SC2086  # the binding's agent ids, one word each
+    bc_keys="$bc_keys"$',\n    '"$(mint_key_entry "$bid" "${bbind%%|*}" ${bbind#*|})"
+  done
   MINT_MAP="$(mktemp)" || die "could not make a temporary file for the minted identity map"
   {
-    printf '{\n  "units": [\n    {"id": "console", "name": "Felyx, the console copilot"},\n    {"id": "agents", "name": "The operator agents"},\n    {"id": "drills", "name": "The fire drills"}'
-    [ -z "$broker" ] || printf ',\n    {"id": "broker", "name": "The MCP broker, relaying tool-call checks"}'
+    # Every minted unit carries a monthly budget (CLAUDE.md invariant 93): UNIT_BUDGETS, else the defaults.
+    printf '{\n  "units": [\n    {"id": "console", "name": "Felyx, the console copilot", "budget_usd_month": %s},\n    {"id": "agents", "name": "The operator agents", "budget_usd_month": %s},\n    {"id": "drills", "name": "The fire drills", "budget_usd_month": %s}' \
+      "$(unit_budget_of console)" "$(unit_budget_of agents)" "$(unit_budget_of drills)"
+    [ -z "$broker" ] || printf ',\n    {"id": "broker", "name": "The MCP broker, relaying tool-call checks", "budget_usd_month": %s}' "$(unit_budget_of broker)"
     printf '%s' "$bc_units"
     if [ "$costcrew_on" = 1 ]; then
-      printf ',\n    {"id": "costcrew", "name": "The CostCrew runner, through the gateway"}'
+      printf ',\n    {"id": "costcrew", "name": "The CostCrew runner, through the gateway", "budget_usd_month": %s}' "$(unit_budget_of costcrew)"
     fi
     # A peer site's agents spend here in unit peer, with the budget VOUCHRYX_PEER_BUDGET_USD names
     # (CLAUDE.md invariant 91); without peer agents there is no such unit.
@@ -4459,6 +4614,7 @@ mint_apply() {
 mint_named_files() {
   local dir="$STACK_DIR/agent-keys" spec n s e base
   spec="$(identity_env_get GATEWAY_AGENT_KEYS)"
+  [ ! -L "$dir" ] || die "$dir is a link, and this installer writes the named agents' keys into a directory of its own, never through a link. Remove it and run again. Nothing was started."
   if [ -n "$MINT_AGENT_NAMES" ]; then
     mkdir -p "$dir" || die "could not make $dir for the named agents' keys"
     chmod 0700 "$dir" || die "could not set the mode of $dir"
@@ -4467,6 +4623,7 @@ mint_named_files() {
   for n in $MINT_AGENT_NAMES; do
     s="$(mint_spec_secret "$spec" "agent-$n")"
     [ -n "$s" ] || die "internal: no key in GATEWAY_AGENT_KEYS for the agent $n"
+    [ ! -d "$dir/$n" ] || die "$dir/$n is a directory, where the key of the agent $n goes as a file. Remove it and run again. Nothing was started."
     if [ -L "$dir/$n" ] || [ ! -f "$dir/$n" ] || [ "$(cat "$dir/$n")" != "$s" ]; then
       ( umask 077; printf '%s\n' "$s" >"$dir/.$n.tmp" ) || die "could not write the key of the agent $n"
       mv -f "$dir/.$n.tmp" "$dir/$n" || die "could not put the key of the agent $n in place"
@@ -4485,6 +4642,12 @@ mint_named_files() {
 
 # What the end of the run says about the minted keys: the file and the ids, never a
 # secret. Says nothing on a box running the operator's own keys.
+# KEY_ID: what the closing report says of a static key under agent tokens, which admit one only by name (invariant 47).
+mint_static_mark() {
+  [ "${AGENT_TOKENS_ON:-0}" = 1 ] || return 0
+  if static_keep_ok "$1"; then printf '  (admitted: STATIC_KEY_IDS names it)'; else printf '  (not admitted: STATIC_KEY_IDS=%s on every run admits it, or the agent uses a token)' "$1"; fi
+}
+
 mint_reach_note() {
   [ "${IDENTITY_MINTED:-0}" = 1 ] || return 0
   local n
@@ -4493,10 +4656,14 @@ mint_reach_note() {
   printf '      x-fuse-key       the agent'"'"'s own key (not printed here)\n'
   printf '      x-fuse-agent-id  the one agent that key names\n'
   printf '      x-fuse-run-id    its run, as before\n\n'
-  printf '  agent://%s/agents/operator  %s\n' "$MINT_DOMAIN" "$STACK_DIR/agent-key"
+  printf '  agent://%s/agents/operator  %s%s\n' "$MINT_DOMAIN" "$STACK_DIR/agent-key" "$(mint_static_mark agents)"
   for n in $MINT_AGENT_NAMES; do
-    printf '  agent://%s/agents/%s  %s\n' "$MINT_DOMAIN" "$n" "$STACK_DIR/agent-keys/$n"
+    printf '  agent://%s/agents/%s  %s%s\n' "$MINT_DOMAIN" "$n" "$STACK_DIR/agent-keys/$n" "$(mint_static_mark "agent-$n")"
   done
+  if [ "${AGENT_TOKENS_ON:-0}" = 1 ]; then
+    printf '\n  A key above opens the gateway only. The MCP broker has keys of its own, and an agent reaches it with an\n'
+    printf '  agent token (README, "Client keys and the identity map").\n'
+  fi
   printf '\n  A call with no key, or one the gateway does not hold, is refused 401, and a key\n'
   printf '  speaking as any other agent is refused 403 identity_mismatch. To give another agent\n'
   printf '  a key, name it in AGENT_NAMES (comma-separated, kept for the next run), or bring a\n'
@@ -4712,6 +4879,39 @@ identity_map_has_agents_unit() {
   grep -q -E '"unit"[[:space:]]*:[[:space:]]*"agents"' "$1"
 }
 
+# The broker's static callers are gateway keys too (CLAUDE.md invariant 75). Refused here, before anything is
+# installed, what can be told without the secrets: a minted box cannot bind an id this installer did not mint, and
+# a box with its own files needs a line and a map binding for each static key the broker admits, or
+# ADD_BROKER_KEY=1 for the lines. The secrets are compared in section 3, when the broker's keys exist. With agent
+# tokens off as well: from tokenfuse v1.30.0 the broker refuses a static key the gateway's map does not bind.
+broker_callers_resolve() {
+  local bid bmissing=""
+  if [ "$MINT_ON" = 1 ]; then
+    for bid in $(broker_static_ids); do
+      [ -n "$(broker_caller_binding "$bid")" ] || broker_caller_covered "$bid" "$(identity_env_get GATEWAY_CLIENT_KEYS)" \
+        || die "the MCP broker admits the static key $bid, which this installer did not mint, so it cannot say which agent ids the gateway's key for it may speak as. The broker asks the gateway with that caller's own key, and a key the gateway does not hold is refused there. Give CLIENT_KEYS_FILE with IDENTITY_MAP_FILE (your keys file holds a line '<secret>:$bid' with the broker's secret, and your map binds it), or take $bid out of TOKENFUSE_MCP_KEYS in $STACK_DIR/.env. Nothing was installed."
+    done
+  elif [ -z "${CLIENT_KEYS_FILE:-}" ]; then
+    # Agent tokens off on a box whose keys an earlier run took from the operator's files, kept in .env and the kept
+    # map: each static key the broker admits must already be there, with the broker's secret (compared in section 3).
+    for bid in $(broker_static_ids); do
+      { [ -n "$(client_key_secret "$(identity_env_get GATEWAY_CLIENT_KEYS)" "$bid")" ] \
+        && identity_map_binds_id "$STACK_DIR/identity/identity.json" "$bid"; } \
+        || die "the MCP broker admits the static key $bid, and the client keys and identity map this box keeps from your files do not hold and bind it. From tokenfuse v1.30.0 the broker refuses a static key the gateway's map does not bind. Run again with CLIENT_KEYS_FILE=<your keys file> IDENTITY_MAP_FILE=<your identity map>, the map binding $(broker_caller_hint "$bid") and the file holding a line '<secret>:$bid' with the broker's secret (TOKENFUSE_MCP_KEYS in $STACK_DIR/.env; ADD_BROKER_KEY=1 appends the line). Nothing was installed."
+    done
+  else
+    for bid in $(broker_static_ids future); do
+      if [ -n "${IDENTITY_MAP_FILE:-}" ] && ! identity_map_binds_id "$IDENTITY_MAP_FILE" "$bid"; then
+        die "your identity map does not bind key_id $bid, a static key the MCP broker admits. The broker asks the gateway's tool-call check with that caller's own key, so the gateway must hold it and bind it. Add $(broker_caller_hint "$bid") to the file named by IDENTITY_MAP_FILE, and a line '<secret>:$bid' to your keys file (the secret the broker holds for it, in TOKENFUSE_MCP_KEYS of $STACK_DIR/.env; ADD_BROKER_KEY=1 appends the lines), then run again. Nothing was installed."
+      fi
+      [ -n "$(keys_file_id_secrets "$CLIENT_KEYS_FILE" "$bid")" ] || bmissing="$bmissing $bid"
+    done
+    if [ -n "$bmissing" ] && [ "${ADD_BROKER_KEY:-}" != 1 ]; then
+      die "the MCP broker admits the static key(s)${bmissing}, and your keys file holds no line for them. The broker asks the gateway's tool-call check with that caller's own key, so the gateway must hold each one too, or every tool call from it is refused (the check fails closed). Add a line '<secret>:<id>' for each to your keys file, with the secret the broker holds (TOKENFUSE_MCP_KEYS in $STACK_DIR/.env), and bind each in your identity map, or run again with ADD_BROKER_KEY=1 and the installer appends the lines to your file, keeping its mode. Nothing was installed."
+    fi
+  fi
+}
+
 # Section 0, before anything is installed: refuses a value it does not read, and a pair
 # it cannot honour. Writes nothing. Runs after mint_resolve, which decides MINT_ON.
 agent_tokens_resolve() {
@@ -4726,6 +4926,7 @@ agent_tokens_resolve() {
       if [ -n "${WITH_EGRESS:-}" ] || [ -n "${WITH_BROWSER:-}" ]; then
         die "WITH_EGRESS and WITH_BROWSER need agent tokens: an agent reads the web through the MCP broker, which labels the run with the broker's own gateway key, and that key exists only with agent tokens on. Unset WITH_AGENT_TOKENS, or unset WITH_EGRESS and WITH_BROWSER. Nothing was installed."
       fi
+      broker_callers_resolve
       return 0 ;;
     *) die "WITH_AGENT_TOKENS must be unset or 1 (agent tokens on, the default) or 0 (off: static keys only, the weaker way out), not what it was given. Nothing was installed." ;;
   esac
@@ -4733,8 +4934,8 @@ agent_tokens_resolve() {
   DELEGATION_ON=1
   td="$(identity_env_get RECORD_TRUST_DOMAIN)"
   [ -n "$td" ] || td="${RECORD_TRUST_DOMAIN:-local}"
-  if ! { [[ "$td" =~ ^[A-Za-z0-9.-]{1,253}$ ]] && [ "$td" != mockryx.local ]; }; then
-    die "RECORD_TRUST_DOMAIN must be a name of A-Z a-z 0-9 . and - other than mockryx.local, because the agent's id is in it. Nothing was installed."
+  if ! { [[ "$td" =~ ^[A-Za-z0-9.-]{1,253}$ ]] && [ "$td" != mockryx.local ] && [ "$td" != ungranted.invalid ]; }; then
+    die "RECORD_TRUST_DOMAIN must be a name of A-Z a-z 0-9 . and - other than mockryx.local and ungranted.invalid, because the agent's id is in it. Nothing was installed."
   fi
   AGENT_TOKEN_AGENT="agent://$td/agents/operator"
   # One audience for BOTH doors, an https identifier (tokenfuse 1.17.0 refuses an audience that is not an
@@ -4806,27 +5007,7 @@ agent_tokens_resolve() {
       die "your identity map binds no key in unit agents, the unit this installer enrols agent://$td/agents/operator in at vouchryx, so the gateway would refuse that agent's token (unit_contradicts_map). Add a unit with id agents, a keys[] entry with key_id agents, unit agents and agents [\"agent://$td/agents/operator\"], and a matching '<secret>:agents' line in your keys file (the installer keeps that key off the static allow-list), then run again. Nothing was installed."
     fi
   fi
-  # The broker's static callers are gateway keys too (CLAUDE.md invariant 75). Refused here, before anything is
-  # installed, what can be told without the secrets: a minted box cannot bind an id this installer did not mint, and
-  # a box with its own files needs a line and a map binding for each static key the broker admits, or
-  # ADD_BROKER_KEY=1 for the lines. The secrets are compared in section 3, when the broker's keys exist.
-  local bid bmissing=""
-  if [ "$MINT_ON" = 1 ]; then
-    for bid in $(broker_static_ids); do
-      [ -n "$(broker_caller_binding "$bid")" ] || broker_caller_covered "$bid" "$(identity_env_get GATEWAY_CLIENT_KEYS)" \
-        || die "the MCP broker admits the static key $bid, which this installer did not mint, so it cannot say which agent ids the gateway's key for it may speak as. The broker asks the gateway with that caller's own key, and a key the gateway does not hold is refused there. Give CLIENT_KEYS_FILE with IDENTITY_MAP_FILE (your keys file holds a line '<secret>:$bid' with the broker's secret, and your map binds it), or take $bid out of TOKENFUSE_MCP_KEYS in $STACK_DIR/.env. Nothing was installed."
-    done
-  else
-    for bid in $(broker_static_ids future); do
-      if [ -n "${IDENTITY_MAP_FILE:-}" ] && ! identity_map_binds_id "$IDENTITY_MAP_FILE" "$bid"; then
-        die "your identity map does not bind key_id $bid, a static key the MCP broker admits. The broker asks the gateway's tool-call check with that caller's own key, so the gateway must hold it and bind it. Add $(broker_caller_hint "$bid") to the file named by IDENTITY_MAP_FILE, and a line '<secret>:$bid' to your keys file (the secret the broker holds for it, in TOKENFUSE_MCP_KEYS of $STACK_DIR/.env; ADD_BROKER_KEY=1 appends the lines), then run again. Nothing was installed."
-      fi
-      [ -n "$(keys_file_id_secrets "$CLIENT_KEYS_FILE" "$bid")" ] || bmissing="$bmissing $bid"
-    done
-    if [ -n "$bmissing" ] && [ "${ADD_BROKER_KEY:-}" != 1 ]; then
-      die "the MCP broker admits the static key(s)${bmissing}, and your keys file holds no line for them. The broker asks the gateway's tool-call check with that caller's own key, so the gateway must hold each one too, or every tool call from it is refused (the check fails closed). Add a line '<secret>:<id>' for each to your keys file, with the secret the broker holds (TOKENFUSE_MCP_KEYS in $STACK_DIR/.env), and bind each in your identity map, or run again with ADD_BROKER_KEY=1 and the installer appends the lines to your file, keeping its mode. Or WITH_AGENT_TOKENS=0 keeps static keys only (the weaker way out). Nothing was installed."
-    fi
-  fi
+  broker_callers_resolve
 }
 
 # Section 3, after .env exists and before section 3e reads the keys: the enrolment secret into its
@@ -5167,9 +5348,16 @@ broker_static_ids() {
 # either side would refuse whoever holds it now. Nothing here prints a secret.
 broker_callers_apply() {
   local id s n added=""
-  [ "$AGENT_TOKENS_ON" = 1 ] || return 0
   [ "$MINT_ON" != 1 ] || return 0
   [ "$IDENTITY_DOOR" = main ] || die "internal: the broker's callers were checked while the ${IDENTITY_DOOR:-no} door was selected"
+  if [ -z "${CLIENT_KEYS_FILE:-}" ]; then
+    # Keys kept from an earlier run's files: compare, never write (invariant 48).
+    for id in $(broker_static_ids); do
+      [ "$(client_key_secret "$(identity_env_get GATEWAY_CLIENT_KEYS)" "$id")" = "$(client_key_secret "$(identity_env_get TOKENFUSE_MCP_KEYS)" "$id")" ] \
+        || die "the client keys this box keeps from your files hold the key id $id with another secret than the MCP broker holds for it (TOKENFUSE_MCP_KEYS in $STACK_DIR/.env), or none. Run again with CLIENT_KEYS_FILE and IDENTITY_MAP_FILE, the file holding the broker's secret for $id. Nothing was started."
+    done
+    return 0
+  fi
   for id in $(broker_static_ids); do
     s="$(client_key_secret "$(identity_env_get TOKENFUSE_MCP_KEYS)" "$id")"
     [ -n "$s" ] || die "internal: the broker holds no secret for $id. Nothing was started."
@@ -5573,12 +5761,13 @@ vx_peer_parse_check() {
   local img="$1" d="$STACK_DIR/delegation" out="" want why
   [ -n "$VX_PEER" ] || return 0
   [ -n "$img" ] || die "no vouchryx image was resolved to read the peer's staged files with. Nothing was started."
-  want="$(grep -c . "$d/agents.next")" || die "internal: the peer's agents file was not staged. Nothing was started."
+  [ -f "$d/agents.next" ] || die "internal: the peer's agents file was not staged. Nothing was started."
+  want="$(grep -c . "$d/agents.next" || true)"
   out="$(vx_registry_read "$img" "$d" "$VX_ISSUER" /etc/vouchryx/agents.next "$VX_PEER|$VX_ISSUER|/etc/vouchryx/peer.jwks.next|peer")" || {
     rm -f "$d/agents.next" "$d/peer.jwks.next"
     die "could not run vouchryx's image ($img) to read the peer's staged files. Nothing was started."
   }
-  grep -qF "client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)" <<<"$out" && return 0
+  vx_registry_says "$want" "$out" && return 0
   why="$(sed -E 's/sha256:[0-9a-f]{64}/sha256:<digest>/g' <<<"$out" \
     | awk '/refusing to start/ && !d { sub(/.*refusing to start: /, ""); print; d = 1 }' | LC_ALL=C tr -cd '[:print:]' | cut -c1-400)"
   rm -f "$d/agents.next" "$d/peer.jwks.next"
@@ -6646,6 +6835,7 @@ slo_apply
 tool_hold_apply
 # The ceiling on a run budget (section 0c): written only when this run set it.
 ceiling_apply
+key_limits_apply
 costcrew_ceiling_apply
 # The agent firewall's mode (section 0d): written only when this run set it.
 firewall_apply
@@ -7120,7 +7310,7 @@ posture and README says so."
   if [ ! -f delegation/signing.pem ]; then
     note "vouchryx: minting a signing key"
     docker run --rm --user 0:0 -v "$STACK_DIR/delegation:/out" \
-        --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.10.0@sha256:6bbd5dd135f203b45b955db0ca58c54cb10f64666e33798a6e869d170858cb5f}" \
+        --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.11.0@sha256:b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b}" \
         keygen -out /out/signing >/dev/null \
       || die "could not mint vouchryx's signing key"
     chown 20002:20002 delegation/signing.pem delegation/signing.jwks.json
@@ -7137,7 +7327,7 @@ posture and README says so."
     if [ ! -f delegation/idp.pem ]; then
       note "vouchryx: minting a demo issuer (WITH_DELEGATION_DEMO_ISSUER=1, never for production)"
       docker run --rm --user 0:0 -v "$STACK_DIR/delegation:/out" \
-          --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.10.0@sha256:6bbd5dd135f203b45b955db0ca58c54cb10f64666e33798a6e869d170858cb5f}" \
+          --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.11.0@sha256:b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b}" \
           keygen -out /out/idp -kid stack-single-demo-idp >/dev/null \
         || die "could not mint the demo issuer key"
       chown 20002:20002 delegation/idp.pem delegation/idp.jwks.json
@@ -7887,7 +8077,7 @@ if [ "$IDENTITY_MAP_CHANGED" = 1 ]; then
     || die "could not restart the gateway to read the new identity map"
   note "gateway restarted to read the new identity map"
   # The MCP broker reads the same map, once, at start (CLAUDE.md invariant 92), whichever profile started it.
-  BROKER_CID="$(docker ps -q --filter label=com.docker.compose.project=agent-stack --filter label=com.docker.compose.service=tokenfuse-mcp-broker)"
+  BROKER_CID="$(docker ps -q --filter "label=com.docker.compose.project=${NET%_core}" --filter label=com.docker.compose.service=tokenfuse-mcp-broker)"
   if [ -n "$BROKER_CID" ]; then
     docker restart "$BROKER_CID" >/dev/null || die "could not restart the MCP broker (tokenfuse-mcp-broker) to read the new identity map"
     note "MCP broker restarted to read the new identity map"

@@ -622,6 +622,13 @@ STUB
   run rrnopeer "$BASE" vx_registry_ok PATH="$VXB:$PATH" DC="$scratch/vxdc" VXCALLS="$scratch/vxcalls-rrnopeer" VXCID= VXIMG= VXENV= VXRUN= VXRC=1
   [ "$(rc rrnopeer)" = 0 ] || fail "D. rrnopeer: the registry check failed on a box with no peer, whose vouchryx reads no agents file"
   [ -s "$scratch/vxcalls-rrnopeer" ] && fail "D. rrnopeer: the registry check asked docker about a box with no peer: $(calls rrnopeer | head -1)"
+  # An agents file of no agents is vouchryx's valid fail-closed state from v0.11.0 (issue #222): it starts, says the
+  # grant refuses every agent and prints no `grant is open` line, which is not a failed reload.
+  PRE="chmod u+w delegation/agents; : >delegation/agents" rr rrzero \
+    VXRUN="vouchryx: the agents file /etc/vouchryx/agents enrols no agent, so the client_credentials grant refuses every agent\nvouchryx: listen tcp: address 65536: invalid port"
+  [ "$(rc rrzero)" = 0 ] || fail "D. rrzero: the registry check failed on a vouchryx that starts with an agents file of no agents, its valid fail-closed state: $(out rrzero | head -1)"
+  PRE="chmod u+w delegation/agents; : >delegation/agents" rrcase rrzerobad "an agents file of no agents that vouchryx still reads as enrolling an agent" \
+    VXRUN="vouchryx: the client_credentials grant is open: 1 agent(s) enrolled, 1 workload issuer(s)"
 fi
 
 # ---- D, continued: compose and the installer's order for the receiving side (invariant 91) -----
@@ -755,8 +762,12 @@ grep -qE '^[[:space:]]*check "[^"]*" "vx_registry_ok"$' <<<"$SC" \
   || fail "D. stack_checks has no check that vouchryx takes the agents file and the peer's key set, so a refused re-read keeps the old registry while every check is green"
 grep -qE 'vx_reload_ok' <<<"$SC" \
   && fail "D. stack_checks still reads vouchryx's log for its registry (vx_reload_ok), which a rotation empties"
-grep -qE 'logs' <<<"$(sed -n '/^vx_registry_ok() {$/,/^}$/p;/^vx_registry_read() {$/,/^}$/p;/^vx_hup() {$/,/^}$/p' install.sh)" \
+grep -qE 'logs' <<<"$(sed -n '/^vx_registry_ok() {/,/^}$/p;/^vx_registry_read() {/,/^}$/p;/^vx_hup() {/,/^}$/p' install.sh)" \
   && fail "D. vx_registry_ok, vx_registry_read or vx_hup reads a log, so status and the install depend on a log a rotation empties"
+grep -q '\$to docker run' <<<"$(sed -n '/^vx_registry_read() {/,/^}$/p' install.sh)" \
+  || fail "D. vx_registry_read runs docker with no time bound, so a vouchryx that could listen would keep an install and status waiting for ever"
+grep -q 'vx_registry_says "\$want" "\$out"' <<<"$(sed -n '/^vx_peer_parse_check() {$/,/^}$/p' install.sh)" \
+  || fail "D. vx_peer_parse_check does not read vouchryx's words through vx_registry_says, so it does not know an agents file of no agents"
 grep -qE '^[[:space:]]*\[ -z "\$\{VX_PEER_BUDGET:-\}" \] \|\| printf .*"id": "peer".*"budget_usd_month": %s.* "\$VX_PEER_BUDGET"$' <<<"$(sed -n '/^mint_prepare() {$/,/^}$/p' install.sh)" \
   || fail "D. the identity map this installer mints gives unit peer no budget_usd_month from VOUCHRYX_PEER_BUDGET_USD, so a peer's agents spend here with no unit limit"
 l_rb="$(line_of '^# vouchryx-read: begin$')"

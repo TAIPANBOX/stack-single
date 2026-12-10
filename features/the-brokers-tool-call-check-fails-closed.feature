@@ -95,3 +95,15 @@ Feature: the broker's tool-call check fails closed, for every caller it admits
     When status stops reading whether the gateway holds each key the broker admits
     Then broker-callers-are-gateway-keys.sh fails
     # -> gates-have-teeth.sh "broker-callers: status stops reading the callers"
+
+  Scenario: with agent tokens off the broker's static keys are still bound
+    Given a box with agent tokens off, whose broker admits its static keys
+    When the installer writes the identity map
+    Then each of those keys is a gateway key bound to its own caller, so a broker that holds static keys to the map admits them
+    # -> gates-have-teeth.sh "broker-callers: with agent tokens off the broker's keys are left out of the map"
+
+  Scenario: the installer's own check of the broker names its agent
+    Given the installer asks the broker for its tool list
+    When it calls with its own key
+    Then the call names the install-check agent, which a broker that holds keys to the map requires
+    # -> gates-have-teeth.sh "broker-callers: mcp_status names no agent"

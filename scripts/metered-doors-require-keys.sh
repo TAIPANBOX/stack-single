@@ -324,8 +324,12 @@ else:
     for k in keys.values():
         if k.get("unit") not in units:
             no(f"the minted map binds {k.get('key_id')} to unit {k.get('unit')!r}, which it does not declare")
-if any("budget_usd_month" in u for u in m.get("units", [])):
-    no("the minted map gives a unit a monthly budget: attribution only, a budget is the operator's decision")
+# Every minted unit carries a monthly budget above 0 (CLAUDE.md invariant 93, amending 35): one leaked key spends
+# no more than its unit's month. The amounts are judged by scripts/keys-and-units-are-bounded.sh.
+for u in m.get("units", []):
+    b = u.get("budget_usd_month")
+    if not isinstance(b, (int, float)) or isinstance(b, bool) or b <= 0:
+        no(f"the minted map's unit {u.get('id')!r} carries no monthly budget above 0, so a key in it spends without a bound")
 if m.get("prefixes"):
     no("the minted map has prefixes[], which attribute spend by a header the caller writes")
 sys.exit(1 if bad else 0)

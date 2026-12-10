@@ -797,7 +797,7 @@ could speak as another and take its policy and its budget. Compose refuses to
 start the gateway without keys, and the map runs strict (`TOKENFUSE_IDENTITY_STRICT:
 enforce`).
 
-**Given no files, the installer mints two keys** and a map binding each:
+**Given no files, the installer mints a key for each caller** (Felyx, the operator's agent, the fire drills, the MCP broker, CostCrew's runner, and each agent `AGENT_NAMES` names) and a map binding each. The two an operator meets first:
 
 | Key id | Unit | May speak as | Its secret |
 |---|---|---|---|
@@ -829,8 +829,12 @@ mints `agent-support-bot` and `agent-recon`, each bound to exactly
 a name removes that agent's file and its key is refused from then on; `AGENT_NAMES=none`
 removes them all. A name is lower case letters, digits and `-`, and not `operator`. With
 agent tokens on, the default, these keys are static, so the gateway admits one only when
-`STATIC_KEY_IDS` names it (`STATIC_KEY_IDS=agent-recon`); an agent that can sign a proof
-should use its own token instead.
+`STATIC_KEY_IDS` names it (`STATIC_KEY_IDS=agent-recon`), and it has to name it on every run:
+the choice is not kept, so a run that does not name it stops admitting that agent (401
+`agent_token_required`), and the end of the run says which keys are admitted and which are
+not. Such a key opens the gateway only; the MCP broker holds its own keys, so an agent
+reaches the broker with an agent token. An agent that can sign a proof should use its own
+token instead.
 
 The fire drills and CostCrew's runner each speak for several agents, so
 their entries say `"shared": true` and name each agent they serve (the crew's runner names
@@ -846,14 +850,29 @@ once, says so, and binds the new one to the operator agent alone: hand the new
 `/opt/agent-stack/agent-key` to the operator's agent, and give each other agent its own key
 with `AGENT_NAMES`. Felyx's and the drills' keys stay as they were. The way back is the
 older release's installer, which binds the new key to `agents/*` again and drops the named
-agents' keys. The units carry no budget: the map binds and attributes, and
-a monthly cap is yours to set in a map of your own. A re-run keeps every minted
+agents' keys (their files stay in `agent-keys/` until you delete them), and the line
+`GATEWAY_KEYS_PER_AGENT=1` it leaves in `.env` means a later upgrade does not mint the agents'
+key again: empty `GATEWAY_AGENT_KEY` then if the old key went to more than one agent. A re-run keeps every minted
 key byte for byte and rebuilds the same map; to rotate one, empty its line in
 `.env` and run the installer again, which mints a new one. An installed box from
 before this release gets its keys on its next run of the installer, and its agents
 are refused 401 until they send one; `docker compose up` on its old `.env` stops
 at the missing `GATEWAY_CLIENT_KEYS` rather than starting a gateway that answers
 anyone.
+
+**A rate on every key, a budget on every unit.** One key per agent says who spends; these
+bound how much. Both gateways admit each key at `KEY_RPS` calls a second (default 2), with a
+bucket of `KEY_BURST` (default 10) and `KEY_CONCURRENCY` calls in flight (default 8); a call
+over either is answered 429 with `Retry-After` before anything is spent. Every unit the
+installer mints carries a monthly budget in US dollars, `UNIT_BUDGETS` (defaults
+`console=50,agents=100,drills=10,broker=25,install-check=5,costcrew=50`; a peer site's agents
+keep `VOUCHRYX_PEER_BUDGET_USD`), and a call past its unit's month is refused 402. Set any of
+them on a run, for example `KEY_RPS=5 UNIT_BUDGETS=agents=250 ./install.sh`; a value tokenfuse
+would refuse (0, a word, a unit that is not minted, one named twice) stops the run before
+anything is installed, without printing it, and a value given is kept in `.env` for the next
+run. The run id stays the caller's: tokenfuse neither assigns nor binds one, so an agent that
+names a new run on every call gets a new run ceiling each time, and what bounds it is its key's
+rate and its unit's month. A map of your own carries the budgets you write in it.
 
 **To give your agents units and budgets of your own**, bring two files, prepared by you or by an onboarding agent (the console's
 Onboard tab prints both pieces). On a box whose keys were minted, give both files
@@ -932,7 +951,7 @@ entries; the secrets are the ones the broker holds, in `TOKENFUSE_MCP_KEYS` in `
 {"id": "install-check"}, {"id": "drills"}
 
 {"key_id": "stack-single", "unit": "install-check", "agents": ["agent://local.invalid/install-check"]},
-{"key_id": "drills-broker", "unit": "drills", "shared": true, "agents": ["agent://mockryx.local/*"]}
+{"key_id": "drills-broker", "unit": "drills", "shared": true, "agents": ["agent://mockryx.local/rehearsal/notetaker", "agent://mockryx.local/rehearsal/support-bot", "agent://mockryx.local/rehearsal/tool-hold", "agent://ungranted.invalid/rehearsal/no-grant"]}
 ```
 
 `ADD_BROKER_KEY=1` appends both lines with the broker's secrets, keeping the file's mode, and the installer
@@ -1525,7 +1544,7 @@ at the default `ALERT_MIN_SEVERITY` of `high` and a rotation goes in the digest.
 are pinned by this box and need a re-pin after a rotation: `keyryx.delegation-root`
 (vouchryx's `VOUCHRYX_KEYRYX_ROOT_PIN`, the steps above) and `trailryx-root` (the record
 seal's `TRAILRYX_KEYRYX_KID`, see "The record plane"). Rotate either only when you mean to
-re-pin it. The record plane (trailryx 1.7.0) does not seal custody's two event types, so
+re-pin it. The record plane (trailryx 1.8.0) does not seal custody's two event types, so
 they are mailed and not in the record; the console shows custody's state in its Keys tab, not
 the events themselves.
 - **a box installed before this release** keeps its old `alerts.ndjson` on the
@@ -1745,7 +1764,7 @@ the broker admits is not a key the gateway holds. The setting is a literal in `c
 `WITH_TYPED=1`; it never prints a key's value.
 
 **Measured end to end** (typryx v0.2.0, tokenfuse
-v1.1.1; this launcher pins typryx v0.6.1 now), live on Docker Desktop on 2026-09-26: an `ask` whose typryx key
+v1.1.1; this launcher pins typryx v0.7.0 now), live on Docker Desktop on 2026-09-26: an `ask` whose typryx key
 travelled only as `{{secret:typryx_key}}` through the broker was answered,
 typryx wrote its `typed_answer` to the shared bus under the key's agent with
 the caller's `run_id`, the broker wrote its own `tool_call`, a wrong key was
@@ -1972,7 +1991,7 @@ post, never what Jev said.
 
 **The opt-in training log.** `@decided 2026-09-30`: typryx can keep a local
 training log, off by default. typryx v0.3.0 is the first release that has it and
-this launcher pins typryx v0.6.1, so it is there. Switch it on with `TYPED_TRAINING=1` next to any typed mode
+this launcher pins typryx v0.7.0, so it is there. Switch it on with `TYPED_TRAINING=1` next to any typed mode
 (`WITH_TYPED=1`, `TYPED_MODE=jev` or `TYPED_MODE=own-model`):
 
 ```bash
@@ -2607,7 +2626,7 @@ into `./closure/secret`, readable only by the console. Nothing prints it, and a
 re-run keeps it. To turn closing off again, remove `CLOSURE_SECRET` and
 `CLOSURE_SECRET_FILE` from `.env` and run `docker compose up -d`.
 
-It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.29.0 and
+It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.30.0 and
 the console from genaryx v0.1.0; an older image ignores the setting.
 
 ## Approvals and the console's approver key

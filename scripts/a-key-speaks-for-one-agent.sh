@@ -14,8 +14,8 @@
 # and spend under that agent's identity and budget. Until this change the installer
 # minted exactly that key (`agents`), and `broker`, `drills`, `costcrew` and
 # `drills-broker` were prefixes too, so the next tokenfuse would not start on any box
-# this installer had keyed. tokenfuse v1.29.0, the pin today, reads `shared` as an
-# unknown field and ignores it, so the map this gate requires works on both.
+# this installer had keyed. tokenfuse v1.29.0 read `shared` as an unknown field and
+# ignored it, so the map this gate requires works on both; v1.30.0, the pin since 1.17.0, enforces it.
 #
 # WHAT THIS CHECKS
 #
@@ -98,6 +98,7 @@ run() {
     [ -z "$IDENTITY_MAP_SRC" ] || cp "$IDENTITY_MAP_SRC" "$STACK_DIR/map.seen"
     [ "$(identity_env_get GATEWAY_CLIENT_KEYS)" = "$IDENTITY_KEYS_NEW" ] || identity_env_set GATEWAY_CLIENT_KEYS "$IDENTITY_KEYS_NEW"
     mint_apply
+    [ -z "${GATE_NOTE:-}" ] || { IDENTITY_MINTED=1; mint_reach_note; echo; }
     printf "spec=%s\n" "$IDENTITY_KEYS_NEW"' 2>&1
   printf 'rc=%s\n' "$?"
 }
@@ -297,6 +298,85 @@ for c in "agent-recon:1" "agent-recon:0:agent-recon" "agents:1" "felyx:0"; do
   [ "$got" = "$want" ] || fail "C. static_keep_ok $id with STATIC_KEY_IDS '${named:-}' answered ${got:-nothing}, not $want: a named agent's key stays off the static list unless STATIC_KEY_IDS names it"
 done
 
+# ---- C, continued. Refusals the first review found missing, and what the closing report says ------------
+# Each refused before .env is touched, never echoing the value.
+for c in "none-in-list:none,a" "newline:$(printf 'a\nb')" "sixty-five:$(printf 'n%d,' $(seq 1 65) | sed 's/,$//')"; do
+  d="$(mk)"
+  cp "$d/.env" "$scratch/envr"
+  out="$(run "$d" AGENT_NAMES="${c#*:}")"
+  [ "$(rc_of "$out")" != 0 ] && grep -q '^die: .*AGENT_NAMES' <<<"$out" || fail "C. AGENT_NAMES (${c%%:*}) was not refused naming AGENT_NAMES"
+  cmp -s "$d/.env" "$scratch/envr" || fail "C. a refused AGENT_NAMES (${c%%:*}) still changed .env"
+done
+d="$(mk)"
+printf "GATEWAY_AGENT_NAMES='Bad_Name'\n" >>"$d/.env"
+out="$(run "$d")"
+[ "$(rc_of "$out")" != 0 ] && grep -q '^die: .*GATEWAY_AGENT_NAMES in .env' <<<"$out" || fail "C. a GATEWAY_AGENT_NAMES kept in .env that is not a list of agent names was taken"
+d="$(mk)"
+sec="$(fx)"
+printf "GATEWAY_KEYS_PER_AGENT='1'\nGATEWAY_AGENT_NAMES='a,b'\nGATEWAY_AGENT_KEYS='%s:agent-a,%s:agent-b'\n" "$sec" "$sec" >>"$d/.env"
+out="$(run "$d")"
+[ "$(rc_of "$out")" != 0 ] && grep -q 'hold the same secret' <<<"$out" || fail "C. one secret held by two named agents was taken, so one of them could speak as the other"
+d="$(mk)"
+printf "GATEWAY_KEYS_PER_AGENT='1'\nGATEWAY_AGENT_KEY='%s'\nGATEWAY_AGENT_NAMES='a'\nGATEWAY_AGENT_KEYS='%s:agent-a'\n" "$sec" "$sec" >>"$d/.env"
+out="$(run "$d")"
+[ "$(rc_of "$out")" != 0 ] && grep -q 'hold the same secret' <<<"$out" || fail "C. a named agent's secret equal to the operator agent's was taken"
+d="$(mk)"
+mkdir -p "$scratch/elsewhere"
+ln -s "$scratch/elsewhere" "$d/agent-keys"
+out="$(run "$d" AGENT_NAMES=recon)"
+[ "$(rc_of "$out")" != 0 ] && grep -q 'is a link' <<<"$out" || fail "C. agent-keys as a link was followed: the named agents' keys would be written, and others removed, where the link points"
+[ -z "$(ls -A "$scratch/elsewhere")" ] || fail "C. a key was written through the agent-keys link"
+d="$(mk)"
+mkdir -p "$d/agent-keys/recon"
+out="$(run "$d" AGENT_NAMES=recon)"
+[ "$(rc_of "$out")" != 0 ] && grep -q 'is a directory' <<<"$out" || fail "C. agent-keys/recon as a directory was taken, so the run ended well with the key inside it"
+d="$(mk)"
+out="$(run "$d" RECORD_TRUST_DOMAIN=ungranted.invalid)"
+[ "$(rc_of "$out")" != 0 ] && grep -q 'ungranted.invalid' <<<"$out" || fail "C. RECORD_TRUST_DOMAIN=ungranted.invalid was taken, though the broker drill that must be refused lives there"
+
+# The closing report says which of a box's static keys are admitted (agent tokens admit one only by name).
+d="$(mk)"
+out="$(run "$d" AGENT_NAMES=recon GATE_TOKENS=1 GATE_NOTE=1)"
+grep -q 'agent-keys/recon.*not admitted' <<<"$out" || fail "C. with agent tokens on the closing report does not say that a named agent's key is not admitted until STATIC_KEY_IDS names it"
+grep -q 'MCP broker has keys of its own' <<<"$out" || fail "C. with agent tokens on the closing report does not say that a named agent's key does not open the MCP broker"
+d="$(mk)"
+out="$(run "$d" AGENT_NAMES=recon GATE_TOKENS=1 GATE_NOTE=1 GATE_STATIC=agent-recon)"
+grep -q 'agent-keys/recon.*admitted: STATIC_KEY_IDS names it' <<<"$out" || fail "C. the closing report does not say that a named agent's key is admitted when STATIC_KEY_IDS names it"
+d="$(mk)"
+out="$(run "$d" AGENT_NAMES=recon GATE_NOTE=1)"
+grep -q 'not admitted' <<<"$out" && fail "C. with agent tokens off the closing report talks of keys not being admitted"
+
+# status reads the named agents' key files (self-contained: status runs before the rest of install.sh is read).
+ANK="$(awk '/^agent_named_keys_ok\(\) \{/,/^\}$/' install.sh)"
+grep -qE '^[[:space:]]*check "[^"]*" "agent_named_keys_ok"$' <<<"$(sed -n '/^stack_checks() {$/,/^# ---- status: /p' install.sh)" \
+  || fail "C. stack_checks never runs agent_named_keys_ok, so status checks nothing of the named agents' key files"
+if [ -z "$ANK" ]; then
+  fail "C. install.sh defines no agent_named_keys_ok, so status checks nothing of the named agents' key files"
+else
+  mkdir -p "$scratch/statbin"
+  printf '#!/bin/sh\npython3 -c %s "$3"\n' "'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, \"o\"))'" >"$scratch/statbin/stat"
+  chmod +x "$scratch/statbin/stat"
+  ank() { # NAME EXPECT(0|1) [setup]
+    local b="$scratch/ank-$1" k; k="$(fx)"
+    mkdir -p "$b/agent-keys"; printf '%s\n' "$k" >"$b/agent-keys/recon"; chmod 600 "$b/agent-keys/recon"
+    [ -z "${3:-}" ] || (cd "$b" && eval "$3")
+    env -i PATH="$scratch/statbin:$PATH" STACK_DIR="$b" GATEWAY_AGENT_NAMES=recon GATEWAY_AGENT_KEYS="$k:agent-recon" ANK="$ANK" bash -c 'eval "$ANK"; agent_named_keys_ok'
+    [ "$?" = "$2" ] || fail "C. agent_named_keys_ok on '$1' answered $?, not $2"
+  }
+  ank good 0
+  ank readable 1 'chmod 644 agent-keys/recon'
+  ank other 1 'printf "x\n" >agent-keys/recon'
+  ank missing 1 'rm agent-keys/recon'
+fi
+
+# The README gives the drills' broker entry exactly as the installer writes it.
+RM="$(grep -F '"key_id": "drills-broker"' README.md)"
+[ -n "$RM" ] || fail "C. README has no keys[] entry for drills-broker, which an operator with their own map has to write"
+for id in $DRILLS_MCP; do
+  grep -qF "\"$id\"" <<<"$RM" || fail "C. README's drills-broker entry does not name $id, so a drill the installer lets through is refused identity_mismatch at the broker on an operator's map"
+done
+grep -qF 'mockryx.local/*"' <<<"$RM" && fail "C. README's drills-broker entry is a pattern, which the next tokenfuse refuses unless it is shared, and which lets the key speak as any agent of the drills' domain"
+
 # ---- D. the next gateway refuses a key that speaks for many: the run stops and says what to do ------
 STUB_LOG='tokenfuse: TOKENFUSE_IDENTITY_MAP: invalid identity map: keys[].key_id "agents" names every agent under "agent://x/agents/", so whoever holds the key can speak as any of those agents and spend under its identity and budget; bind it to exactly one literal agent id (one key per agent), or add "shared": true to the entry if one key for many agents is intended (invariant 159)'
 d="$(mk)"
@@ -386,7 +466,7 @@ else
   # sentence, whose advice says "one" and "shared" in prose.
   named="$(sed -n 's/^note: .*key id(s) \(.*\) can each speak as more than one agent.*/\1/p' <<<"$out")"
   [ "$named" = ops ] || fail "F. the forward check named '${named}', not exactly the key ops (bound to a prefix with no shared), so it missed that key or named a shared or a one-agent one: $(head -2 <<<"$out")"
-  grep -q '^rc=0$' <<<"$out" || fail "F. the forward check stopped the run; under tokenfuse v1.29.0 such a map still works, so it only warns"
+  grep -q '^rc=0$' <<<"$out" || fail "F. the forward check stopped the run; such a map runs on an older image of the operator's own, so it only warns"
 fi
 
 if [ "$problems" -eq 0 ]; then
