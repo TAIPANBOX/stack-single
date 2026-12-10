@@ -623,7 +623,7 @@ install_only check "no producer can write, rename or link another plane's stream
 # invariant 80). On every box, over both doors: it must be running, and each door's
 # folder must be there, because the console refuses to start on a folder that is not.
 check "focus-export is running, with a folder per door" \
-      "$DC exec -T focus-export sh -c 'test -d /var/lib/stack/focus/gateway && test -d /var/lib/stack/focus/gateway-openai'"
+      "$DC exec -T focus-export sh -c 'test -d /var/lib/stack/focus/gateway && test -d /var/lib/stack/focus/gateway-openai && test -d /var/lib/stack/focus/gateway-bedrock'"
 
 # The operator's tunnel. Checked from the CONSOLE's side rather than the wg
 # container's: what matters is not that a socket exists somewhere, it is that
@@ -2395,7 +2395,7 @@ status_facts() { # what the install decided, read back from .env and the running
   if compose_has tokenfuse-gateway-openai; then DOOR_ON=1; fi
   if compose_has typryx; then
     TYPED_PLANE=stub
-    case "${TYPED_MODE:-}" in jev) TYPED_PLANE=jev ;; own-model) TYPED_PLANE=own-model ;; esac
+    case "${TYPED_MODE:-}" in jev) TYPED_PLANE=jev ;; own-model) TYPED_PLANE='own-model' ;; esac
   fi
   if compose_has typryx-wardryx-proxy; then TYPED_RISK_ON=1; fi
 }
@@ -2891,6 +2891,14 @@ typed_resolve() {
     die "TYPED_TRAINING=1 has no typryx to log for: typed answers are off. Set WITH_TYPED=1 or TYPED_MODE=jev or TYPED_MODE=own-model with it. Nothing was installed."
   fi
 
+  # @decided 2026-12-09 (paraphrased, CLAUDE.md invariant 89): Jev's typed answer is a signal
+  # wardryx holds on, so choosing Jev also chooses what happens when Jev does not answer: the
+  # call waits for a person (the seeded rule holds when the signal is absent) rather than passing. A run
+  # that names TYPED_MODE=jev turns the risk signal on unless that same run says 0. Only a run
+  # that names the mode: a bare re-run keeps whatever the operator last said, an off included.
+  if [ "$want" = jev ] && [ -z "$TYPED_RISK" ]; then
+    TYPED_RISK=1
+  fi
   if [ "$TYPED_RISK" = 1 ] && [ "$mode" = off ]; then
     die "TYPED_RISK_SIGNAL=1 has no typryx to ask: typed answers are off. Set WITH_TYPED=1 or TYPED_MODE=jev or TYPED_MODE=own-model with it. Nothing was installed."
   fi
@@ -4058,9 +4066,9 @@ upstream_own() { # FILE UID: an existing key file goes to its door, 0400. 1.2.0 
 # exist on every box so compose never creates one as root.
 upstream_apply() {
   local k
-  mkdir -p "$STACK_DIR/upstream/anthropic" "$STACK_DIR/upstream/openai" \
+  mkdir -p "$STACK_DIR/upstream/anthropic" "$STACK_DIR/upstream/openai" "$STACK_DIR/upstream/bedrock" \
     || die "could not make the provider key directories under $STACK_DIR/upstream"
-  chmod 0755 "$STACK_DIR/upstream" "$STACK_DIR/upstream/anthropic" "$STACK_DIR/upstream/openai" \
+  chmod 0755 "$STACK_DIR/upstream" "$STACK_DIR/upstream/anthropic" "$STACK_DIR/upstream/openai" "$STACK_DIR/upstream/bedrock" \
     || die "could not set the mode of the provider key directories"
   if [ -n "$UP_ANTHROPIC_SRC" ]; then
     k="$(head -c 4096 "$UP_ANTHROPIC_SRC")" || die "could not read ANTHROPIC_KEY_FILE"
@@ -4083,7 +4091,16 @@ upstream_apply() {
     note "the OpenAI door's key: in $STACK_DIR/upstream/openai/key (0400, uid $UP_UID_OPENAI, never printed)"
   fi
   upstream_own "$STACK_DIR/upstream/openai/key" "$UP_UID_OPENAI"
-  if [ -f "$STACK_DIR/upstream/openai/key" ]; then
+  # The Bedrock key (invariant 90): the same door, a directory of its own, so compose mounts
+  # it only while the door forwards to Bedrock and never hands it to another provider.
+  if [ -n "${BEDROCK_KEY_SRC:-}" ]; then
+    k="$(head -c 4096 "$BEDROCK_KEY_SRC")" || die "could not read BEDROCK_KEY_FILE"
+    upstream_put "$k" "$STACK_DIR/upstream/bedrock" "$UP_UID_OPENAI"
+    note "the Bedrock door's key: in $STACK_DIR/upstream/bedrock/key (0400, uid $UP_UID_OPENAI, never printed)"
+  fi
+  upstream_own "$STACK_DIR/upstream/bedrock/key" "$UP_UID_OPENAI"
+  # The door reads the key of the provider it forwards to, and no other.
+  if [ -f "$STACK_DIR/upstream/${DOOR_PROVIDER:-openai}/key" ]; then
     identity_env_set OPENAI_DOOR_UPSTREAM_KEY_FILE /run/upstream/key
   else
     mint_env_forget OPENAI_DOOR_UPSTREAM_KEY_FILE
@@ -4325,9 +4342,13 @@ agent_tokens_apply() {
   identity_env_set VOUCHRYX_AGENTS "$AGENT_TOKEN_AGENT|agents|local|sha256:$digest"
   # vouchryx reads each audience as an absolute URL (RFC 8707 resources), and the two doors name the
   # same https identifier, so one token verifies at both (CLAUDE.md invariant 40).
-  identity_env_set VOUCHRYX_ALLOWED_AUDIENCES "$AGENT_AUDIENCE"
+  # A peer's issuer beside it, when VOUCHRYX_PEER_AUDIENCE names one (invariant 88): the first half of
+  # vouchryx's peer exchange, a token from here addressed to the peer's vouchryx.
+  identity_env_set VOUCHRYX_ALLOWED_AUDIENCES "$AGENT_AUDIENCE${VX_PEER_AUDIENCE:+,$VX_PEER_AUDIENCE}"
   identity_env_set TOKENFUSE_AGENT_TOKENS require
-  identity_env_set TOKENFUSE_DELEGATION_ISSUER http://vouchryx:4310
+  # This site's own issuer, resolved by vx_issuer_resolve (CLAUDE.md invariant 88), and nothing else.
+  [ -n "${VX_ISSUER:-}" ] || die "internal: the doors' issuer was asked for before this site's vouchryx issuer was resolved. Nothing was started."
+  identity_env_set TOKENFUSE_DELEGATION_ISSUER "$VX_ISSUER"
   identity_env_set TOKENFUSE_DELEGATION_AUDIENCE "$AGENT_AUDIENCE"
   # The origins below follow the bind this box HAS. This block runs before section 3 sources .env, so on a
   # re-run GATEWAY_BIND is still the one this run started with (loopback when the environment names none).
@@ -4360,7 +4381,7 @@ agent_tokens_apply() {
   # wardryx verifies the agent's token itself (wardryx 2.3.0, CLAUDE.md invariant 47): the same issuer,
   # audience and key set the doors use, vouchryx's revocation list, and the origin each door is
   # addressed by, because a DPoP proof names the URL it was sent to.
-  identity_env_set WARDRYX_AGENT_TOKEN_ISSUER http://vouchryx:4310
+  identity_env_set WARDRYX_AGENT_TOKEN_ISSUER "$VX_ISSUER"
   identity_env_set WARDRYX_AGENT_TOKEN_AUDIENCES "$AGENT_AUDIENCE"
   identity_env_set WARDRYX_AGENT_TOKEN_JWKS_URL http://vouchryx:4310/.well-known/jwks.json
   identity_env_set WARDRYX_AGENT_TOKEN_REVOCATION_URL http://vouchryx:4310/v1/revocations
@@ -4735,6 +4756,188 @@ agent_tokens_reach_note() {
 # agent-tokens: end
 
 
+# ---- 0f-vx. this site's own vouchryx issuer, and the doors that trust it ------
+# vouchryx puts VOUCHRYX_ISSUER on every token it mints as `iss`, and checks
+# every DPoP proof's `htu` against it (vouchryx api.expectedHTU), so it is the
+# URL a client addresses vouchryx by. Until 1.16.0 compose.yaml wrote it as the
+# literal http://vouchryx:4310, which every site of this estate has, stack-k8s
+# included, so a token minted at one site carried the same `iss` as a token
+# minted at another, and a peer vouchryx (vouchryx invariant 34, `|peer`) could
+# not tell the two sites apart. @decided 2026-12-09 (paraphrased): each site has
+# an issuer of its own, the doors trust exactly that issuer, and a site that
+# federates with a peer names one (CLAUDE.md invariant 88).
+#
+#   VOUCHRYX_ISSUER=https://...    this site's issuer: an absolute http or https
+#                                  URL with a host and no userinfo, query or
+#                                  fragment, and the URL its clients send their
+#                                  DPoP proofs to. Unset keeps what .env holds,
+#                                  else http://vouchryx:4310.
+#   VOUCHRYX_PEER_AUDIENCE=https://...  another site's issuer that agents here may
+#                                  ask this vouchryx for a token addressed to (the
+#                                  first half of vouchryx's peer exchange); `none`
+#                                  forgets it. Needs agent tokens on, and an issuer
+#                                  of this site's own.
+#
+# This site issues tokens addressed to a peer; it does not take a peer's tokens.
+# The receiving side, the `|peer` line in VOUCHRYX_WORKLOAD_ISSUERS and the peer's
+# agents in the registry, is the cluster launcher's (stack-k8s): vouchryx reads
+# its registry one agent per line, and this installer keeps .env one line per
+# value. So VOUCHRYX_PEER_ISSUER, VOUCHRYX_PEER_JWKS_FILE and VOUCHRYX_PEER_AGENTS
+# are refused here rather than ignored.
+#
+# The doors' issuers (TOKENFUSE_DELEGATION_ISSUER on the gateway and the MCP
+# broker, WARDRYX_AGENT_TOKEN_ISSUER on wardryx) are written from VX_ISSUER and
+# from nothing else, and vx_doors_issuer_check reads .env back before anything
+# starts and refuses a door that names another issuer. (gate:
+# scripts/vouchryx-issuer-is-the-doors.sh lifts this block out and runs it.)
+# vouchryx-issuer: begin
+VX_ISSUER_DEFAULT='http://vouchryx:4310'
+VX_ISSUER=""            # this site's issuer after this run
+VX_ISSUER_NEW=""        # the issuer this run named, "" when it named none
+VX_PEER_AUDIENCE=""     # the peer issuer agents here may address after this run, "" none
+VX_PEER_AUDIENCE_SET="" # what this run said: "" nothing, a URL, or none
+
+vx_env_get() { # NAME: what .env holds for NAME, single quotes removed
+  local v
+  [ -f "$STACK_DIR/.env" ] || return 0
+  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
+  v="${v#\'}"
+  v="${v%\'}"
+  printf '%s' "$v"
+}
+
+vx_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted
+  local tmp
+  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
+  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
+  printf "%s='%s'\n" "$1" "$2" >>"$tmp"
+  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
+  rm -f "$tmp"
+}
+
+vx_env_forget() { # NAME: drop NAME's line from .env
+  local tmp
+  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
+  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
+  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
+  rm -f "$tmp"
+}
+
+# URL: what vouchryx's own validIssuerURL accepts, narrowed to plain text for the
+# shell that sources .env: http or https, a host (a name or a bracketed IPv6
+# literal), an optional port, an optional path of URL-safe characters, and no
+# userinfo, query, fragment, space, quote or dollar. At most 255 characters. One
+# spelling per site: a lower-case host of whole labels with no trailing dot, and a
+# port with no leading zero, so two spellings of one address cannot pass as two
+# sites' issuers (http://VOUCHRYX:4310 is http://vouchryx:4310 to every resolver).
+vx_issuer_ok() {
+  local LC_ALL=C label='[a-z0-9]([a-z0-9-]*[a-z0-9])?'
+  local re="^https?://(${label}(\\.${label})*|\\[[0-9a-f:.]+\\])(:[1-9][0-9]{0,4})?(/[A-Za-z0-9._~%+-]+)*/?\$"
+  [ "${#1}" -le 255 ] && [[ "$1" =~ $re ]]
+}
+
+# NAME: true when .env holds more than one line for NAME. compose and the shell that
+# sources .env take the last; vx_env_get reads the first, so two would let a check pass
+# on a line nothing uses.
+vx_env_twice() {
+  [ -f "$STACK_DIR/.env" ] || return 1
+  [ "$(grep -c "^$1=" "$STACK_DIR/.env")" -gt 1 ]
+}
+
+# Two issuers are the same site when they differ only by a trailing slash:
+# vouchryx trims it before it builds an htu (api.expectedHTU).
+vx_same() { [ "${1%/}" = "${2%/}" ]; }
+
+# Section 0, before anything is installed: this site's issuer and its peer
+# audience, refused here, naming what is wrong, with nothing touched. AGENT_TOKENS_ON
+# is agent_tokens_resolve's answer and is read, not set.
+vx_issuer_resolve() {
+  local v
+  for v in VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_JWKS_FILE VOUCHRYX_PEER_AGENTS; do
+    [ -z "${!v:-}" ] || die "$v is a setting of the site that takes a peer's tokens (the |peer line in VOUCHRYX_WORKLOAD_ISSUERS and the peer's agents in the registry), which is the cluster launcher, stack-k8s. This launcher issues tokens addressed to a peer: VOUCHRYX_PEER_AUDIENCE. Nothing was installed."
+  done
+  VX_ISSUER_NEW="${VOUCHRYX_ISSUER:-}"
+  VX_ISSUER="$VX_ISSUER_NEW"
+  [ -n "$VX_ISSUER" ] || VX_ISSUER="$(vx_env_get VOUCHRYX_ISSUER)"
+  [ -n "$VX_ISSUER" ] || VX_ISSUER="$VX_ISSUER_DEFAULT"
+  vx_issuer_ok "$VX_ISSUER" \
+    || die "VOUCHRYX_ISSUER (given now or kept in .env) must be an absolute http or https URL with a host and no userinfo, query or fragment, at most 255 characters: vouchryx puts it on every token and checks every DPoP proof's htu against it. Nothing was installed."
+  VX_PEER_AUDIENCE_SET="${VOUCHRYX_PEER_AUDIENCE:-}"
+  case "$VX_PEER_AUDIENCE_SET" in
+    none) VX_PEER_AUDIENCE="" ;;
+    "") VX_PEER_AUDIENCE="$(vx_env_get VOUCHRYX_PEER_AUDIENCE)" ;;
+    *) VX_PEER_AUDIENCE="$VX_PEER_AUDIENCE_SET" ;;
+  esac
+  [ -n "$VX_PEER_AUDIENCE" ] || return 0
+  vx_issuer_ok "$VX_PEER_AUDIENCE" \
+    || die "VOUCHRYX_PEER_AUDIENCE (given now or kept in .env) must be the peer site's VOUCHRYX_ISSUER exactly: an absolute http or https URL with a host and no userinfo, query or fragment. Nothing was installed."
+  [ "${AGENT_TOKENS_ON:-0}" = 1 ] \
+    || die "VOUCHRYX_PEER_AUDIENCE lets this site's agents ask for a token addressed to a peer, and agent tokens are off (WITH_AGENT_TOKENS=0), so it would be ignored. Turn agent tokens on, or VOUCHRYX_PEER_AUDIENCE=none. Nothing was installed."
+  if vx_same "$VX_ISSUER" "$VX_ISSUER_DEFAULT"; then
+    die "VOUCHRYX_PEER_AUDIENCE names a peer, and this site's VOUCHRYX_ISSUER is still $VX_ISSUER_DEFAULT, the issuer every site of this estate starts with, so the peer could not tell this site's tokens from another's. Give this site an issuer of its own: VOUCHRYX_ISSUER=<the URL this site's clients reach vouchryx at>. Nothing was installed."
+  fi
+  if vx_same "$VX_PEER_AUDIENCE" "$VX_ISSUER_DEFAULT"; then
+    die "VOUCHRYX_PEER_AUDIENCE is $VX_ISSUER_DEFAULT, the issuer every site of this estate starts with, so it names no one site. Give the peer site's own VOUCHRYX_ISSUER. Nothing was installed."
+  fi
+  if vx_same "$VX_PEER_AUDIENCE" "$VX_ISSUER"; then
+    die "VOUCHRYX_PEER_AUDIENCE is this site's own VOUCHRYX_ISSUER ($VX_ISSUER). A peer is another site's vouchryx, with an issuer of its own. Nothing was installed."
+  fi
+}
+
+# Section 3, once .env exists and before agent_tokens_apply writes the doors:
+# this site's issuer where compose reads it. The default is written too, so the
+# doors and vouchryx read one line.
+vx_issuer_apply() {
+  local old
+  old="$(vx_env_get VOUCHRYX_ISSUER)"
+  vx_env_set VOUCHRYX_ISSUER "$VX_ISSUER"
+  # A door line an earlier run left in .env follows this site's issuer even when this run
+  # writes no door (agent tokens off, no delegation): otherwise the startup check would
+  # stop this run and every later one over a line nothing rewrites.
+  local v
+  for v in TOKENFUSE_DELEGATION_ISSUER WARDRYX_AGENT_TOKEN_ISSUER; do
+    [ -z "$(vx_env_get "$v")" ] || [ "$(vx_env_get "$v")" = "$VX_ISSUER" ] || vx_env_set "$v" "$VX_ISSUER"
+  done
+  if [ -n "$old" ] && ! vx_same "$old" "$VX_ISSUER"; then
+    note "vouchryx: this site's issuer is now $VX_ISSUER (it was $old). Tokens minted under the old issuer are refused by the doors from their next start; every client signs its DPoP proof for $VX_ISSUER/v1/token"
+  fi
+  case "$VX_PEER_AUDIENCE_SET" in
+    none) vx_env_forget VOUCHRYX_PEER_AUDIENCE ;;
+    "") ;;
+    *) vx_env_set VOUCHRYX_PEER_AUDIENCE "$VX_PEER_AUDIENCE" ;;
+  esac
+  [ -z "$VX_PEER_AUDIENCE" ] || note "vouchryx: agents here may ask for a token addressed to the peer $VX_PEER_AUDIENCE (vouchryx's peer exchange); the peer takes it only if it lists $VX_ISSUER as a |peer issuer and binds the agent to it"
+}
+
+# The startup check (CLAUDE.md invariant 88), run once every line is written and
+# before anything starts: every door issuer in .env is this site's issuer, and a
+# site with a peer has an issuer of its own that is not the peer's. Reads .env
+# only, so it judges what compose will hand the containers.
+vx_doors_issuer_check() {
+  local own v door peer
+  for v in VOUCHRYX_ISSUER TOKENFUSE_DELEGATION_ISSUER WARDRYX_AGENT_TOKEN_ISSUER VOUCHRYX_PEER_AUDIENCE; do
+    ! vx_env_twice "$v" \
+      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and this check would read the first. Keep one line. Nothing was started."
+  done
+  own="$(vx_env_get VOUCHRYX_ISSUER)"
+  [ -n "$own" ] || own="$VX_ISSUER_DEFAULT"
+  vx_issuer_ok "$own" || die "VOUCHRYX_ISSUER in $STACK_DIR/.env is not an absolute http or https URL with a host and no userinfo, query or fragment. Nothing was started."
+  for v in TOKENFUSE_DELEGATION_ISSUER WARDRYX_AGENT_TOKEN_ISSUER; do
+    door="$(vx_env_get "$v")"
+    [ -n "$door" ] || continue
+    [ "$door" = "$own" ] \
+      || die "$v in $STACK_DIR/.env is not this site's issuer: vouchryx issues as $own (VOUCHRYX_ISSUER), and the door compares a token's iss with its line exactly. A door that trusts another issuer refuses every token this site's vouchryx mints, or takes tokens another site minted. Run the installer again and it writes the doors from VOUCHRYX_ISSUER. Nothing was started."
+  done
+  peer="$(vx_env_get VOUCHRYX_PEER_AUDIENCE)"
+  [ -n "$peer" ] || return 0
+  ! vx_same "$own" "$VX_ISSUER_DEFAULT" \
+    || die "$STACK_DIR/.env names a peer (VOUCHRYX_PEER_AUDIENCE) and this site's VOUCHRYX_ISSUER is still $VX_ISSUER_DEFAULT, which every site of this estate starts with. Give this site an issuer of its own. Nothing was started."
+  ! vx_same "$peer" "$own" \
+    || die "VOUCHRYX_PEER_AUDIENCE in $STACK_DIR/.env is this site's own issuer. Nothing was started."
+}
+# vouchryx-issuer: end
+
+
 # ---- 0g. a second door, on the OpenAI wire (opt-in) ----------------------------
 # The gateway speaks the Anthropic wire, POST /v1/messages. An agent whose SDK
 # speaks the OpenAI wire (POST /v1/chat/completions: an OpenAI client, an Ollama
@@ -4914,6 +5117,135 @@ door_identity_apply() {
   identity_door main
 }
 # openai-door: end
+# ---- 0g'. the OpenAI door toward Amazon Bedrock (CLAUDE.md invariant 90) -------------
+# @decided 2026-12-09 (paraphrased): a door to Amazon Bedrock in eu-central-1, its key from
+# the launcher's existing secrets mechanism, off by default, its spend in a FOCUS folder of
+# its own. Bedrock serves the OpenAI chat-completions wire at
+# https://bedrock-runtime.<region>.amazonaws.com/openai/v1/chat/completions with a Bedrock
+# API key as the bearer, which is what the OpenAI door already speaks, so BEDROCK_DOOR=1 is
+# a mode of that door and not a third gateway: this block names the door's upstream from the
+# region, BEDROCK_KEY_FILE is the path of the key (never the bytes, as ANTHROPIC_KEY_FILE),
+# and OPENAI_DOOR_PROVIDER='bedrock' in .env moves the door's trace to traces/gateway-bedrock
+# and its key directory to ./upstream/bedrock (compose.yaml), so a key is never in the door
+# while it forwards to another provider. The door keeps its own keys file and map (section 0g).
+# BEDROCK_DOOR=0 turns the door off and forgets Bedrock's route; the key stays on the box.
+# A refusal never prints what it was given. (gate: scripts/bedrock-door.sh)
+# bedrock-door: begin
+BEDROCK_ON=0          # 1 when the door forwards to Bedrock after this run
+BEDROCK_SET=""        # what this run said: "" nothing, 1 on, 0 off
+BEDROCK_REGION_NOW="" # the region the door's route names after this run
+BEDROCK_KEY_SRC=""    # the file BEDROCK_KEY_FILE names, checked here
+DOOR_PROVIDER=openai  # the provider the door's trace and key directories are named for
+
+bedrock_region_ok() { # REGION: an AWS region name, such as eu-central-1, and nothing else
+  local LC_ALL=C re='^[a-z]{2}(-[a-z]+)+-[0-9]{1,2}$'
+  [ "${#1}" -le 32 ] && [[ "$1" =~ $re ]]
+}
+
+bedrock_route() { # REGION: Bedrock's OpenAI-compatible chat-completions endpoint there
+  printf 'https://bedrock-runtime.%s.amazonaws.com/openai/v1/chat/completions' "$1"
+}
+
+bedrock_host() { # URL: true when URL is on a Bedrock runtime host, any spelling or variant (FIPS)
+  local u host
+  u="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  host="${u#*://}"
+  host="${host%%/*}"
+  host="${host%%:*}"
+  host="${host%.}"
+  case "$host" in
+    bedrock-runtime*|*.bedrock-runtime*|*bedrock*.amazonaws.com) return 0 ;;
+  esac
+  return 1
+}
+
+# Before anything is installed: decide, refuse, and hand door_resolve the door it runs.
+bedrock_resolve() {
+  local saved why
+  BEDROCK_SET="${BEDROCK_DOOR:-}"
+  case "$BEDROCK_SET" in
+    ""|0|1) ;;
+    *) die "BEDROCK_DOOR must be 1 (the OpenAI door forwards to Amazon Bedrock) or 0 (it does not). Nothing was installed." ;;
+  esac
+  saved="$(door_env_get OPENAI_DOOR_PROVIDER)"
+  case "$saved" in
+    ""|openai|bedrock) ;;
+    *) die ".env holds an OPENAI_DOOR_PROVIDER other than openai or bedrock, and compose names the door's key directory from it. Fix or remove that line. Nothing was changed." ;;
+  esac
+  case "$BEDROCK_SET" in
+    1) BEDROCK_ON=1 ;;
+    0) BEDROCK_ON=0 ;;
+    *) if [ "$saved" = bedrock ]; then BEDROCK_ON=1; else BEDROCK_ON=0; fi ;;
+  esac
+  if [ "$BEDROCK_ON" != 1 ]; then
+    DOOR_PROVIDER=openai
+    [ -z "${BEDROCK_KEY_FILE:-}${BEDROCK_REGION:-}" ] \
+      || die "a BEDROCK_* setting was given with the Bedrock door off, so it would be ignored. Set BEDROCK_DOOR=1 with it. Nothing was installed."
+    if bedrock_host "${OPENAI_DOOR_UPSTREAM:-}"; then
+      die "OPENAI_DOOR_UPSTREAM names a Bedrock runtime host. Use BEDROCK_DOOR=1 with BEDROCK_KEY_FILE instead, so the door holds the Bedrock key in a directory of its own and writes a trace of its own. Nothing was installed."
+    fi
+    if [ "$BEDROCK_SET" = 0 ] && [ "$saved" = bedrock ]; then
+      # The door's saved upstream is Bedrock's route: leaving Bedrock turns the door off,
+      # unless this run names the upstream it moves to.
+      if [ -z "${OPENAI_DOOR_UPSTREAM:-}" ]; then
+        [ "${OPENAI_DOOR:-}" != 1 ] \
+          || die "BEDROCK_DOOR=0 with OPENAI_DOOR=1 needs OPENAI_DOOR_UPSTREAM, the endpoint the door moves to; its saved upstream is Bedrock's. Nothing was installed."
+        OPENAI_DOOR=0
+      fi
+    fi
+    return 0
+  fi
+  [ -z "${OPENAI_DOOR_UPSTREAM:-}" ] \
+    || die "BEDROCK_DOOR=1 names the door's upstream itself, from BEDROCK_REGION; OPENAI_DOOR_UPSTREAM beside it would be ignored. Give one of the two. Nothing was installed."
+  if [ "${OPENAI_DOOR:-}" = 0 ]; then
+    [ "$BEDROCK_SET" = 1 ] \
+      || die "OPENAI_DOOR=0 on a box whose OpenAI door forwards to Amazon Bedrock: turn it off with BEDROCK_DOOR=0, which also forgets Bedrock's route. Nothing was installed."
+    die "BEDROCK_DOOR=1 with OPENAI_DOOR=0: the Bedrock door is the OpenAI door, so it cannot be on while that door is off. Nothing was installed."
+  fi
+  [ -z "${OPENAI_KEY_FILE:-}" ] \
+    || die "BEDROCK_DOOR=1 with OPENAI_KEY_FILE: while it forwards to Bedrock the door holds the Bedrock key, given as BEDROCK_KEY_FILE. Nothing was installed."
+  BEDROCK_REGION_NOW="${BEDROCK_REGION:-}"
+  [ -n "$BEDROCK_REGION_NOW" ] || BEDROCK_REGION_NOW="$(door_env_get BEDROCK_REGION)"
+  [ -n "$BEDROCK_REGION_NOW" ] || BEDROCK_REGION_NOW=eu-central-1
+  bedrock_region_ok "$BEDROCK_REGION_NOW" \
+    || die "BEDROCK_REGION must be an AWS region name such as eu-central-1, and the value given is not printed. Nothing was installed."
+  if [ -n "${BEDROCK_KEY_FILE:-}" ]; then
+    why="$(upstream_why "$BEDROCK_KEY_FILE")"
+    [ -z "$why" ] || die "BEDROCK_KEY_FILE $why, so it cannot be the Bedrock door's key. It names a file that holds a Bedrock API key, not the key itself. Nothing was installed."
+    BEDROCK_KEY_SRC="$BEDROCK_KEY_FILE"
+  elif [ ! -f "$STACK_DIR/upstream/bedrock/key" ]; then
+    die "BEDROCK_DOOR=1 needs BEDROCK_KEY_FILE, a file holding a Bedrock API key, the bearer Bedrock's OpenAI-compatible route takes. Nothing was installed."
+  fi
+  # Handed to door_resolve only where .env does not already say it, so a re-run that says
+  # nothing rewrites no line.
+  [ "$(door_env_get OPENAI_DOOR)" = 1 ] || OPENAI_DOOR=1
+  [ "$(door_env_get OPENAI_DOOR_UPSTREAM)" = "$(bedrock_route "$BEDROCK_REGION_NOW")" ] \
+    || OPENAI_DOOR_UPSTREAM="$(bedrock_route "$BEDROCK_REGION_NOW")"
+  DOOR_PROVIDER=bedrock
+}
+
+# Once .env exists, after door_apply and before upstream_apply.
+bedrock_apply() {
+  if [ "$BEDROCK_ON" = 1 ]; then
+    [ "$(door_env_get OPENAI_DOOR_PROVIDER)" = bedrock ] || door_env_set OPENAI_DOOR_PROVIDER bedrock
+    [ "$(door_env_get BEDROCK_REGION)" = "$BEDROCK_REGION_NOW" ] || door_env_set BEDROCK_REGION "$BEDROCK_REGION_NOW"
+    note "Bedrock door: the OpenAI door forwards to Amazon Bedrock in $BEDROCK_REGION_NOW; its trace is traces/gateway-bedrock and its spend the FOCUS folder gateway-bedrock"
+    return 0
+  fi
+  [ -f "$STACK_DIR/.env" ] || return 0
+  if [ -n "$(door_env_get OPENAI_DOOR_PROVIDER)" ]; then
+    door_env_forget OPENAI_DOOR_PROVIDER
+    door_env_forget BEDROCK_REGION
+    note "Bedrock door: off. Its key stays in $STACK_DIR/upstream/bedrock/key for a later BEDROCK_DOOR=1"
+  fi
+  # Bedrock's route is never left as the door's upstream once the door is not Bedrock's,
+  # so a later OPENAI_DOOR=1 cannot send an OpenAI key to AWS.
+  if bedrock_host "$(door_env_get OPENAI_DOOR_UPSTREAM)"; then
+    door_env_forget OPENAI_DOOR_UPSTREAM
+  fi
+}
+# bedrock-door: end
+bedrock_resolve
 door_resolve
 identity_door main
 identity_resolve
@@ -4925,6 +5257,7 @@ fi
 mint_resolve
 upstream_resolve
 agent_tokens_resolve
+vx_issuer_resolve
 tool_hold_resolve
 tool_hold_upgrade_check
 
@@ -5608,9 +5941,13 @@ firewall_apply
 pii_apply
 # The OpenAI door (section 0g): written only when this run said something about it.
 door_apply
+# The Bedrock mode of that door (invariant 90): after door_apply, before upstream_apply picks the key.
+bedrock_apply
 # The gateway's client keys when this box was given none (section 0f, invariant 35):
 # Felyx's and the agents' secrets minted into .env if absent, and the spec and map
 # built from them for section 3e to check and install.
+# This site's vouchryx issuer first (invariant 88): agent_tokens_apply writes the doors from it.
+vx_issuer_apply
 agent_tokens_apply
 scopyx_broker_keys_apply
 # The fire drills' key at the MCP broker (invariant 74): before section 3e names it on the broker's static list.
@@ -6101,7 +6438,9 @@ posture and README says so."
   if [ "$VOUCHRYX_TRUSTED_ISSUERS" = "$DEMO_ISSUER_OLD" ]; then VOUCHRYX_TRUSTED_ISSUERS="$DEMO_ISSUER_NEW"; fi
   add_env_default VOUCHRYX_TRUSTED_ISSUERS "$(sq_ "$VOUCHRYX_TRUSTED_ISSUERS")"
 
-  add_env_default TOKENFUSE_DELEGATION_ISSUER http://vouchryx:4310
+  # Written on every run from this site's issuer (invariant 88), never kept: add_env_default kept the
+  # literal an earlier run wrote, which a site that names its own issuer would then disagree with.
+  identity_env_set TOKENFUSE_DELEGATION_ISSUER "$VX_ISSUER"
   # Empty accepts any audience, which tokenfuse's own docs call out as a real
   # choice, not a lesser one, for a single-tenant deployment - and a box this
   # launcher installs is exactly that: one operator's own fleet, not a
@@ -6117,6 +6456,9 @@ posture and README says so."
   # environment block names the trap that guards against: vouchryx signs with
   # the key's thumbprint as `kid`, not whatever label a keygen run gave it.
 fi
+# Every door's issuer is this site's vouchryx issuer, read back from .env before anything starts
+# (CLAUDE.md invariant 88).
+vx_doors_issuer_check
 
 # ---- 3c. the images, pulled ---------------------------------------------------
 # Here rather than in section 2, and the reason is mechanical: the list comes

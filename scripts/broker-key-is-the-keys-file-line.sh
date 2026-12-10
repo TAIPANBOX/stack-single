@@ -68,6 +68,8 @@ printf '%s\n' "$BLOCK" >"$scratch/block.sh"
 # a line replaced, never duplicated; a secret minted only when absent; a key file written 0400.
 cat >"$scratch/stubs.sh" <<'STUBS'
 die()  { echo "DIE: $*"; exit 3; }
+# What vx_issuer_resolve leaves behind on a box that names no issuer (invariant 88, judged by its own gate).
+VX_ISSUER='http://vouchryx:4310'
 note() { :; }
 gen() { head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c "$1"; }
 identity_entry_why() { :; }

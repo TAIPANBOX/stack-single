@@ -113,6 +113,8 @@ step "every service carries a memory limit of its own (invariant 85)" "./scripts
 step "a piped install takes a signed release (invariant 84)" "./scripts/piped-tree-is-verified.sh"
 step "keyryx custody announces every key change on a stream of its own (invariant 86)" "./scripts/keyryx-custody-announces-on-the-bus.sh"
 step "the console reads its three Assure tabs from the planes, read only (invariant 87)" "./scripts/console-reads-the-assure-tabs.sh"
+step "this site's vouchryx issuer is the doors' issuer (invariant 88)" "./scripts/vouchryx-issuer-is-the-doors.sh"
+step "the OpenAI door toward Bedrock keeps its own key and trace (invariant 90)" "./scripts/bedrock-door.sh"
 # Reaches the network (a tarball from the sibling repo), which is why it is
 # last: everything that can be judged offline has already spoken by here.
 step "every image has the files it copies" "./scripts/build-context-complete.sh"

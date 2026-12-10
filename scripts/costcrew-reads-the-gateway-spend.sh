@@ -96,7 +96,7 @@ def mounts(svc):
             out.append((v.get("source"), v.get("target"), bool(v.get("read_only"))))
     return out
 
-DOORS = ("gateway", "gateway-openai")
+DOORS = ("gateway", "gateway-openai", "gateway-bedrock")
 
 # ---- A. focus-export ----------------------------------------------------------------
 fx = services["focus-export"]
@@ -154,6 +154,18 @@ if cc_focus and main_dir is not None and oa_dir is not None:
         bad("costcrew's -focus-dir-openai is %r, not the OpenAI door's folder %r of the focus mount" % (oa_dir, base + "/gateway-openai"))
     if main_dir.rstrip("/") == oa_dir.rstrip("/"):
         bad("costcrew names one folder as both doors; it refuses that, and would count every call twice")
+# The Bedrock door's folder (invariant 90) through the console's environment twin of
+# -focus-dir-bedrock: a console that does not read it ignores an unknown variable, where an
+# unknown flag would stop it, so the pinned console keeps starting and a release that reads
+# the variable picks the folder up.
+bd = (cc.get("environment") or {}).get("COSTCREW_FOCUS_DIR_BEDROCK")
+if cc_focus:
+    want_bd = cc_focus[0][1].rstrip("/") + "/gateway-bedrock"
+    if (bd or "").rstrip("/") != want_bd:
+        bad("costcrew's COSTCREW_FOCUS_DIR_BEDROCK is %r, not the Bedrock door's folder %r of the focus mount, so "
+            "Bedrock spend never reaches the console" % (bd, want_bd))
+if "-focus-dir-bedrock" in cmd:
+    bad("costcrew is given -focus-dir-bedrock as a flag; a console release that does not know it refuses to start")
 if "-focus-replace-generated" not in cmd:
     bad("costcrew has no -focus-replace-generated, so on a box with the generated estate the console imports nothing")
 img = str(cc.get("image", ""))
@@ -233,11 +245,11 @@ def leftovers(door):
     d = os.path.join(stack, "focus", door)
     return sorted(os.listdir(d))
 
-w1 = window({"gateway": "csv", "gateway-openai": "csv"})
+w1 = window({d: "csv" for d in DOORS})
 for door in DOORS:
     got = readable(door)
     if len(got) != 1:
-        bad("after a window with calls on both doors, focus/%s holds %d file(s) the console reads (%s), not one: %s"
+        bad("after a window with calls on every door, focus/%s holds %d file(s) the console reads (%s), not one: %s"
             % (door, len(got), got, (w1.stdout + w1.stderr).strip()[-300:]))
     elif door not in open(os.path.join(stack, "focus", door, got[0])).read():
         bad("focus/%s/%s does not hold that door's export" % (door, got[0]))
@@ -258,7 +270,7 @@ first = {d: readable(d) for d in DOORS}
 def content(door):
     return [open(os.path.join(stack, "focus", door, n)).read() for n in readable(door)]
 before = content("gateway")
-w2 = window({"gateway": "none", "gateway-openai": "csv"})
+w2 = window({"gateway": "none", "gateway-openai": "csv", "gateway-bedrock": "csv"})
 if readable("gateway") != first["gateway"] or not first["gateway"] or content("gateway") != before:
     bad("a window that exported nothing on the gateway did not keep its last good file: %s -> %s"
         % (first["gateway"], readable("gateway")))
@@ -279,16 +291,17 @@ def fresh():
         for n in os.listdir(d):
             os.unlink(os.path.join(d, n))
 
-for real, idle in (("gateway", "gateway-openai"), ("gateway-openai", "gateway")):
+for real in DOORS:
     fresh()
-    window({real: "csv", idle: "none"})
-    if leftovers(idle):
-        bad("with only the %s door exported, focus/%s holds %s; an idle door's folder stays empty" % (real, idle, leftovers(idle)))
+    window({d: ("csv" if d == real else "none") for d in DOORS})
+    for idle in DOORS:
+        if idle != real and leftovers(idle):
+            bad("with only the %s door exported, focus/%s holds %s; an idle door's folder stays empty" % (real, idle, leftovers(idle)))
     if len(readable(real)) != 1:
         bad("with only the %s door exported, its folder holds %s, not one export" % (real, readable(real)))
 
 fresh()
-window({"gateway": "none", "gateway-openai": "none"})
+window({d: "none" for d in DOORS})
 for door in DOORS:
     if leftovers(door):
         bad("with neither door exported, focus/%s holds %s" % (door, leftovers(door)))

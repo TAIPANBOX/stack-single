@@ -115,6 +115,11 @@ services:
         # so turning the door on later needs nothing here. CLAUDE.md invariant 32.
         mkdir -p /vol/traces/gateway-openai
         chown -R 20011:10001 /vol/traces/gateway-openai; chmod 0775 /vol/traces/gateway-openai
+        # The same door forwarding to Amazon Bedrock (BEDROCK_DOOR=1, CLAUDE.md invariant 90)
+        # writes here instead, so Bedrock calls are never in the OpenAI trace and the FinOps
+        # console reads them as Bedrock spend.
+        mkdir -p /vol/traces/gateway-bedrock
+        chown -R 20011:10001 /vol/traces/gateway-bedrock; chmod 0775 /vol/traces/gateway-bedrock
         # The notifier runs 65532:10001 like the Go planes, and writes exactly
         # one file here. Same trap as the others: a fresh named volume is
         # root:root 0755, and without this line the process starts, reads the
@@ -154,9 +159,9 @@ services:
         # door and refuses one folder named as both. The console runs as 10003,
         # outside the bus group, so it reads them through the "other" bits:
         # 0755 folders, and focus-export writes 0644 files under its umask.
-        mkdir -p /vol/focus/gateway /vol/focus/gateway-openai
+        mkdir -p /vol/focus/gateway /vol/focus/gateway-openai /vol/focus/gateway-bedrock
         chown -R 10001:10001 /vol/focus; chmod 0775 /vol/focus
-        chmod 0755 /vol/focus/gateway /vol/focus/gateway-openai
+        chmod 0755 /vol/focus/gateway /vol/focus/gateway-openai /vol/focus/gateway-bedrock
         # idryx is told to load the gateway's log at startup and exits if the
         # file is absent, which on a box that has served no traffic yet it
         # always is. An empty file is a valid empty log, and pre-creating it is
@@ -1364,13 +1369,15 @@ services:
       VOUCHRYX_KEYRYX_SOCKET: ${VOUCHRYX_KEYRYX_SOCKET:-}
       VOUCHRYX_KEYRYX_CREDENTIAL_FILE: ${VOUCHRYX_KEYRYX_CREDENTIAL_FILE:-}
       VOUCHRYX_ADDR: 0.0.0.0:4310
-      # This exact literal, `http://vouchryx:4310`, is also `install.sh`'s own
-      # `TOKENFUSE_DELEGATION_ISSUER` default once WITH_DELEGATION=1: the
-      # gateway verifies a token issued under the issuer this line names, so
-      # the two must read identically. Section 9's `WARDRYX_DB` trap is the
-      # same shape one variable over; if you are changing this line, change
-      # that one with it.
-      VOUCHRYX_ISSUER: http://vouchryx:4310
+      # This site's own issuer (CLAUDE.md invariant 88): the `iss` on every token
+      # vouchryx mints AND the base it checks every DPoP proof's `htu` against, so
+      # it is the URL clients address vouchryx by. install.sh writes it into .env on
+      # every run and writes the doors' issuers (TOKENFUSE_DELEGATION_ISSUER on the
+      # gateway and the broker, WARDRYX_AGENT_TOKEN_ISSUER on wardryx) from the same
+      # value, then refuses to start a box whose .env disagrees. The default is the
+      # name every site of this estate starts with; a site that federates with a
+      # peer names one of its own (VOUCHRYX_ISSUER=https://...).
+      VOUCHRYX_ISSUER: ${VOUCHRYX_ISSUER:-http://vouchryx:4310}
       VOUCHRYX_SIGNING_KEY: /etc/vouchryx/signing.pem
       # `:-` and NOT `:?`, the same reason scopyx's and typryx's own keys
       # carry above: compose interpolates every service in this file,
@@ -1739,7 +1746,11 @@ services:
       TOKENFUSE_FIREWALL: ${TOKENFUSE_FIREWALL:-enforce}
       TOKENFUSE_DLP_PII: ${TOKENFUSE_DLP_PII:-shadow}
       TOKENFUSE_MAX_RUN_BUDGET_USD: ${RUN_BUDGET_CEILING_USD:-5.00}
-      TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway-openai
+      # OPENAI_DOOR_PROVIDER is `bedrock` when install.sh runs this door toward Amazon
+      # Bedrock (BEDROCK_DOOR=1, invariant 90), and absent otherwise: the trace and the key
+      # directory follow the provider, so a provider's key is never in the door while it
+      # forwards to another. install.sh refuses any other saved value.
+      TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway-${OPENAI_DOOR_PROVIDER:-openai}
       TOKENFUSE_CACHE: "off"
       TOKENFUSE_EVENTS_PATH: /var/lib/stack/events/tokenfuse-openai.ndjson
       TOKENFUSE_WIRE: openai
@@ -1777,8 +1788,9 @@ services:
       # Its own map, at the same path inside as the gateway's, so the one
       # GATEWAY_IDENTITY_MAP-style value install.sh writes names the file here too.
       - ./identity-openai:/etc/tokenfuse/identity:ro
-      # The OpenAI door's provider key directory, read only, this door alone (invariant 39).
-      - ./upstream/openai:/run/upstream:ro
+      # The OpenAI door's provider key directory, read only, this door alone (invariant 39):
+      # ./upstream/openai, or ./upstream/bedrock while it forwards to Bedrock (invariant 90).
+      - ./upstream/${OPENAI_DOOR_PROVIDER:-openai}:/run/upstream:ro
     depends_on:
       init-volumes:
         condition: service_completed_successfully
@@ -2321,7 +2333,7 @@ services:
         esac
         [ "$$interval" -ge 60 ] || { echo "focus-export: FOCUS_EXPORT_INTERVAL is below 60 seconds; using 60"; interval=60; }
         while :; do
-          for door in gateway gateway-openai; do
+          for door in gateway gateway-openai gateway-bedrock; do
             traces="/var/lib/stack/traces/$$door"
             out="/var/lib/stack/focus/$$door"
             csv="$$out/focus-$$door.csv"
@@ -2533,7 +2545,7 @@ services:
       - |
         set -eu
         while :; do
-          for door in gateway gateway-openai; do
+          for door in gateway gateway-openai gateway-bedrock; do
             if [ -d "/var/lib/stack/traces/$$door" ]; then
               verdryx slo --traces "/var/lib/stack/traces/$$door" --window "$$ROUTINE_SLO_WINDOW" --holds-spend-no-budget
             fi
@@ -2695,6 +2707,12 @@ services:
       - -focus-dir-openai
       - /var/lib/stack/focus/gateway-openai
       - -focus-replace-generated
+    environment:
+      # The Bedrock door's folder (invariant 90), through the environment twin of
+      # -focus-dir-bedrock: a console release that reads it imports Bedrock spend from
+      # here, and one that does not ignores the variable, where an unknown flag would
+      # stop it from starting.
+      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-bedrock
     ports:
       - "127.0.0.1:8321:8321"
     # A writable temp, because the root is read-only. SQLite writes a VACUUM's

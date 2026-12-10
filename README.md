@@ -1175,6 +1175,46 @@ What the door does not do, so you can decide before you turn it on:
   reservations through the gateway only.
 - **One box only.** stack-k8s and stack-up have no such door yet.
 
+### The OpenAI door toward Amazon Bedrock (opt-in, off by default)
+
+Bedrock serves the OpenAI chat-completions wire at
+`https://bedrock-runtime.<region>.amazonaws.com/openai/v1/chat/completions`, with a
+Bedrock API key as the bearer. `BEDROCK_DOOR=1` points the OpenAI door there, with the
+key held by the door:
+
+```bash
+BEDROCK_DOOR=1 \
+BEDROCK_KEY_FILE=/root/bedrock.key \
+OPENAI_DOOR_CLIENT_KEYS_FILE=/path/door-keys.txt \
+OPENAI_DOOR_IDENTITY_MAP_FILE=/path/door-identity.json \
+./install.sh
+```
+
+- The region is `eu-central-1` unless `BEDROCK_REGION` names another; the installer
+  writes the route from it, so you never type the endpoint.
+- `BEDROCK_KEY_FILE` is the path of a file holding the Bedrock API key, never the key.
+  The installer copies it to `upstream/bedrock/key` (mode 0400, the door's uid) and never
+  prints it. An agent sends its door key and agent id, and no provider key.
+- While the door forwards to Bedrock, `OPENAI_DOOR_PROVIDER=bedrock` in `.env` moves its
+  trace to `traces/gateway-bedrock` and mounts `./upstream/bedrock` instead of
+  `./upstream/openai`: a provider's key is never in the door while it forwards to
+  another. `focus-export` writes that trace to `focus/gateway-bedrock`, and the FinOps
+  console is pointed at the folder through `COSTCREW_FOCUS_DIR_BEDROCK`, read by a
+  console release that carries the Bedrock folder.
+- The keys file and the map are the door's own, as above. The door forwards the model
+  name the caller sends; AWS lists `openai.gpt-oss-20b` and `openai.gpt-oss-120b` for
+  this route. A model the gateway's price book has no row for is charged at its
+  fallback price, the top of its range, until a row is added.
+- `OPENAI_DOOR_UPSTREAM`, `OPENAI_KEY_FILE` or `OPENAI_DOOR=0` beside `BEDROCK_DOOR=1`
+  is refused, and so is a Bedrock host given as an OpenAI upstream. A re-run that says
+  nothing keeps the door on Bedrock. `BEDROCK_DOOR=0` turns the door off and forgets
+  Bedrock's route; the key stays in `upstream/bedrock/key` for a later
+  `BEDROCK_DOOR=1`. To move the door to another upstream instead, give
+  `BEDROCK_DOOR=0 OPENAI_DOOR=1 OPENAI_DOOR_UPSTREAM=<endpoint>`.
+
+AWS bills the account that owns the Bedrock key, for every agent's calls through the
+door. The run-budget ceiling and the unit caps limit what passes through it.
+
 ### The chain verifier
 
 Every writer on the shared events bus chains its lines (`prev_hash`) so a
@@ -1692,6 +1732,12 @@ WITH_TYPED=1 TYPED_RISK_SIGNAL=1 ./install.sh            # the stub backend: sho
 TYPED_MODE=own-model TYPED_MODEL_URL=http://host.docker.internal:11434/v1 \
   TYPED_MODEL_NAME=qwen2.5:7b TYPED_RISK_SIGNAL=1 ./install.sh
 ```
+
+With `TYPED_MODE=jev` the signal is on unless you say otherwise: a box whose typed
+answers come from a hosted service also holds, for a person, a tool call that service
+did not answer (CLAUDE.md invariant 89). Each tool call through the broker is then one
+metered ask at TypeSafe, capped per hour by typryx. `TYPED_MODE=jev TYPED_RISK_SIGNAL=0`
+keeps it off, and a later run that says nothing keeps your off.
 
 `TYPED_RISK_SIGNAL=0` turns it off again; with typed answers off the flag is
 refused, naming what to set, before anything is installed. What it starts:
@@ -2277,6 +2323,38 @@ path or Cross App Access; both exist in vouchryx and neither is wired here.
 
 
 **A restart spends a key, and the bound holds.** vouchryx keeps its working key in memory, so each start asks custody to certify a new one. Custody keeps at most four certified keys of that name live, each for up to 72 hours and ten minutes. From keyryx v0.1.4, pinned since 1.7.1, a new key at that bound retires vouchryx's oldest once the next key has been signing for the name's overlap, ten minutes here, so no token the old key signed is still alive. A retired key leaves the key set at once, reads `retired` in custody's `GET /v1/keys`, and is not revoked. Starts closer together than that are refused at first, as before: vouchryx has no key until the pause has passed and its next request, every five minutes, so the installer's `vouchryx holds a certified key` can fail on a burst of restarts, and a token request gets `no_certified_signing_key` meanwhile. Callers on a static key are not touched. On 1.7.0 and earlier the fifth start inside 72 hours and ten minutes got no key until the oldest aged out. What restarts it besides its own recreate depends on your Compose: only `init-volumes` and `keyryx` sit above vouchryx, and on a Compose below 2.35 a change to either one restarts vouchryx too, because Compose takes everything below a recreated service with it in that `up`. On 2.35 and later it does not, because nothing in `compose.yaml` asks for `restart: true`. `docker compose version` tells you which box you have.
+
+### This site's issuer, and a peer site
+
+vouchryx puts its issuer on every token it mints and checks every DPoP proof's `htu`
+against it, and the gateway, the MCP broker and wardryx trust exactly that issuer
+(CLAUDE.md invariant 88). On one box the default, `http://vouchryx:4310`, is the name
+its own clients reach it at, and it is what every site starts with. A site that works
+with another site needs an issuer of its own:
+
+```bash
+VOUCHRYX_ISSUER=https://vouchryx.forge.example ./install.sh
+VOUCHRYX_ISSUER=https://vouchryx.forge.example \
+  VOUCHRYX_PEER_AUDIENCE=https://vouchryx.cloud.example ./install.sh
+```
+
+- `VOUCHRYX_ISSUER` goes into `.env`, and the installer writes the gateway's and
+  wardryx's issuer from it on every run; it is never typed twice. Before anything
+  starts, each install compares the doors' issuer in `.env` with vouchryx's and stops on
+  a difference, naming the door.
+- The issuer is also the address every client signs its proof for
+  (`<issuer>/v1/token`), so name one your clients reach vouchryx at. A moved issuer is
+  said at the end of the run: tokens minted under the old one are refused by the doors
+  from their next start.
+- `VOUCHRYX_PEER_AUDIENCE` is the peer site's issuer exactly. It lets an agent here ask
+  this site's vouchryx for a token addressed to the peer (its peer exchange); the peer
+  takes it only when it lists this site's issuer as a `|peer` issuer and binds the agent
+  to it. It needs agent tokens on and an issuer of this site's own, not the default and
+  not the peer's; otherwise the installer refuses before touching the box.
+  `VOUCHRYX_PEER_AUDIENCE=none` forgets it.
+- This launcher sends to a peer and takes no peer's tokens: taking them is the cluster
+  launcher's side (stack-k8s), and `VOUCHRYX_PEER_ISSUER`, `VOUCHRYX_PEER_JWKS_FILE` or
+  `VOUCHRYX_PEER_AGENTS` given here is refused, naming it.
 
 ## The FinOps console (CostCrew), optional
 

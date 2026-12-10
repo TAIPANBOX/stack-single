@@ -13,8 +13,20 @@ Feature: a typed risk signal can hold a tool call, and only when the operator as
   Scenario: nobody asked
     Given typed answers are on and TYPED_RISK_SIGNAL is not set
     When the installer resolves what to run
-    Then no proxy is started and no TYPED_RISK_ line is written, whatever the typed mode
+    Then no proxy is started and no TYPED_RISK_ line is written, in the stub and own-model modes
     # -> gates-have-teeth.sh "typed-risk-signal: the signal is on when nobody asked"
+
+  Scenario: Jev's answers come with the hold
+    Given typed answers go to Jev and TYPED_RISK_SIGNAL is not set
+    When the installer resolves what to run
+    Then the risk signal is on, so a tool call Jev did not answer waits for a person
+    # -> gates-have-teeth.sh "typed-risk-signal: jev no longer turns the hold on"
+
+  Scenario: the operator turns the hold off on a Jev box
+    Given typed answers go to Jev
+    When the run says TYPED_RISK_SIGNAL=0
+    Then the signal is off, and a later run that says nothing keeps it off
+    # -> gates-have-teeth.sh "typed-risk-signal: jev overrides the operator's off"
 
   Scenario: the flag with typed answers off
     Given there is no typryx to ask

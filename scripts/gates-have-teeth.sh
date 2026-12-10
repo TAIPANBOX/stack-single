@@ -304,8 +304,8 @@ run_case "slo-signal-is-wired: the routine reads one door" fail \
 	'./scripts/slo-signal-is-wired.sh' \
 	"$(py 's = open("compose.yaml").read()
 i = s.index("  verdryx-slo:\n")
-j = s.index("for door in gateway gateway-openai; do", i)
-open("compose.yaml", "w").write(s[:j] + "for door in gateway; do" + s[j + len("for door in gateway gateway-openai; do"):])')" \
+j = s.index("for door in gateway gateway-openai gateway-bedrock; do", i)
+open("compose.yaml", "w").write(s[:j] + "for door in gateway; do" + s[j + len("for door in gateway gateway-openai gateway-bedrock; do"):])')" \
 	"the Anthropic door alone"
 run_case "slo-signal-is-wired: the rule holds on a broken file" fail \
 	'./scripts/slo-signal-is-wired.sh' \
@@ -2468,7 +2468,7 @@ run_case "openai-door: the door writes the gateway's stream" fail \
 
 run_case "openai-door: the door shares the gateway's data directory" fail \
 	'./scripts/openai-door.sh' \
-	"$(py 'door("TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway-openai", "TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway")')" \
+	"$(py 'door("TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway-${OPENAI_DOOR_PROVIDER:-openai}", "TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway")')" \
 	"keeps too"
 
 run_case "openai-door: the door reads the gateway's map" fail \
@@ -2508,7 +2508,7 @@ run_case "openai-door: two maps that cannot be compared are let through" fail \
 
 run_case "openai-door: the door's refusals come after a package install" fail \
 	'./scripts/openai-door.sh' \
-	"$(py 'edit("install.sh", "# openai-door: end\ndoor_resolve\n", "# openai-door: end\n"); edit("install.sh", "|| die \"docker did not start.\"\n", "|| die \"docker did not start.\"\ndoor_resolve\n")')" \
+	"$(py 'edit("install.sh", "bedrock_resolve\ndoor_resolve\n", "bedrock_resolve\n"); edit("install.sh", "|| die \"docker did not start.\"\n", "|| die \"docker did not start.\"\ndoor_resolve\n")')" \
 	"does not run before the first package install"
 
 run_case "openai-door: the door's profile is passed whatever DOOR_ON says" fail \
@@ -3233,7 +3233,7 @@ run_case "finops: a comment in the core mentions the console" pass \
 
 run_case "finops: TMPDIR inside its data volume instead of a tmpfs" pass \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "    tmpfs:\n      - /tmp:size=128m\n", "    environment:\n      TMPDIR: /var/lib/costcrew\n")')"
+	"$(py 'edit("compose.yaml", "    tmpfs:\n      - /tmp:size=128m\n", ""); edit("compose.yaml", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-bedrock\n", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-bedrock\n      TMPDIR: /var/lib/costcrew\n")')"
 
 run_case "finops: the temp size changes" pass \
 	'./scripts/finops-is-opt-in.sh' \
@@ -5217,7 +5217,7 @@ run_case "agent-tokens-are-wired: the installer names an audience that is not ht
 
 run_case "agent-tokens-are-wired: the installer writes the audience as a plain origin again" fail \
 	'./scripts/agent-tokens-are-wired.sh' \
-	"$(py 'edit("install.sh", "  identity_env_set VOUCHRYX_ALLOWED_AUDIENCES \"$AGENT_AUDIENCE\"\n", "  identity_env_set VOUCHRYX_ALLOWED_AUDIENCES \"http://$GATEWAY_PROBE:4100\"\n")')" \
+	"$(py 'edit("install.sh", "  identity_env_set VOUCHRYX_ALLOWED_AUDIENCES \"$AGENT_AUDIENCE${VX_PEER_AUDIENCE:+,$VX_PEER_AUDIENCE}\"\n", "  identity_env_set VOUCHRYX_ALLOWED_AUDIENCES \"http://$GATEWAY_PROBE:4100\"\n")')" \
 	"does not write the allowed audience from AGENT_AUDIENCE"
 
 run_case "agent-tokens-are-wired: a reworded comment is not a fault" pass \
@@ -6378,7 +6378,7 @@ run_case "costcrew-reads-spend: focus-export goes back behind the routines profi
 
 run_case "costcrew-reads-spend: focus-export reads one door" fail \
 	"$CRS" \
-	"$(py 'edit("compose.yaml", "for door in gateway gateway-openai; do", "for door in gateway; do")')" \
+	"$(py 'edit("compose.yaml", "for door in gateway gateway-openai gateway-bedrock; do", "for door in gateway gateway-bedrock; do")')" \
 	"does not name the gateway-openai door"
 
 run_case "costcrew-reads-spend: the console loses -focus-dir" fail \
@@ -6899,6 +6899,176 @@ run_case "console-assure: a box built from source keeps the old console tag" fai
 run_case "console-assure: the Keys comment is reworded (must pass)" pass \
 	"$CAT" \
 	"$(py 'edit("compose.yaml", "      # Keys: custody", "      # The Keys tab: custody")')"
+
+# ---- CLAUDE.md invariant 88: this site's vouchryx issuer is its own and the doors' -----------
+VXG='./scripts/vouchryx-issuer-is-the-doors.sh'
+
+run_case "vouchryx-issuer: the gateway's issuer is written as a literal again" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "identity_env_set TOKENFUSE_DELEGATION_ISSUER \"$VX_ISSUER\"\n", "identity_env_set TOKENFUSE_DELEGATION_ISSUER http://vouchryx:4310\n")')" \
+	"TOKENFUSE_DELEGATION_ISSUER from something other than"
+
+run_case "vouchryx-issuer: wardryx's issuer is written as a literal again" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "identity_env_set WARDRYX_AGENT_TOKEN_ISSUER \"$VX_ISSUER\"\n", "identity_env_set WARDRYX_AGENT_TOKEN_ISSUER http://vouchryx:4310\n")')" \
+	"WARDRYX_AGENT_TOKEN_ISSUER from something other than"
+
+run_case "vouchryx-issuer: compose bakes the issuer in again" fail \
+	"$VXG" \
+	"$(py 'edit("compose.yaml", "VOUCHRYX_ISSUER: ${VOUCHRYX_ISSUER:-http://vouchryx:4310}", "VOUCHRYX_ISSUER: http://vouchryx:4310")')" \
+	"is not this site's .env line"
+
+run_case "vouchryx-issuer: the startup check no longer compares a door" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    [ \"$door\" = \"$own\" ] \\\n      || die", "    true \\\n      || die")')" \
+	"chkgw: a gateway that still trusts the default issuer was not refused"
+
+run_case "vouchryx-issuer: the startup check is never called" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "\nvx_doors_issuer_check\n", "\n")')" \
+	"never calls vx_doors_issuer_check"
+
+run_case "vouchryx-issuer: a peer beside the default issuer is accepted" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  if vx_same \"$VX_ISSUER\" \"$VX_ISSUER_DEFAULT\"; then\n", "  if false; then\n")')" \
+	"peerdefault: a peer beside the default issuer was not refused"
+
+run_case "vouchryx-issuer: a peer that is this site's own issuer is accepted" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  if vx_same \"$VX_PEER_AUDIENCE\" \"$VX_ISSUER\"; then\n", "  if false; then\n")')" \
+	"peerself: a peer that is this site's own issuer was not refused"
+
+run_case "vouchryx-issuer: the allowed audiences lose the peer" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "\"$AGENT_AUDIENCE${VX_PEER_AUDIENCE:+,$VX_PEER_AUDIENCE}\"", "\"$AGENT_AUDIENCE\"")')" \
+	"does not carry VOUCHRYX_PEER_AUDIENCE"
+
+run_case "vouchryx-issuer: a refused issuer is echoed back" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "at most 255 characters: vouchryx puts it", "at most 255 characters ($VX_ISSUER): vouchryx puts it")')" \
+	"was echoed back"
+
+run_case "vouchryx-issuer: door lines an earlier run wrote stay on the old issuer" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    [ -z \"$(vx_env_get \"$v\")\" ] || [ \"$(vx_env_get \"$v\")\" = \"$VX_ISSUER\" ] || vx_env_set \"$v\" \"$VX_ISSUER\"\n", "    true\n")')" \
+	"stuck: a new issuer over doors an earlier run wrote"
+
+run_case "vouchryx-issuer: two lines of one name pass the check" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  [ \"$(grep -c \"^$1=\" \"$STACK_DIR/.env\")\" -gt 1 ]\n", "  false\n")')" \
+	"chkdup: two WARDRYX_AGENT_TOKEN_ISSUER lines"
+
+run_case "vouchryx-issuer: an issuer in capitals passes as another site's" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "label=\x27[a-z0-9]([a-z0-9-]*[a-z0-9])?\x27", "label=\x27[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\x27")')" \
+	"the malformed issuer 'http://VOUCHRYX:4310' was not refused"
+
+run_case "vouchryx-issuer: the door check forgives a trailing slash" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "    [ \"$door\" = \"$own\" ] \\\n", "    vx_same \"$door\" \"$own\" \\\n")')" \
+	"chkslash: a door that names the issuer with a trailing slash was not refused"
+
+run_case "vouchryx-issuer: a peer that is the shared default issuer is accepted" fail \
+	"$VXG" \
+	"$(py 'edit("install.sh", "  if vx_same \"$VX_PEER_AUDIENCE\" \"$VX_ISSUER_DEFAULT\"; then\n", "  if false; then\n")')" \
+	"peershared: a peer that is the issuer every site starts with was not refused"
+
+run_case "bedrock-door: a Bedrock host in capitals passes as an OpenAI upstream" fail \
+	'./scripts/bedrock-door.sh' \
+	"$(py 'edit("install.sh", "  u=\"$(printf \x27%s\x27 \"$1\" | tr \x27[:upper:]\x27 \x27[:lower:]\x27)\"\n", "  u=\"$1\"\n")')" \
+	"in capitals named as an OpenAI upstream was accepted"
+
+run_case "vouchryx-issuer: the startup check's comment is reworded (must pass)" pass \
+	"$VXG" \
+	"$(py 'edit("install.sh", "# The startup check (CLAUDE.md invariant 88)", "# The check at start (CLAUDE.md invariant 88)")')"
+
+# ---- CLAUDE.md invariant 89: Jev's typed answers come with the hold --------------------------
+run_case "typed-risk-signal: jev no longer turns the hold on" fail \
+	'./scripts/typed-risk-signal.sh' \
+	"$(py 'edit("install.sh", "  if [ \"$want\" = jev ] && [ -z \"$TYPED_RISK\" ]; then\n", "  if false; then\n")')" \
+	"TYPED_MODE=jev did not turn the risk signal on"
+
+run_case "typed-risk-signal: jev overrides the operator's off" fail \
+	'./scripts/typed-risk-signal.sh' \
+	"$(py 'edit("install.sh", "  if [ \"$want\" = jev ] && [ -z \"$TYPED_RISK\" ]; then\n", "  if [ \"$want\" = jev ]; then\n")')" \
+	"the operator's explicit off was overridden"
+
+# ---- CLAUDE.md invariant 90: the OpenAI door toward Amazon Bedrock ---------------------------
+BDG='./scripts/bedrock-door.sh'
+
+run_case "bedrock-door: the door's trace stays in the OpenAI directory" fail \
+	"$BDG" \
+	"$(py 'door("TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway-${OPENAI_DOOR_PROVIDER:-openai}", "TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway-openai")')" \
+	"not traces/gateway-bedrock"
+
+run_case "bedrock-door: the door mounts the OpenAI key whatever it forwards to" fail \
+	"$BDG" \
+	"$(py 'door("      - ./upstream/${OPENAI_DOOR_PROVIDER:-openai}:/run/upstream:ro", "      - ./upstream/openai:/run/upstream:ro")')" \
+	"not ./upstream/bedrock read only"
+
+run_case "bedrock-door: init-volumes makes no Bedrock trace directory" fail \
+	"$BDG" \
+	"$(py 'edit("compose.yaml", "        mkdir -p /vol/traces/gateway-bedrock\n", "")')" \
+	"does not make /vol/traces/gateway-bedrock"
+
+run_case "bedrock-door: verdryx-slo does not read the Bedrock trace" fail \
+	"$BDG" \
+	"$(py 'edit("compose.yaml", "for door in gateway gateway-openai gateway-bedrock; do\n            if [ -d", "for door in gateway gateway-openai; do\n            if [ -d")')" \
+	"verdryx-slo does not read traces/gateway-bedrock"
+
+run_case "bedrock-door: any region is taken" fail \
+	"$BDG" \
+	"$(py 'edit("install.sh", "re='"'"'^[a-z]{2}(-[a-z]+)+-[0-9]{1,2}$'"'"'", "re=."); edit("install.sh", "[ \"${#1}\" -le 32 ] && [[ \"$1\" =~ $re ]]", "[[ \"$1\" =~ $re ]]")')" \
+	"was accepted"
+
+run_case "bedrock-door: a refused region is printed" fail \
+	"$BDG" \
+	"$(py 'edit("install.sh", "\"BEDROCK_REGION must be an AWS region name", "\"BEDROCK_REGION ($BEDROCK_REGION_NOW) must be an AWS region name")')" \
+	"printed what it was given"
+
+run_case "bedrock-door: the Bedrock key goes to the OpenAI directory" fail \
+	"$BDG" \
+	"$(py 'edit("install.sh", "upstream_put \"$k\" \"$STACK_DIR/upstream/bedrock\" \"$UP_UID_OPENAI\"", "upstream_put \"$k\" \"$STACK_DIR/upstream/openai\" \"$UP_UID_OPENAI\"")')" \
+	"the Bedrock key is not in upstream/bedrock/key"
+
+run_case "bedrock-door: off keeps Bedrock's route as the door's upstream" fail \
+	"$BDG" \
+	"$(py 'edit("install.sh", "  if bedrock_host \"$(door_env_get OPENAI_DOOR_UPSTREAM)\"; then\n    door_env_forget OPENAI_DOOR_UPSTREAM\n  fi\n", "")')" \
+	"kept Bedrock's route"
+
+run_case "bedrock-door: an OpenAI upstream beside BEDROCK_DOOR=1 is taken" fail \
+	"$BDG" \
+	"$(py 'edit("install.sh", "  [ -z \"${OPENAI_DOOR_UPSTREAM:-}\" ] \\\n    || die \"BEDROCK_DOOR=1 names", "  true \\\n    || die \"BEDROCK_DOOR=1 names")')" \
+	"BEDROCK_DOOR=1 with OPENAI_DOOR_UPSTREAM was accepted"
+
+run_case "bedrock-door: a saved provider is not checked" fail \
+	"$BDG" \
+	"$(py 'edit("install.sh", "    \"\"|openai|bedrock) ;;\n", "    *) ;;\n")')" \
+	"was accepted, and compose would mount"
+
+run_case "bedrock-door: an OpenAI door reads the Bedrock key" fail \
+	"$BDG" \
+	"$(py 'edit("install.sh", "  if [ -f \"$STACK_DIR/upstream/${DOOR_PROVIDER:-openai}/key\" ]; then\n", "  if [ -f \"$STACK_DIR/upstream/${DOOR_PROVIDER:-openai}/key\" ] || [ -f \"$STACK_DIR/upstream/bedrock/key\" ]; then\n")')" \
+	"is told to read a key file"
+
+run_case "bedrock-door: the Bedrock mode is resolved after the door" fail \
+	"$BDG" \
+	"$(py 'edit("install.sh", "bedrock_resolve\ndoor_resolve\n", "door_resolve\nbedrock_resolve\n")')" \
+	"runs after door_resolve"
+
+run_case "bedrock-door: the block's comment is reworded (must pass)" pass \
+	"$BDG" \
+	"$(py 'edit("install.sh", "# Once .env exists, after door_apply and before upstream_apply.", "# When .env exists: after door_apply, before upstream_apply.")')"
+
+run_case "costcrew-reads-spend: focus-export does not read the Bedrock door" fail \
+	"$CRS" \
+	"$(py 'edit("compose.yaml", "for door in gateway gateway-openai gateway-bedrock; do", "for door in gateway gateway-openai; do")')" \
+	"does not name the gateway-bedrock door"
+
+run_case "costcrew-reads-spend: the console reads the OpenAI folder as Bedrock's" fail \
+	"$CRS" \
+	"$(py 'edit("compose.yaml", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-bedrock\n", "      COSTCREW_FOCUS_DIR_BEDROCK: /var/lib/stack/focus/gateway-openai\n")')" \
+	"COSTCREW_FOCUS_DIR_BEDROCK is"
 
 echo
 if [ -n "$(git status --porcelain)" ]; then

@@ -42,7 +42,9 @@
 #      the box; with the stub, jev or own-model it writes exactly three lines;
 #      a re-run changes nothing; a change of mode keeps it; `0` removes those
 #      three lines and only them; a value that is neither 1 nor 0 refuses; a
-#      saved flag does nothing while typed answers are off.
+#      saved flag does nothing while typed answers are off; a run that names
+#      TYPED_MODE=jev turns it on unless that run says 0 (invariant 89), and a
+#      later bare re-run keeps whatever the operator last said.
 #   B. COMPOSE, resolved: without the flag no proxy exists and the broker's
 #      policy client asks wardryx directly (invariant 36); with it the proxy, its network, its lack of a port
 #      and of a key, the broker's URL and the gateway's untouched URL are each
@@ -187,6 +189,31 @@ else
   out="$(run "$d" TYPED_MODE=off)"
   [ "$(rc_of "$out")" = 0 ] || fail "turning typed answers off over a saved signal was refused: $out"
   [ "$(risk_of "$out")" = 0 ] || fail "a saved signal still reports the proxy on after typed answers were turned off"
+
+  # 6. Jev holds what it did not answer (invariant 89): a run that names TYPED_MODE=jev turns the
+  #    signal on, and with it the seeded rule's when_absent: hold, unless that same run says 0.
+  d="$(mk)"
+  out="$(run "$d" TYPED_MODE=jev TYPED_JEV_KEY_FILE="$scratch/jev.key")"
+  [ "$(rc_of "$out")" = 0 ] || fail "TYPED_MODE=jev with no TYPED_RISK_SIGNAL was refused: $out"
+  [ "$(risk_of "$out")" = 1 ] && [ "$(riskenv "$d")" = 3 ] && grep -qx "TYPED_RISK_SIGNAL='1'" "$d/.env" \
+    || fail "TYPED_MODE=jev did not turn the risk signal on: a tool call Jev did not answer would pass instead of waiting for a person (invariant 89)"
+  before="$(cat "$d/.env")"
+  out="$(run "$d")"
+  [ "$(rc_of "$out")" = 0 ] && [ "$(cat "$d/.env")" = "$before" ] && [ "$(risk_of "$out")" = 1 ] \
+    || fail "a re-run with nothing set over a jev box changed it or turned the signal off: $out"
+  out="$(run "$d" TYPED_RISK_SIGNAL=0)"
+  [ "$(risk_of "$out")" = 0 ] && [ "$(riskenv "$d")" = 0 ] || fail "TYPED_RISK_SIGNAL=0 on a jev box did not turn the signal off: $out"
+  out="$(run "$d")"
+  [ "$(risk_of "$out")" = 0 ] && [ "$(riskenv "$d")" = 0 ] \
+    || fail "a bare re-run after TYPED_RISK_SIGNAL=0 on a jev box turned the signal back on: an operator's off was overridden"
+  d="$(mk)"
+  out="$(run "$d" TYPED_MODE=jev TYPED_JEV_KEY_FILE="$scratch/jev.key" TYPED_RISK_SIGNAL=0)"
+  [ "$(rc_of "$out")" = 0 ] && [ "$(risk_of "$out")" = 0 ] && [ "$(riskenv "$d")" = 0 ] \
+    || fail "TYPED_MODE=jev TYPED_RISK_SIGNAL=0 still turned the signal on: the operator's explicit off was overridden"
+  # Only jev: the stub's fixed pick is no classification, and own-model is the operator's own model.
+  d="$(mk)"
+  out="$(run "$d" WITH_TYPED=1)"
+  [ "$(rc_of "$out")" = 0 ] && [ "$(risk_of "$out")" = 0 ] || fail "WITH_TYPED=1 (the stub) turned the risk signal on; only jev does: $out"
 fi
 
 # ---- D. the pins the feature needs ---------------------------------------------

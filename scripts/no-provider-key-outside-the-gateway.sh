@@ -146,7 +146,7 @@ for n, s in sorted(base.items()):
     for v in upstream_mounts(s):
         problems.append("C. %s mounts /run/upstream, the provider key's directory, and is not a door" % n)
     for v in s.get("volumes") or []:
-        if isinstance(v, dict) and re.search(r"/upstream/(anthropic|openai)$", str(v.get("source", ""))):
+        if isinstance(v, dict) and re.search(r"/upstream/(anthropic|openai|bedrock)$", str(v.get("source", ""))):
             problems.append("C. %s mounts the provider key directory %s, and is not that door" % (n, v.get("source")))
 
 # Ensure the rendered read for the other door is also checked against its own path,
@@ -183,19 +183,23 @@ else
   door_uid() { # DIR: the uid of the one compose service that mounts ./upstream/DIR
     python3 - "$1" <<'PYU'
 import re, sys
-want = "./upstream/%s:" % sys.argv[1]
+# The OpenAI door names its key directory from OPENAI_DOOR_PROVIDER (openai or bedrock,
+# invariant 90), so its one mount line stands for both directories.
+wants = ["./upstream/%s:" % sys.argv[1]]
+if sys.argv[1] in ("openai", "bedrock"):
+    wants.append("./upstream/${OPENAI_DOOR_PROVIDER:-openai}:")
 svc, uid, found = None, {}, []
 for line in open("compose.yaml"):
     m = re.match(r"^  ([a-z0-9-]+):\s*$", line)
     if m: svc = m.group(1)
     m = re.match(r'^    user: "(\d+):\d+"', line)
     if m and svc: uid[svc] = m.group(1)
-    if want in line and svc: found.append(svc)
+    if svc and any(w in line for w in wants): found.append(svc)
 found = sorted(set(found))
 print(uid.get(found[0], "") if len(found) == 1 else "")
 PYU
   }
-  for d in anthropic:UP_UID_ANTHROPIC openai:UP_UID_OPENAI; do
+  for d in anthropic:UP_UID_ANTHROPIC openai:UP_UID_OPENAI bedrock:UP_UID_OPENAI; do
     dir="${d%%:*}" var="${d#*:}"
     want="$(door_uid "$dir")"
     got="$(printf '%s\n' "$BLOCK" | sed -n "s/^$var=\([0-9]*\).*/\1/p" | head -1)"
