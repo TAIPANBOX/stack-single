@@ -54,8 +54,8 @@ jobs:
               {"id": "research", "budget_usd_month": 5}
             ],
             "keys": [
-              {"key_id": "treasury-bots", "unit": "treasury", "agents": ["agent://ci.invalid/treasury/*"]},
-              {"key_id": "research-bots", "unit": "research", "agents": ["agent://ci.invalid/research/*"]}
+              {"key_id": "treasury-bots", "unit": "treasury", "shared": true, "agents": ["agent://ci.invalid/treasury/*"]},
+              {"key_id": "research-bots", "unit": "research", "shared": true, "agents": ["agent://ci.invalid/research/*"]}
             ]
           }
           JSON
@@ -76,8 +76,8 @@ jobs:
           {
             "units": [{"id": "routers", "budget_usd_month": 3}],
             "keys": [
-              {"key_id": "flint", "unit": "routers", "agents": ["agent://ci.invalid/flint/*"]},
-              {"key_id": "brume", "unit": "routers", "agents": ["agent://ci.invalid/brume/*"]}
+              {"key_id": "flint", "unit": "routers", "shared": true, "agents": ["agent://ci.invalid/flint/*"]},
+              {"key_id": "brume", "unit": "routers", "shared": true, "agents": ["agent://ci.invalid/brume/*"]}
             ]
           }
           JSON

@@ -216,7 +216,7 @@ K1="gate-secret-aaaaaaaaaaaaaaaaaaaaaa1"
 K2="gate-secret-bbbbbbbbbbbbbbbbbbbbbb2"
 printf '%s:treasury-bots\n%s:research-bots\n' "$K1" "$K2" >"$op/keys.txt"
 cat >"$op/map.json" <<'JSON'
-{"units":[{"id":"treasury"},{"id":"research"}],"keys":[{"key_id":"treasury-bots","unit":"treasury","agents":["agent://bank.example/treasury/*"]},{"key_id":"research-bots","unit":"research","agents":["agent://bank.example/research/*"]}]}
+{"units":[{"id":"treasury"},{"id":"research"}],"keys":[{"key_id":"treasury-bots","unit":"treasury","shared": true, "agents":["agent://bank.example/treasury/*"]},{"key_id":"research-bots","unit":"research","shared": true, "agents":["agent://bank.example/research/*"]}]}
 JSON
 FELYX_SET="gate-felyx-set-by-hand-cccccccccccccc"
 
