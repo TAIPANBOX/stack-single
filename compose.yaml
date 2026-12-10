@@ -1335,7 +1335,7 @@ services:
     pids_limit: 256
     mem_limit: 256m
     profiles: ["delegation"]
-    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.9.0@sha256:341cc2c5d22d2f690ae98e9c26c509f7e590ea5b9786d958a74dfb7753513c05}
+    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.10.0@sha256:6bbd5dd135f203b45b955db0ca58c54cb10f64666e33798a6e869d170858cb5f}
     # Not on guests: a declared container of another project gets its tokens
     # through guest-door, and never needs core for it (invariant 77).
     networks:
@@ -2667,7 +2667,7 @@ services:
     pids_limit: 256
     mem_limit: 1g
     profiles: ["finops"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.11.0@sha256:5b828c6f7aae675d591beefce3f1dbe91828ca6c3cbe3e65ba04e9524f6ba0d4}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.12.0@sha256:5e176647df38aaf221a41f9a0cf06947f0481dfb8133a3daa6d40e7eb5a93646}
     networks:
       - agents
       - core
@@ -2766,7 +2766,7 @@ services:
     pids_limit: 128
     mem_limit: 512m
     profiles: ["crew"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.11.0@sha256:5b828c6f7aae675d591beefce3f1dbe91828ca6c3cbe3e65ba04e9524f6ba0d4}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.12.0@sha256:5e176647df38aaf221a41f9a0cf06947f0481dfb8133a3daa6d40e7eb5a93646}
     entrypoint: ["/usr/local/bin/costcrew-run"]
     command:
       # -due first: only cadence-due work, and exit 2 with nothing touched while the console's
