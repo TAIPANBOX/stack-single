@@ -382,8 +382,10 @@ else
   out="$(env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} IDB="$IDB" IMG="$CON_IMG" MAP="$scratch/fw.json" bash -c '
     note() { printf "note: %s\n" "$*"; }; die() { printf "die: %s\n" "$*"; exit 1; }
     eval "$IDB"; identity_many_warn "$IMG" "the gateway" "$MAP"; echo "rc=$?"' 2>&1)"
-  grep -q '^note: .*WARNING.*ops' <<<"$out" || fail "F. the forward check did not name the key ops, bound to a prefix with no shared: $(head -2 <<<"$out")"
-  grep -qE 'note: .*(relay|[^a-z]one[^a-z])' <<<"$out" && fail "F. the forward check named a shared key or a one-agent key"
+  # The ids it names, read from its own words ("key id(s) <ids> can each speak"), not from the rest of the
+  # sentence, whose advice says "one" and "shared" in prose.
+  named="$(sed -n 's/^note: .*key id(s) \(.*\) can each speak as more than one agent.*/\1/p' <<<"$out")"
+  [ "$named" = ops ] || fail "F. the forward check named '${named}', not exactly the key ops (bound to a prefix with no shared), so it missed that key or named a shared or a one-agent one: $(head -2 <<<"$out")"
   grep -q '^rc=0$' <<<"$out" || fail "F. the forward check stopped the run; under tokenfuse v1.29.0 such a map still works, so it only warns"
 fi
 

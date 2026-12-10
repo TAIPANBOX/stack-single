@@ -57,6 +57,7 @@ Feature: a gateway key speaks for one agent
     When the installer checks it
     Then it names each such key in a warning and goes on
     # -> gates-have-teeth.sh "a-key-speaks: an operator's map the next gateway refuses goes unmentioned"
+    # -> gates-have-teeth.sh "a-key-speaks: the forward check names a shared key too"
     # -> gates-have-teeth.sh "a-key-speaks: the comment above the drills' ids is reworded (must pass)"
 
   Scenario: the MCP broker holds its static keys to their agents

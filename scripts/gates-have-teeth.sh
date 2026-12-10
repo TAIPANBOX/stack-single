@@ -7398,6 +7398,11 @@ run_case "a-key-speaks: a new map leaves the MCP broker on the old one" fail \
 	"$(py 'edit("install.sh", "    docker restart \"$BROKER_CID\" >/dev/null || die", "    true \"$BROKER_CID\" >/dev/null || die")')" \
 	"does not restart the MCP broker"
 
+run_case "a-key-speaks: the forward check names a shared key too" fail \
+	"$AKG" \
+	"$(py 'edit("install.sh", "    if not one and k.get(\"shared\") is not True:", "    if not one:")')" \
+	"not exactly the key ops"
+
 run_case "a-key-speaks: an operator's map the next gateway refuses goes unmentioned" fail \
 	"$AKG" \
 	"$(py 'edit_all("install.sh", "\nidentity_many_warn \"$MAP_CHECK_IMAGE\"", "\n: identity_many_warn \"$MAP_CHECK_IMAGE\"")')" \
