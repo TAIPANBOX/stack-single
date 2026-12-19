@@ -26,7 +26,7 @@ name: agent-stack
 # The release this file belongs to, the same number as STACK_VERSION in install.sh: a piped
 # install fetches the two in separate requests, and refuses a pair that are not one tree.
 # A top-level x- key is no part of any service, so it recreates no container.
-x-stack-version: "1.17.0"
+x-stack-version: "1.18.0"
 
 x-restart: &restart
   restart: unless-stopped
@@ -153,6 +153,10 @@ services:
         # by default, and without this chown the plane refuses to start rather
         # than run with a revocation list nobody can prove survived a restart.
         chown -R 20002:10001 /vol/vouchryx; chmod 0775 /vol/vouchryx
+        # The peer site's signed revocation list (profile peer-sync, invariant 94): the keyless carrier
+        # writes it, vouchryx reads it, so the process that holds the signing key needs no route out.
+        # Its own volume, written by one uid (20003) and read only in vouchryx.
+        chown -R 20003:10001 /vol/peerrev; chmod 0755 /vol/peerrev
         # focus-export runs 10001:10001 and writes the FOCUS CSVs here; found by
         # the gate the day it was written, same trap. One folder per gateway door
         # (CLAUDE.md invariant 80): the FinOps console reads each as its own
@@ -321,6 +325,7 @@ services:
       - focus:/vol/focus
       - typryxdata:/vol/typryx
       - vouchryxdata:/vol/vouchryx
+      - peerrev:/vol/peerrev
       - conformstate:/vol/conform
       - keyryxstate:/vol/keyryx
       - keyryxwitness:/vol/keyryxw
@@ -478,7 +483,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 512
     mem_limit: 512m
-    image: ${WARDRYX_IMAGE:-ghcr.io/taipanbox/wardryx:v2.8.0@sha256:f9b86a82114698f64a3251816ee0be6f80b4a6b2c239082b7035f1b4228f06aa}
+    image: ${WARDRYX_IMAGE:-ghcr.io/taipanbox/wardryx:v2.9.0@sha256:497b015c525d641e24fcb603e739723b170cd9f0431493fbf99e3d909c380354}
     # Its own uid (CLAUDE.md invariant 41): wardryx.ndjson is its stream, and
     # no other plane's uid can write it. The GID stays the bus group, so it
     # reads the other streams. group_add 20001 is for the Keyryx socket
@@ -722,7 +727,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 1g
-    image: ${AGENT_CONFORM_IMAGE:-ghcr.io/taipanbox/agent-conform:v2.0.3@sha256:f2a5bcbadf4189d2b4979669703aa8b6ef3bfc93a68b90ac6d1f61ac110ed3e4}
+    image: ${AGENT_CONFORM_IMAGE:-ghcr.io/taipanbox/agent-conform:v2.1.0@sha256:ba5227acc8609ffb57d1331b5f0a4f86db49f3ae59ee312e7aa56b1e301debbf}
     networks:
       - core
     user: "10002:10002"
@@ -1058,7 +1063,7 @@ services:
     pids_limit: 1024
     mem_limit: 512m
     profiles: ["typed", "egress", "egress-browser"]
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.33.0@sha256:16495658f920d7f63caf0a46d5a9fa3897d0bd12ba82057cb96f52744e24da69}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.34.0@sha256:15755aec97d0e1f66ee21a36a90c6bdb00a880902958f37bf39a6b4dc21c6c4a}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20012:10001"
@@ -1343,7 +1348,7 @@ services:
     pids_limit: 256
     mem_limit: 256m
     profiles: ["delegation"]
-    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.11.0@sha256:b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b}
+    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.0@sha256:55fe2bd77766b5e85d522802144772757913fd779ac60ffbb3e64243eca1b292}
     # Not on guests: a declared container of another project gets its tokens
     # through guest-door, and never needs core for it (invariant 77).
     networks:
@@ -1406,6 +1411,12 @@ services:
       # the same way `pgdata` and `wgstate` already do, so an operator
       # clearing the bus never quietly un-revokes a delegation.
       VOUCHRYX_REVOCATIONS_PATH: /var/lib/vouchryx/revocations.ndjson
+      # The operator-action journal (vouchryx 1.0, invariant 94): every revoke, ban, lift and removal, append only,
+      # on the private volume beside the store and never on the bus.
+      VOUCHRYX_AUDIT_PATH: /var/lib/vouchryx/audit.ndjson
+      # One line per peer workload issuer, '<issuer>|<file>' or '<issuer>|unread' (vouchryx 1.0 refuses a peer with no
+      # line). install.sh writes it with the peer and it is empty on a box with none.
+      VOUCHRYX_PEER_REVOCATIONS: ${VOUCHRYX_PEER_REVOCATIONS:-}
       # Agent tokens (CLAUDE.md invariant 40): one enrolled agent per registry line,
       # its secret held only as a SHA-256 digest; install.sh writes the line when
       # WITH_AGENT_TOKENS=1. Empty, vouchryx enrols nobody and closes the grant.
@@ -1430,6 +1441,7 @@ services:
       # Its own Keyryx socket directory (invariant 42), and no other.
       - ./keyryx/sock/vouchryx:/run/keyryx/sock/vouchryx
       - vouchryxdata:/var/lib/vouchryx
+      - peerrev:/var/lib/vouchryx-peer:ro
       - events:/var/lib/stack/events
     depends_on:
       init-volumes:
@@ -1439,12 +1451,37 @@ services:
       keyryx:
         condition: service_started
 
+  # The keyless carrier of a peer site's signed revocation list (CLAUDE.md invariant 94). It fetches the peer's
+  # /v1/revocations.jws and writes the body by rename into a volume vouchryx reads read only. It holds no key and
+  # verifies nothing: vouchryx checks the signature, the issuer and the signed moment, so the carrier is trusted
+  # with delivery alone. It is the only part of the delegation plane with a route out (edge), which is why the
+  # signing process needs none. Started only by install.sh, and only for a peer with a named list address.
+  vouchryx-peer-sync:
+    <<: [*restart, *baseline]
+    pids_limit: 64
+    mem_limit: 128m
+    profiles: ["peer-sync"]
+    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.0@sha256:55fe2bd77766b5e85d522802144772757913fd779ac60ffbb3e64243eca1b292}
+    user: "20003:10001"
+    networks:
+      - edge
+    command:
+      - peer-sync
+      - --from=${VOUCHRYX_PEER_REVOCATIONS_URL:-}
+      - --to=/var/lib/vouchryx-peer/revocations.jws
+      - --every=3s
+    volumes:
+      - peerrev:/var/lib/vouchryx-peer
+    depends_on:
+      init-volumes:
+        condition: service_completed_successfully
+
   # ---- money: the control API ----------------------------------------------
   tokenfuse-cloud:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 512m
-    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.33.0@sha256:8a686209d294fab71ffb918a1bee8ce48f54987b919f60231af21c4d42fd224d}
+    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.34.0@sha256:326d25e3838948f38ea096fa9c5bcb946fced969d055cd097e6b7a1bf8555123}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20013:10001"
@@ -1492,7 +1529,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.33.0@sha256:16495658f920d7f63caf0a46d5a9fa3897d0bd12ba82057cb96f52744e24da69}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.34.0@sha256:15755aec97d0e1f66ee21a36a90c6bdb00a880902958f37bf39a6b4dc21c6c4a}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20010:10001"
@@ -1740,7 +1777,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.33.0@sha256:16495658f920d7f63caf0a46d5a9fa3897d0bd12ba82057cb96f52744e24da69}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.34.0@sha256:15755aec97d0e1f66ee21a36a90c6bdb00a880902958f37bf39a6b4dc21c6c4a}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20011:10001"
@@ -2326,7 +2363,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.33.0@sha256:16495658f920d7f63caf0a46d5a9fa3897d0bd12ba82057cb96f52744e24da69}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.34.0@sha256:15755aec97d0e1f66ee21a36a90c6bdb00a880902958f37bf39a6b4dc21c6c4a}
     networks:
       - core
     user: "10001:10001"
@@ -2873,6 +2910,9 @@ volumes:
   # `wgstate` already do, so an operator clearing the bus never quietly
   # un-revokes a delegation.
   vouchryxdata:
+  # The peer site's signed revocation list, written by vouchryx-peer-sync and read only by vouchryx
+  # (invariant 94). Created by init-volumes on every box, used by the carrier on a box with a peer.
+  peerrev:
   heraldyxstate:
   # The FinOps console's database, journal, signing key and passports (profile
   # finops). Named here and used by no service of the default set, so a box that

@@ -1170,6 +1170,14 @@ jobs:
             || { echo "::error::vouchryx does not enrol this site's agent and the peer's two with one workload issuer"; cat "$RUNNER_TEMP/vx-1.log"; exit 1; }
           sudo cat identity/identity.json | python3 -c 'import json,sys; u=[x for x in json.load(sys.stdin)["units"] if x["id"] == "peer"]; sys.exit(0 if u and u[0].get("budget_usd_month") == 25 else 1)' \
             || { echo "::error::the minted identity map gives unit peer no budget of 25"; exit 1; }
+      # CLAUDE.md invariant 94: vouchryx 1.0 refuses a peer with no revocations line, so the install writes one; with no
+      # address for the peer's signed list it is `unread`, and no carrier runs.
+      - name: a peer with no list address is written unread, and no carrier runs
+        run: |
+          cd /opt/agent-stack
+          sudo grep -qx "VOUCHRYX_PEER_REVOCATIONS='$PEER|unread'" .env \
+            || { echo "::error::the peer's revocations line is not '<peer>|unread'"; sudo grep '^VOUCHRYX_PEER_REVOCATIONS' .env; exit 1; }
+          if grep -qx vouchryx-peer-sync <<<"$(sudo docker compose ps --services)"; then echo "::error::the carrier runs with no list address"; exit 1; fi
       - name: an upper-case local id is refused before anything changes
         run: |
           cd /opt/agent-stack
@@ -1199,6 +1207,21 @@ jobs:
           grep -q "every check passed" "$RUNNER_TEMP/peer-3.log" || { echo "::error::the re-run did not pass every check"; exit 1; }
           sudo grep -qx "VOUCHRYX_PEER_AGENTS='agent://peer.local/forge-new=agent://site-b.test/agents/forge-new'" /opt/agent-stack/.env \
             || { echo "::error::the re-run did not keep the peer agents"; exit 1; }
+          sudo env STACK_DIR=/opt/agent-stack ./install.sh status
+      - name: a named list address starts the keyless carrier on edge alone, and a re-run keeps it
+        run: |
+          sudo env STACK_DIR=/opt/agent-stack VOUCHRYX_PEER_REVOCATIONS_URL="$PEER/v1/revocations.jws" ./install.sh 2>&1 | tee "$RUNNER_TEMP/peer-4.log"
+          grep -q "every check passed" "$RUNNER_TEMP/peer-4.log" || { echo "::error::the run that named the list address did not pass every check"; exit 1; }
+          cd /opt/agent-stack
+          sudo grep -qx "VOUCHRYX_PEER_REVOCATIONS='$PEER|/var/lib/vouchryx-peer/revocations.jws'" .env \
+            || { echo "::error::the peer's revocations line is not the carrier's file"; sudo grep '^VOUCHRYX_PEER_REVOCATIONS' .env; exit 1; }
+          cid="$(sudo docker compose ps -q vouchryx-peer-sync)"
+          [ -n "$cid" ] || { echo "::error::the carrier is not running"; exit 1; }
+          nets="$(sudo docker inspect -f '{{range $k, $_ := .NetworkSettings.Networks}}{{$k}} {{end}}' "$cid")"
+          [ "$nets" = "agent-stack_edge " ] || { echo "::error::the carrier is on [$nets], not edge alone"; exit 1; }
+          sudo env STACK_DIR=/opt/agent-stack ./install.sh 2>&1 | tee "$RUNNER_TEMP/peer-5.log"
+          grep -q "every check passed" "$RUNNER_TEMP/peer-5.log" || { echo "::error::the re-run did not pass every check"; exit 1; }
+          [ "$(sudo docker compose ps -q vouchryx-peer-sync)" = "$cid" ] || { echo "::error::a re-run recreated the carrier"; exit 1; }
           sudo env STACK_DIR=/opt/agent-stack ./install.sh status
       # CLAUDE.md invariant 91, amended: status asks vouchryx itself, so a log that was rotated away says
       # nothing. The container's log is emptied, and status must still find the registry in force; then an

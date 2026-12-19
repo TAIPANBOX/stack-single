@@ -207,6 +207,8 @@ jobs:
         run: ./scripts/a-key-speaks-for-one-agent.sh
       - name: a rate on every key and a budget on every unit (invariant 93)
         run: ./scripts/keys-and-units-are-bounded.sh
+      - name: a peer's signed revocations are carried to vouchryx by a keyless carrier (invariant 94)
+        run: ./scripts/peer-revocations-are-carried.sh
 
       # Last, because it mutates tracked files and restores them. It needs a
       # clean tree and says so plainly, so it also reports any earlier step

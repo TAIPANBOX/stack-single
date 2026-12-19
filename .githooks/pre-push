@@ -117,6 +117,7 @@ step "this site's vouchryx issuer is the doors' issuer (invariant 88)" "./script
 step "the OpenAI door toward Bedrock keeps its own key and trace (invariant 90)" "./scripts/bedrock-door.sh"
 step "a gateway key the installer mints speaks for one agent (invariant 92)" "./scripts/a-key-speaks-for-one-agent.sh"
 step "a rate on every key and a budget on every unit (invariant 93)" "./scripts/keys-and-units-are-bounded.sh"
+step "a peer's signed revocations are carried to vouchryx by a keyless carrier (invariant 94)" "./scripts/peer-revocations-are-carried.sh"
 # Reaches the network (a tarball from the sibling repo), which is why it is
 # last: everything that can be judged offline has already spoken by here.
 step "every image has the files it copies" "./scripts/build-context-complete.sh"
