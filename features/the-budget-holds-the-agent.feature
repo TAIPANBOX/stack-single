@@ -39,7 +39,7 @@ Feature: An agent whose error budget is spent waits for a person
     Given SLO_SIGNAL=0
     Then the routine, the path and the rule are all gone
     And the operator's own rules are as they were
-    And SLO_HOLD_TARGET narrows the rule to one agent glob, or none measures and holds nobody
+    And SLO_HOLD_TARGET narrows the rule to one agent glob or a list of them, or none measures and holds nobody
     # -> gates-have-teeth.sh "slo-signal-is-wired: the flag off leaves wardryx reading"
 
   Scenario: The operator can hold two sets of agents and no others
@@ -48,6 +48,8 @@ Feature: An agent whose error budget is spent waits for a person
     And a second run, with the list or without the variable, changes nothing
     And a list with an empty entry, a repeated glob, none beside a glob or every agent beside another glob is refused with nothing changed
     # -> gates-have-teeth.sh "slo-signal-is-wired: a list writes only its first glob"
+    # -> gates-have-teeth.sh "slo-signal-is-wired: a glob is split by an unquoted expansion"
+    # -> gates-have-teeth.sh "slo-signal-is-wired: the list ceiling moves"
     # -> gates-have-teeth.sh "slo-signal-is-wired: a repeated glob is accepted in the list"
     # -> gates-have-teeth.sh "slo-signal-is-wired: every agent beside another glob is accepted"
 

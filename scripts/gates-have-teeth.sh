@@ -327,6 +327,14 @@ run_case "slo-signal-is-wired: every agent beside another glob is accepted" fail
 	'./scripts/slo-signal-is-wired.sh' \
 	"$(py 'edit("install.sh", "    case \"$seen\" in *,agent://\\*,*) die \"$msg\" ;; esac\n", "    :\n")')" \
 	"was accepted"
+run_case "slo-signal-is-wired: a glob is split by an unquoted expansion" fail \
+	'./scripts/slo-signal-is-wired.sh' \
+	"$(py 'edit("install.sh", "  for entry in \"${entries[@]}\"; do\n    n=$((n + 1))", "  for entry in $SLO_HOLD_RULE_TARGET; do\n    n=$((n + 1))")')" \
+	"expanded as a pathname"
+run_case "slo-signal-is-wired: the list ceiling moves" fail \
+	'./scripts/slo-signal-is-wired.sh' \
+	"$(py 'edit("install.sh", "[ \"$n\" -le 16 ] || die \"$msg\"", "[ \"$n\" -le 15 ] || die \"$msg\"")')" \
+	"sixteen globs were refused"
 run_case "slo-signal-is-wired: a list writes only its first glob" fail \
 	'./scripts/slo-signal-is-wired.sh' \
 	"$(py 'edit("install.sh", "    [ \"$n\" -eq 1 ] || name=\"slo-burn-hold-$n\"\n", "    [ \"$n\" -eq 1 ] || continue\n")')" \

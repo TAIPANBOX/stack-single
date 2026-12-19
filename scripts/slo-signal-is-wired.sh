@@ -256,8 +256,37 @@ for bad in 'agent://a/*,,agent://b/*' 'agent://a/*,' ',agent://a/*' 'none,agent:
 	[ "$(rc_of "$out")" != 0 ] || fail "D3c: the list '$bad' was accepted"
 	cmp -s "$d/policy.yaml" "$starter_file" || fail "D3c: the refused list '$bad' changed policy.yaml"
 	grep -q '^SLO_HOLD_TARGET=' "$d/.env" && fail "D3c: the refused list '$bad' reached .env"
-	grep -q "$bad" <<<"${out//$'\n'/ }" && [ ${#bad} -gt 5 ] && fail "D3c: the refusal of '$bad' echoes it"
+	grep -qF -- "$bad" <<<"${out//$'\n'/ }" && [ ${#bad} -gt 5 ] && fail "D3c: the refusal of '$bad' echoes it"
 done
+
+# D3d. exactly 16 globs are accepted, with a sixteenth rule, and a directory called `agent:` in the working
+# directory and in the box changes nothing: a glob is a glob, never a pathname (reproduced on the first
+# draft, which split the list with an unquoted expansion and wrote a rule per file it matched).
+sixteen="$(printf 'agent://n%s/*,' {1..16})"
+d="$(box)"
+out="$(run "$d" SLO_HOLD_TARGET="${sixteen%,}")"
+[ "$(rc_of "$out")" = 0 ] || fail "D3d: sixteen globs were refused: $out"
+grep -q '^- name: slo-burn-hold-16$' "$d/policy.yaml" || fail "D3d: sixteen globs did not write a sixteenth rule"
+[ "$(grep -c '^- name: slo-burn-hold' "$d/policy.yaml" || true)" = 16 ] || fail "D3d: sixteen globs did not write sixteen rules"
+for sh in 1 2; do
+	d="$(box)"
+	mkdir -p "$d/agent:/acme.example"
+	touch "$d/agent:/acme.example/other" "$d/agent:/acme.example/planted"
+	if [ "$sh" = 1 ]; then want='agent://acme.example/*'; else want='agent://acme.example/*,agent://b.example/*'; fi
+	out="$(run "$d" SLO_HOLD_TARGET="$want")"
+	[ "$(rc_of "$out")" = 0 ] || fail "D3d: the glob with a planted directory was refused: $out"
+	grep -q 'target: "agent://acme.example/other"' "$d/policy.yaml" && fail "D3d: a glob was expanded as a pathname"
+	grep -q 'target: "agent://acme.example/\*"' "$d/policy.yaml" || fail "D3d: the glob did not stay a glob"
+	[ "$(grep -c '^- name: slo-burn-hold' "$d/policy.yaml" || true)" = "$sh" ] || fail "D3d: $sh glob(s) did not write $sh rule(s) beside a planted directory"
+done
+
+# D3e. a list in another order is another policy, and says so: it is rewritten once and then stays.
+d="$(box)"
+run "$d" SLO_HOLD_TARGET='agent://a/*,agent://b/*' >/dev/null
+out="$(run "$d" SLO_HOLD_TARGET='agent://b/*,agent://a/*')"
+grep -q 'changed=1' <<<"$out" || fail "D3e: a list in another order did not rewrite policy.yaml: $out"
+out="$(run "$d")"
+grep -q 'changed=0' <<<"$out" || fail "D3e: the reordered list moved again on a re-run: $out"
 
 # D4. none: measured and recorded, and nobody held.
 d="$(box)"
