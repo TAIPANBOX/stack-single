@@ -26,7 +26,7 @@ name: agent-stack
 # The release this file belongs to, the same number as STACK_VERSION in install.sh: a piped
 # install fetches the two in separate requests, and refuses a pair that are not one tree.
 # A top-level x- key is no part of any service, so it recreates no container.
-x-stack-version: "1.19.0"
+x-stack-version: "1.19.1"
 
 x-restart: &restart
   restart: unless-stopped
@@ -385,7 +385,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 256m
-    image: ${KEYRYX_IMAGE:-ghcr.io/taipanbox/keyryx:v0.2.1@sha256:33c95c1bcf01a4dc4867612ee1a8ef24d7f7fe6368a01749b7b5f084084db1bd}
+    image: ${KEYRYX_IMAGE:-ghcr.io/taipanbox/keyryx:v0.2.2@sha256:9b5774abad5541aa643fe6dc69627a19cf73f4cca6ac1392aeaf4ea896603eba}
     # The image's own 65532 is replaced: custody runs under its own uid, and
     # no other container runs as it (invariant 41).
     user: "20101:20101"
@@ -437,7 +437,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 1g
-    image: ${KEYRYX_IMAGE:-ghcr.io/taipanbox/keyryx:v0.2.1@sha256:33c95c1bcf01a4dc4867612ee1a8ef24d7f7fe6368a01749b7b5f084084db1bd}
+    image: ${KEYRYX_IMAGE:-ghcr.io/taipanbox/keyryx:v0.2.2@sha256:9b5774abad5541aa643fe6dc69627a19cf73f4cca6ac1392aeaf4ea896603eba}
     user: "20100:10001"
     command:
       - witness
@@ -589,7 +589,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 256
     mem_limit: 1g
-    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.1@sha256:7ace674b5c44bf2ec65a22399315e1e8e71d71e75cfd933dcd0ddec53a9c20a6}
+    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.2@sha256:65f718bb062b557841945426943ccb9c20287f9fbe907e771b0faf9d8f3f450a}
     networks:
       - core
     user: "65532:10001"
@@ -628,7 +628,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 256
     mem_limit: 1g
-    image: ${HERALDYX_IMAGE:-ghcr.io/taipanbox/heraldyx:v0.10.0@sha256:7baa8cdb8508afde33b8366141f433ae4bea1688caefde6b4f5d48a21af183c1}
+    image: ${HERALDYX_IMAGE:-ghcr.io/taipanbox/heraldyx:v0.10.1@sha256:1d9a789f28a4f62015a3b519717273a58728a3202a2f552be26c035fafdf1dfb}
     networks:
       - edge
       - core
@@ -777,7 +777,7 @@ services:
     pids_limit: 256
     mem_limit: 512m
     profiles: ["egress"]
-    image: ${SCOPYX_IMAGE:-ghcr.io/taipanbox/scopyx:v1.3.1@sha256:e61b115a7d3d63a94897f39bea78a98f2640afa64f1698d5ae078ecb2bb25638}
+    image: ${SCOPYX_IMAGE:-ghcr.io/taipanbox/scopyx:v1.3.2@sha256:f974ce3c8a64fbc8f11923ba6d8de2415e2ee5b837c4110e2115f65ecf1c4daf}
     # NOT on `agents` since G2.1: an agent reaches this service only through the
     # MCP broker, which shares `core` with it. An agent that could reach it
     # directly would fetch with the key and without the broker, and then the run
@@ -858,7 +858,7 @@ services:
     shm_size: 512m
     mem_limit: 2g
     profiles: ["egress-browser"]
-    image: ${SCOPYX_BROWSER_IMAGE:-ghcr.io/taipanbox/scopyx:v1.3.1-chromium@sha256:b7c9631811c90519caa9b9be4744c2d093b1fa6735dc4ab5eb4ba5b66a71cd59}
+    image: ${SCOPYX_BROWSER_IMAGE:-ghcr.io/taipanbox/scopyx:v1.3.2-chromium@sha256:e0a2ae51ee25f313324bd9ce12b51b9561e3a11fcc22bfeacae03cab732a9551}
     user: "65532:65532"
     # The name the rest of the box reaches it by. Same as the profile above, so
     # nothing else in this file changes when an operator switches profiles.
@@ -952,7 +952,7 @@ services:
     pids_limit: 256
     mem_limit: 512m
     profiles: ["typed"]
-    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.1@sha256:25bc77adf003229268e1c3bd11bb0a4ffb262ba36c1a51a56f951498398da6a8}
+    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.2@sha256:fff4a5e71df601422797615179747e08c486db74aa3039c9d34821429b0b8f0f}
     networks:
       - core
     # Group 10001, not 65532 alone, since 2026-09-26: the journal below moved
@@ -1275,7 +1275,7 @@ services:
     pids_limit: 256
     mem_limit: 256m
     profiles: ["typed-risk-signal"]
-    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.1@sha256:25bc77adf003229268e1c3bd11bb0a4ffb262ba36c1a51a56f951498398da6a8}
+    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.2@sha256:fff4a5e71df601422797615179747e08c486db74aa3039c9d34821429b0b8f0f}
     user: "65532:65532"
     command: ["wardryx-proxy"]
     environment:
@@ -1352,7 +1352,7 @@ services:
     pids_limit: 256
     mem_limit: 256m
     profiles: ["delegation"]
-    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.1@sha256:676219b7f0b448b24df7c57fee46bc2113e518d8f30474ae0542bff0139a550c}
+    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd}
     # Not on guests: a declared container of another project gets its tokens
     # through guest-door, and never needs core for it (invariant 77).
     networks:
@@ -1465,7 +1465,7 @@ services:
     pids_limit: 64
     mem_limit: 128m
     profiles: ["peer-sync"]
-    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.1@sha256:676219b7f0b448b24df7c57fee46bc2113e518d8f30474ae0542bff0139a550c}
+    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd}
     user: "20003:10001"
     networks:
       - edge
@@ -2473,7 +2473,7 @@ services:
     pids_limit: 64
     mem_limit: 1g
     restart: "no"
-    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.1@sha256:7ace674b5c44bf2ec65a22399315e1e8e71d71e75cfd933dcd0ddec53a9c20a6}
+    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.2@sha256:65f718bb062b557841945426943ccb9c20287f9fbe907e771b0faf9d8f3f450a}
     networks:
       - core
     user: "65532:10001"
@@ -2732,7 +2732,7 @@ services:
     pids_limit: 256
     mem_limit: 1g
     profiles: ["finops"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.12.0@sha256:5e176647df38aaf221a41f9a0cf06947f0481dfb8133a3daa6d40e7eb5a93646}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.12.1@sha256:493d61c221a9c1140ced5410bc4a49d8a7a88463c7c424bf2322ab361f9fddb9}
     networks:
       - agents
       - core
@@ -2831,7 +2831,7 @@ services:
     pids_limit: 128
     mem_limit: 512m
     profiles: ["crew"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.12.0@sha256:5e176647df38aaf221a41f9a0cf06947f0481dfb8133a3daa6d40e7eb5a93646}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.12.1@sha256:493d61c221a9c1140ced5410bc4a49d8a7a88463c7c424bf2322ab361f9fddb9}
     entrypoint: ["/usr/local/bin/costcrew-run"]
     command:
       # -due first: only cadence-due work, and exit 2 with nothing touched while the console's
