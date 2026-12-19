@@ -72,6 +72,7 @@
           "typryx-wardryx-proxy",
           "verdryx-slo",
           "vouchryx",
+          "vouchryx-peer-sync",
           "wardryx",
           "wg"
         ],
@@ -98,6 +99,7 @@
           "finops",
           "manual",
           "openai-door",
+          "peer-sync",
           "record",
           "routines",
           "slo-signal",
@@ -117,7 +119,7 @@
           "stack/wg:dev"
         ],
         "pulls_images": [
-          "ghcr.io/taipanbox/agent-conform:v2.0.3@sha256:f2a5bcbadf4189d2b4979669703aa8b6ef3bfc93a68b90ac6d1f61ac110ed3e4",
+          "ghcr.io/taipanbox/agent-conform:v2.1.0@sha256:ba5227acc8609ffb57d1331b5f0a4f86db49f3ae59ee312e7aa56b1e301debbf",
           "ghcr.io/taipanbox/costcrew:v0.12.0@sha256:5e176647df38aaf221a41f9a0cf06947f0481dfb8133a3daa6d40e7eb5a93646",
           "ghcr.io/taipanbox/genaryx:v0.1.0@sha256:4030bc819e7df40c2a307e68f33519476d0858570bbdccb9326fd5fad256d2ee",
           "ghcr.io/taipanbox/heraldyx:v0.10.0@sha256:7baa8cdb8508afde33b8366141f433ae4bea1688caefde6b4f5d48a21af183c1",
@@ -128,12 +130,12 @@
           "ghcr.io/taipanbox/scopyx:v1.3.1-chromium@sha256:b7c9631811c90519caa9b9be4744c2d093b1fa6735dc4ab5eb4ba5b66a71cd59",
           "ghcr.io/taipanbox/stack-caddy:v1.8.1@sha256:d9376051cc5ac9bb83de557bf3e7e861e26f6f6ae4556cd6ed5a32d1ce352c0a",
           "ghcr.io/taipanbox/stack-wg:v1.8.1@sha256:8996ce01a5b8a9d38a71b711f06653e23b54d5ad3e1578669be49ae8c79ba3ae",
-          "ghcr.io/taipanbox/tokenfuse-control-plane:v1.33.0@sha256:8a686209d294fab71ffb918a1bee8ce48f54987b919f60231af21c4d42fd224d",
-          "ghcr.io/taipanbox/tokenfuse:v1.33.0@sha256:16495658f920d7f63caf0a46d5a9fa3897d0bd12ba82057cb96f52744e24da69",
+          "ghcr.io/taipanbox/tokenfuse-control-plane:v1.34.0@sha256:326d25e3838948f38ea096fa9c5bcb946fced969d055cd097e6b7a1bf8555123",
+          "ghcr.io/taipanbox/tokenfuse:v1.34.0@sha256:15755aec97d0e1f66ee21a36a90c6bdb00a880902958f37bf39a6b4dc21c6c4a",
           "ghcr.io/taipanbox/trailryx-node:v1.8.0@sha256:e4b4306d5fb2576e3227313b9bc374f377fc7cae4ccadb966b6530dbff31e8b4",
           "ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc",
-          "ghcr.io/taipanbox/vouchryx:v0.11.0@sha256:b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b",
-          "ghcr.io/taipanbox/wardryx:v2.8.0@sha256:f9b86a82114698f64a3251816ee0be6f80b4a6b2c239082b7035f1b4228f06aa"
+          "ghcr.io/taipanbox/vouchryx:v1.0.0@sha256:55fe2bd77766b5e85d522802144772757913fd779ac60ffbb3e64243eca1b292",
+          "ghcr.io/taipanbox/wardryx:v2.9.0@sha256:497b015c525d641e24fcb603e739723b170cd9f0431493fbf99e3d909c380354"
         ]
       },
       "declared": {

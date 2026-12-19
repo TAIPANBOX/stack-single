@@ -1472,7 +1472,7 @@ producer is created alongside, empty until a producer signs one.
 
 What is wired now, and what is not:
 
-- **wardryx** (image pin `v2.8.0`) signs approval tokens through keyryx, over its
+- **wardryx** (image pin `v2.9.0`) signs approval tokens through keyryx, over its
   own socket. A v2 token, signed with the shared secret, is accepted only until
   `WARDRYX_APPROVAL_V2_UNTIL`. That variable is unset here, so a v2 token is refused from
   the switch. On a box with no token in flight that is correct.
@@ -2465,9 +2465,26 @@ VOUCHRYX_ISSUER=https://vouchryx.cloud.example \
   says why under a FAIL, and stops on anything vouchryx would refuse or this installer
   did not write (a line binding another issuer, a file others can write, a peer that is
   also a trusted issuer).
-- A peer's revocations are not read here (vouchryx's README, Limits): revoke at both
-  sites, or ban here. When the peer rotates its key, give the peer and the new key set
-  again.
+- **The peer's revocations** (vouchryx 1.0, CLAUDE.md invariant 94). vouchryx 1.0 refuses a
+  peer workload issuer with no `VOUCHRYX_PEER_REVOCATIONS` line, so the installer always
+  writes one. With `VOUCHRYX_PEER_REVOCATIONS_URL=https://<peer>/v1/revocations.jws` (the
+  peer's signed list, which a peer on vouchryx 1.0 serves) it writes
+  `<peer>|/var/lib/vouchryx-peer/revocations.jws` and starts `vouchryx-peer-sync`, a keyless
+  carrier in profile `peer-sync`: it fetches the list every 3 seconds and writes it by rename
+  into a volume vouchryx reads read only. The carrier is the one part of the delegation plane
+  on the network with a route out, holds no key and verifies nothing; vouchryx checks the
+  signature with the peer's key set, the issuer and the signed moment, refuses the peer's
+  exchanges when the list is older than a minute or was never read (never this site's own
+  agents), and revokes here the local agent a revoked peer subject is bound to. With no address
+  the line is `<peer>|unread` and the peer's revocations are not read, as before: give the
+  address once both sites run vouchryx 1.0. The address is kept in `.env`;
+  `VOUCHRYX_PEER_REVOCATIONS_URL=none` takes the carrier away. When the peer rotates its key,
+  give the peer and the new key set again.
+- vouchryx 1.0 also keeps an append-only journal of every revoke, ban, lift and removal at
+  `/var/lib/vouchryx/audit.ndjson` (`VOUCHRYX_AUDIT_PATH`), on its private volume beside the
+  revocation store and not on the bus, so clearing the bus never touches it.
+  The doors read the revocation list every 3 seconds (tokenfuse and wardryx), so a revoked
+  token is refused within about that time plus vouchryx's own list refresh.
 
 ## The FinOps console (CostCrew), optional
 
@@ -2626,7 +2643,7 @@ into `./closure/secret`, readable only by the console. Nothing prints it, and a
 re-run keeps it. To turn closing off again, remove `CLOSURE_SECRET` and
 `CLOSURE_SECRET_FILE` from `.env` and run `docker compose up -d`.
 
-It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.33.0 and
+It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.34.0 and
 the console from genaryx v0.1.0; an older image ignores the setting.
 
 ## Approvals and the console's approver key

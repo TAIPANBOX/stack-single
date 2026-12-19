@@ -455,6 +455,9 @@ vx_same() { [ "${1%/}" = "${2%/}" ]; }
 # files in ./delegation, which compose.yaml mounts read only at /etc/vouchryx, into vouchryx alone.
 VX_PEER_JWKS_PATH='/etc/vouchryx/peer.jwks.json'
 VX_AGENTS_PATH='/etc/vouchryx/agents'
+# The signed list the keyless carrier writes (CLAUDE.md invariant 94): compose.yaml mounts the `peerrev` volume
+# read only at this directory in vouchryx.
+VX_PEER_REV_PATH='/var/lib/vouchryx-peer/revocations.jws'
 
 # FILE: its SHA-256, hex. The peer's key set copy is recorded by it in .env (VOUCHRYX_PEER_JWKS_SHA256),
 # so a copy that is not the one written with VOUCHRYX_PEER_ISSUER is never taken as that peer's keys.
@@ -585,8 +588,8 @@ vx_in_trusted() {
 # .env and ./delegation hold for a peer is what vouchryx takes and what this installer writes, or
 # the run stops before anything starts. Reads only; prints no value it judges.
 vx_peer_check() {
-  local v own peer spec wl af dig f jf why enrolled want rest
-  for v in VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_AGENTS VOUCHRYX_PEER_JWKS_SHA256 VOUCHRYX_WORKLOAD_ISSUERS VOUCHRYX_AGENTS_FILE VOUCHRYX_AGENTS VOUCHRYX_TRUSTED_ISSUERS; do
+  local v own peer spec wl af dig f jf why enrolled want rest rurl
+  for v in VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_AGENTS VOUCHRYX_PEER_JWKS_SHA256 VOUCHRYX_WORKLOAD_ISSUERS VOUCHRYX_AGENTS_FILE VOUCHRYX_AGENTS VOUCHRYX_TRUSTED_ISSUERS VOUCHRYX_PEER_REVOCATIONS VOUCHRYX_PEER_REVOCATIONS_URL; do
     ! vx_env_twice "$v" \
       || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and this check would read the first. Keep one line. Nothing was started."
   done
@@ -600,7 +603,7 @@ vx_peer_check() {
   f="$STACK_DIR/delegation/agents"
   jf="$STACK_DIR/delegation/peer.jwks.json"
   if [ -z "$peer" ]; then
-    [ -z "$spec$wl$af$dig" ] \
+    [ -z "$spec$wl$af$dig$(vx_env_get VOUCHRYX_PEER_REVOCATIONS)$(vx_env_get VOUCHRYX_PEER_REVOCATIONS_URL)" ] \
       || die "$STACK_DIR/.env holds peer agents, a workload issuer, an agents file or a key set digest and no VOUCHRYX_PEER_ISSUER: vouchryx would trust or enrol by settings no run of this installer wrote. Run the installer again, or VOUCHRYX_PEER_ISSUER=none. Nothing was started."
     return 0
   fi
@@ -614,6 +617,16 @@ vx_peer_check() {
     || die "VOUCHRYX_TRUSTED_ISSUERS in $STACK_DIR/.env trusts the peer site too, and vouchryx refuses to start with a peer that is also a trusted issuer: there its agent token would be an exchange's actor token, asked none of the peer rules. Nothing was started."
   [ "$wl" = "$peer|$own|$VX_PEER_JWKS_PATH|peer" ] \
     || die "VOUCHRYX_WORKLOAD_ISSUERS in $STACK_DIR/.env is not exactly the peer's line, '<VOUCHRYX_PEER_ISSUER>|<VOUCHRYX_ISSUER>|$VX_PEER_JWKS_PATH|peer'. Run the installer again and it writes it. Nothing was started."
+  rurl="$(vx_env_get VOUCHRYX_PEER_REVOCATIONS_URL)"
+  if [ -n "$rurl" ]; then
+    [[ "$rurl" =~ ^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*/v1/revocations\.jws$ ]] \
+      || die "VOUCHRYX_PEER_REVOCATIONS_URL in $STACK_DIR/.env is not the address of a peer's signed list this installer writes (https://<host>/v1/revocations.jws). Nothing was started."
+    want="$peer|$VX_PEER_REV_PATH"
+  else
+    want="$peer|unread"
+  fi
+  [ "$(vx_env_get VOUCHRYX_PEER_REVOCATIONS)" = "$want" ] \
+    || die "VOUCHRYX_PEER_REVOCATIONS in $STACK_DIR/.env is not exactly the peer's line, '<VOUCHRYX_PEER_ISSUER>|$VX_PEER_REV_PATH' (or '|unread' with no VOUCHRYX_PEER_REVOCATIONS_URL), and vouchryx 1.0 refuses a peer with no line or another. Run the installer again and it writes it. Nothing was started."
   [ "$af" = "$VX_AGENTS_PATH" ] \
     || die "VOUCHRYX_AGENTS_FILE in $STACK_DIR/.env is not $VX_AGENTS_PATH, the agents file this installer writes for a site with a peer. Run the installer again. Nothing was started."
   [ -z "$(vx_env_get VOUCHRYX_AGENTS)" ] \
@@ -678,6 +691,7 @@ vx_registry_read() { # IMG DIR ISSUER AGENTS_FILE WORKLOAD_ISSUERS
       -e VOUCHRYX_ADDR=127.0.0.1:65536 \
       -e VOUCHRYX_ISSUER="$iss" -e VOUCHRYX_SIGNER=file -e VOUCHRYX_SIGNING_KEY=/run/vxparse/key.pem \
       -e VOUCHRYX_AGENTS_FILE="$af" -e VOUCHRYX_WORKLOAD_ISSUERS="$wi" \
+      -e VOUCHRYX_PEER_REVOCATIONS="${wi:+${wi%%|*}|unread}" \
       -e VOUCHRYX_JWKS_RELOAD_SECONDS=0 "$img" 2>&1)" || rc=$?
   rm -rf "$tmp"
   printf '%s\n' "$out"
@@ -1301,7 +1315,7 @@ running_images
 # no stale image behind (forge's costcrew stayed on v0.6.0 after 1.1.35 to 1.3.1). One place: a profile of
 # compose.yaml that is in neither list, or in both, is refused by scripts/profiles-off-are-removed.sh. It sits
 # above the status entry point because the drift check, which status runs, reads it too.
-PROFILES_INSTALLED="record typed typed-risk-signal delegation openai-door slo-signal"
+PROFILES_INSTALLED="record typed typed-risk-signal delegation openai-door slo-signal peer-sync"
 PROFILES_OPERATOR="egress egress-browser finops routines manual crew"
 # profile-table: end
 
@@ -2041,7 +2055,7 @@ browser_profile_status() {
 #
 # STACK_VERSION is what the journal records: the newest docs/releases/vX.Y.Z.md, the same
 # number as x-stack-version in compose.yaml (scripts/version-is-one-number.sh).
-STACK_VERSION="1.17.0"
+STACK_VERSION="1.18.0"
 # Raised only when an older tree has become unsafe to run on a box that ran this one, and
 # only with a line in that release's notes that starts `security:` or `irreversible:` and
 # names `rollback index N` (scripts/rollback-floor.sh).
@@ -2222,7 +2236,7 @@ journal_status() {
 # TOOL_HOLD=1 in the environment is the operator's decision to turn it on over that list. It
 # is read from the environment and never from .env, like ALLOW_ROLLBACK: a line left in a
 # file must not answer for a person.
-TOOL_HOLD_WARDRYX_IMAGE="ghcr.io/taipanbox/wardryx:v2.8.0@sha256:f9b86a82114698f64a3251816ee0be6f80b4a6b2c239082b7035f1b4228f06aa"
+TOOL_HOLD_WARDRYX_IMAGE="ghcr.io/taipanbox/wardryx:v2.9.0@sha256:497b015c525d641e24fcb603e739723b170cd9f0431493fbf99e3d909c380354"
 TOOL_HOLD_ON=1
 TOOL_HOLD_SAID=""
 NET="${NET:-agent-stack_core}"
@@ -2754,7 +2768,7 @@ tool_hold_reach_note() {
 # could not measure: no Docker, no pins, no stack, nothing to compare.
 status_facts() { # what the install decided, read back from .env and the running stack
   IDENTITY_KEYS_COUNT=0; IDENTITY_MAP_ON=0; IDENTITY_openai_KEYS_COUNT=0; IDENTITY_MINTED=0
-  DOOR_ON=0; TYPED_PLANE=off; TYPED_RISK_ON=0
+  DOOR_ON=0; TYPED_PLANE=off; TYPED_RISK_ON=0; PEER_SYNC_ON=0
   if [ "${GATEWAY_IDENTITY_MINTED:-}" = 1 ]; then IDENTITY_MINTED=1; fi
   if [ -n "${GATEWAY_CLIENT_KEYS:-}" ]; then
     IDENTITY_KEYS_COUNT=$(( $(printf '%s' "$GATEWAY_CLIENT_KEYS" | tr -cd ',' | wc -c) + 1 ))
@@ -2764,6 +2778,7 @@ status_facts() { # what the install decided, read back from .env and the running
     IDENTITY_openai_KEYS_COUNT=$(( $(printf '%s' "$OPENAI_DOOR_CLIENT_KEYS" | tr -cd ',' | wc -c) + 1 ))
   fi
   if compose_has tokenfuse-gateway-openai; then DOOR_ON=1; fi
+  if compose_has vouchryx-peer-sync; then PEER_SYNC_ON=1; fi
   if compose_has typryx; then
     TYPED_PLANE=stub
     case "${TYPED_MODE:-}" in jev) TYPED_PLANE=jev ;; own-model) TYPED_PLANE='own-model' ;; esac
@@ -5076,7 +5091,7 @@ agent_tokens_apply() {
   identity_env_set MCP_BROKER_DELEGATION_ORIGINS "http://tokenfuse-mcp-broker:4200,http://$GATEWAY_PROBE:4200"
   identity_env_set TOKENFUSE_DELEGATION_URL "http://$GATEWAY_PROBE:4100"
   identity_env_set TOKENFUSE_DELEGATION_REVOCATIONS http://vouchryx:4310/v1/revocations
-  identity_env_set TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS 12000
+  identity_env_set TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS 3000
   identity_env_set MCP_BROKER_DELEGATION_AUDIENCE "$AGENT_AUDIENCE"
   identity_env_set MCP_BROKER_DELEGATION_URL "http://$GATEWAY_PROBE:4200"
   identity_env_set BROKER_TAINT_GATEWAY http://tokenfuse-gateway:4100
@@ -5587,6 +5602,8 @@ VX_PEER=""          # the peer site this one takes tokens from after this run, "
 VX_PEER_SPEC=""     # its agents, the comma-separated pairs, "" none
 VX_PEER_JWKS_SRC="" # the key set this run copies in, or the copy kept in ./delegation
 VX_PEER_BUDGET=""   # unit peer's monthly budget for the map this installer mints, "" none
+VX_PEER_SYNC_URL="" # the address of the peer's signed revocation list, "" none: the carrier runs only with one (invariant 94)
+PEER_SYNC_ON=0      # 1 when the keyless carrier runs after this run
 
 # Section 0, from vx_issuer_resolve, before anything is installed: the receiving side's settings,
 # judged as the cluster launcher judges them, with nothing touched. A refusal names the variable and
@@ -5595,9 +5612,11 @@ vx_peer_resolve() {
   local set="${VOUCHRYX_PEER_ISSUER:-}" agents="${VOUCHRYX_PEER_AGENTS:-}" kept kspec why
   kept="$(vx_env_get VOUCHRYX_PEER_ISSUER)"
   kspec="$(vx_env_get VOUCHRYX_PEER_AGENTS)"
-  VX_PEER=""; VX_PEER_SPEC=""; VX_PEER_JWKS_SRC=""; VX_PEER_BUDGET=""
+  VX_PEER=""; VX_PEER_SPEC=""; VX_PEER_JWKS_SRC=""; VX_PEER_BUDGET=""; VX_PEER_SYNC_URL=""; PEER_SYNC_ON=0
   case "$set" in
     none)
+      { [ -z "${VOUCHRYX_PEER_REVOCATIONS_URL:-}" ] || [ "${VOUCHRYX_PEER_REVOCATIONS_URL:-}" = none ]; } \
+        || die "VOUCHRYX_PEER_ISSUER=none takes the peer away, and a peer revocation list address was given with it. Nothing was installed."
       [ -z "${VOUCHRYX_PEER_JWKS_FILE:-}$agents${VOUCHRYX_PEER_BUDGET_USD:-}" ] \
         || die "VOUCHRYX_PEER_ISSUER=none takes the peer away, and a peer key set, peer agents or a peer budget were given with it. Nothing was installed."
       return 0 ;;
@@ -5607,6 +5626,8 @@ vx_peer_resolve() {
       [ -z "$agents" ] \
         || die "VOUCHRYX_PEER_AGENTS needs VOUCHRYX_PEER_ISSUER and VOUCHRYX_PEER_JWKS_FILE given with it: the three come together. Nothing was installed."
       if [ -z "$kept" ]; then
+        { [ -z "${VOUCHRYX_PEER_REVOCATIONS_URL:-}" ] || [ "${VOUCHRYX_PEER_REVOCATIONS_URL:-}" = none ]; } \
+          || die "VOUCHRYX_PEER_REVOCATIONS_URL is the address of a peer site's signed revocation list, and no peer is named or kept (VOUCHRYX_PEER_ISSUER). Nothing was installed."
         [ -z "${VOUCHRYX_PEER_BUDGET_USD:-}" ] \
           || die "VOUCHRYX_PEER_BUDGET_USD is the monthly budget of a peer site's agents, and no peer is named or kept (VOUCHRYX_PEER_ISSUER). Nothing was installed."
         return 0
@@ -5657,6 +5678,31 @@ vx_peer_resolve() {
     [ -z "$why" ] || die "VOUCHRYX_PEER_AGENTS (given now or kept in .env) $why. Nothing was installed."
   fi
   vx_peer_budget_resolve
+  vx_peer_sync_resolve
+}
+
+# The address of the peer's signed revocation list (CLAUDE.md invariant 94), given now or kept in .env:
+# https or http, a lower-case host, a plain path ending in /v1/revocations.jws, nothing else. The carrier
+# trusts it with delivery alone (vouchryx checks the signature, the issuer and the signed moment), so the
+# rule is about what a shell and a compose command line can carry, not about trust. With no address the
+# peer is written `<issuer>|unread` and no carrier runs. A new peer with only the old peer's address kept
+# is refused: the address is the old site's.
+vx_peer_sync_resolve() {
+  local set="${VOUCHRYX_PEER_REVOCATIONS_URL:-}" kept
+  kept="$(vx_env_get VOUCHRYX_PEER_REVOCATIONS_URL)"
+  case "$set" in
+    none) return 0 ;;
+    "")
+      [ -n "$kept" ] || return 0
+      if ! vx_same "$VX_PEER" "$(vx_env_get VOUCHRYX_PEER_ISSUER)"; then
+        die "VOUCHRYX_PEER_ISSUER names another peer than the one kept in .env, and the revocation list address kept there (VOUCHRYX_PEER_REVOCATIONS_URL) is that peer's. Name VOUCHRYX_PEER_REVOCATIONS_URL for the new peer, or VOUCHRYX_PEER_REVOCATIONS_URL=none. Nothing was installed."
+      fi
+      VX_PEER_SYNC_URL="$kept" ;;
+    *) VX_PEER_SYNC_URL="$set" ;;
+  esac
+  [[ "$VX_PEER_SYNC_URL" =~ ^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*/v1/revocations\.jws$ ]] \
+    || die "VOUCHRYX_PEER_REVOCATIONS_URL (given now or kept in .env) must be the address of the peer's signed list, https://<host>/v1/revocations.jws: http or https, a host of lower-case labels, a path of letters, digits, '.', '_', '~' and '-', and nothing after .jws. Nothing was installed."
+  PEER_SYNC_ON=1
 }
 
 # FILE: true when the identity map FILE declares unit peer with a budget_usd_month above 0. A text
@@ -5785,7 +5831,7 @@ vx_peer_commit() {
   local d="$STACK_DIR/delegation" v had
   if [ -z "$VX_PEER" ]; then
     had="$(vx_env_get VOUCHRYX_PEER_ISSUER)"
-    for v in VOUCHRYX_PEER_JWKS_SHA256 VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_AGENTS VOUCHRYX_PEER_BUDGET_USD VOUCHRYX_WORKLOAD_ISSUERS VOUCHRYX_AGENTS_FILE; do
+    for v in VOUCHRYX_PEER_JWKS_SHA256 VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_AGENTS VOUCHRYX_PEER_BUDGET_USD VOUCHRYX_WORKLOAD_ISSUERS VOUCHRYX_AGENTS_FILE VOUCHRYX_PEER_REVOCATIONS VOUCHRYX_PEER_REVOCATIONS_URL; do
       vx_env_forget "$v"
     done
     rm -f "$d/agents" "$d/peer.jwks.json" "$d/agents.next" "$d/peer.jwks.next" || die "could not remove the peer's files from $d"
@@ -5806,10 +5852,21 @@ vx_peer_commit() {
   if [ -n "$VX_PEER_SPEC" ]; then vx_env_set VOUCHRYX_PEER_AGENTS "$VX_PEER_SPEC"; else vx_env_forget VOUCHRYX_PEER_AGENTS; fi
   if [ -n "$VX_PEER_BUDGET" ]; then vx_env_set VOUCHRYX_PEER_BUDGET_USD "$VX_PEER_BUDGET"; else vx_env_forget VOUCHRYX_PEER_BUDGET_USD; fi
   vx_env_set VOUCHRYX_WORKLOAD_ISSUERS "$VX_PEER|$VX_ISSUER|$VX_PEER_JWKS_PATH|peer"
+  # vouchryx 1.0 refuses a peer workload issuer with no revocations line: the file the carrier writes, or `unread`,
+  # which keeps the exchange as it was (the peer's revocations are not read) and says so in vouchryx's start-up log.
+  if [ -n "$VX_PEER_SYNC_URL" ]; then
+    vx_env_set VOUCHRYX_PEER_REVOCATIONS_URL "$VX_PEER_SYNC_URL"
+    vx_env_set VOUCHRYX_PEER_REVOCATIONS "$VX_PEER|$VX_PEER_REV_PATH"
+  else
+    vx_env_forget VOUCHRYX_PEER_REVOCATIONS_URL
+    vx_env_set VOUCHRYX_PEER_REVOCATIONS "$VX_PEER|unread"
+  fi
   vx_env_set VOUCHRYX_AGENTS_FILE "$VX_AGENTS_PATH"
   vx_env_forget VOUCHRYX_AGENTS
   { mv -f "$d/agents.next" "$d/agents" && mv -f "$d/peer.jwks.next" "$d/peer.jwks.json"; } \
     || die "could not put the peer's files in place in $d. Nothing was started."
+  [ -z "$VX_PEER_SYNC_URL" ] || note "vouchryx: reads the peer's signed revocation list, carried by vouchryx-peer-sync from $VX_PEER_SYNC_URL every 3 seconds; a list older than a minute refuses the peer's exchanges, never this site's own"
+  [ -n "$VX_PEER_SYNC_URL" ] || note "vouchryx: the peer's revocations are NOT read (VOUCHRYX_PEER_REVOCATIONS is $VX_PEER|unread): a subject the peer revoked keeps what it was issued here until its tokens expire. Give VOUCHRYX_PEER_REVOCATIONS_URL once both sites run vouchryx 1.0"
   note "vouchryx: takes tokens from the peer site $VX_PEER (a |peer workload issuer) for $(vx_peer_pairs "$VX_PEER_SPEC" | grep -c .) agent(s) bound to it, in unit peer${VX_PEER_BUDGET:+ ($VX_PEER_BUDGET USD a month)}; the registry is $d/agents"
 }
 
@@ -7313,7 +7370,7 @@ posture and README says so."
   if [ ! -f delegation/signing.pem ]; then
     note "vouchryx: minting a signing key"
     docker run --rm --user 0:0 -v "$STACK_DIR/delegation:/out" \
-        --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.11.0@sha256:b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b}" \
+        --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.0@sha256:55fe2bd77766b5e85d522802144772757913fd779ac60ffbb3e64243eca1b292}" \
         keygen -out /out/signing >/dev/null \
       || die "could not mint vouchryx's signing key"
     chown 20002:20002 delegation/signing.pem delegation/signing.jwks.json
@@ -7330,7 +7387,7 @@ posture and README says so."
     if [ ! -f delegation/idp.pem ]; then
       note "vouchryx: minting a demo issuer (WITH_DELEGATION_DEMO_ISSUER=1, never for production)"
       docker run --rm --user 0:0 -v "$STACK_DIR/delegation:/out" \
-          --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v0.11.0@sha256:b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b}" \
+          --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.0@sha256:55fe2bd77766b5e85d522802144772757913fd779ac60ffbb3e64243eca1b292}" \
           keygen -out /out/idp -kid stack-single-demo-idp >/dev/null \
         || die "could not mint the demo issuer key"
       chown 20002:20002 delegation/idp.pem delegation/idp.jwks.json
@@ -7354,7 +7411,7 @@ posture and README says so."
   add_env_default TOKENFUSE_DELEGATION_AUDIENCE ""
   add_env_default TOKENFUSE_DELEGATION_URL "http://$GATEWAY_PROBE:4100"
   add_env_default TOKENFUSE_DELEGATION_REVOCATIONS http://vouchryx:4310/v1/revocations
-  add_env_default TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS 12000
+  add_env_default TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS 3000
   # TOKENFUSE_DELEGATION_JWKS is deliberately NOT written here: its value has
   # to name a file this run actually produced, fetched from vouchryx's own
   # live /.well-known/jwks.json once it is running (section 5), never from
@@ -7394,6 +7451,8 @@ if [ -z "$BUILD_FROM_SOURCE" ]; then
   # `config --images` resolves the same set docker will run.
   if [ "$TYPED_PLANE" != off ] && [ "$TYPED_RISK_ON" = 1 ]; then profiles+=(--profile typed-risk-signal); fi
   if [ "${DELEGATION_ON:-0}" = 1 ]; then profiles+=(--profile delegation); fi
+  # The keyless carrier of a peer's signed revocation list runs vouchryx's own image: nothing more to pull.
+  if [ "$PEER_SYNC_ON" = 1 ]; then profiles+=(--profile peer-sync); fi
   # The error-budget routine runs the console's image, so this adds nothing to pull.
   if [ "$SLO_SIGNAL_ON" = 1 ]; then profiles+=(--profile slo-signal); fi
   # The OpenAI door runs the gateway's own image, so this adds nothing to pull;
@@ -7734,6 +7793,7 @@ if [ "$RECORD_ON" = 1 ]; then UP_PROFILES+=(--profile record); fi
 # in section 0b, and a saved flag is inert while typed answers are off.
 if [ "$TYPED_PLANE" != off ] && [ "$TYPED_RISK_ON" = 1 ]; then UP_PROFILES+=(--profile typed-risk-signal); fi
 if [ "${DELEGATION_ON:-0}" = 1 ]; then UP_PROFILES+=(--profile delegation); fi
+if [ "$PEER_SYNC_ON" = 1 ]; then UP_PROFILES+=(--profile peer-sync); fi
 if [ "$SLO_SIGNAL_ON" = 1 ]; then UP_PROFILES+=(--profile slo-signal); fi
 # The OpenAI door (OPENAI_DOOR=1, section 0g) is started like the typed plane, so
 # section 8 can ask it the questions it asks the gateway.

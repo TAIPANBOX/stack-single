@@ -89,6 +89,7 @@ TABLE = {
     "typryx-wardryx-proxy": {"risk-signal"},
     "tokenfuse-mcp-broker": {"agents", "core", "risk-signal", "browser-broker", "front"},
     "vouchryx": {"core"},
+    "vouchryx-peer-sync": {"edge"},
     "keyryx": {"core"},
     "keyryx-witness": set(),
     "tokenfuse-cloud": {"core"},

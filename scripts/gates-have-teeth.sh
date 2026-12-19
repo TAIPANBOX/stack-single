@@ -473,11 +473,11 @@ run_case "tool-hold-is-seeded: nothing reads what wardryx loaded" fail \
 	"a file that says on is believed"
 run_case "tool-hold-is-seeded: the question runs another image" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.8.0@sha256:f9b86a82", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.8.0@sha256:0001d23b")')" \
+	"$(py 'edit("install.sh", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.9.0@sha256:497b015c", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.9.0@sha256:0001d23b")')" \
 	"not the one compose.yaml pins"
 run_case "tool-hold-is-seeded: the pin goes below 2.6.0" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("compose.yaml", "wardryx:v2.8.0@", "wardryx:v2.5.1@")')" \
+	"$(py 'edit("compose.yaml", "wardryx:v2.9.0@", "wardryx:v2.5.1@")')" \
 	"older than 2.6.0"
 run_case "tool-hold-is-seeded: a wardryx that refuses the file gets it anyway" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -801,7 +801,7 @@ run_case "manifest-is-true: a routine arrives and the manifest does not claim it
 # is one character in one tag, which is exactly how it would arrive.
 run_case "manifest-is-true: a pulled tag moves in compose and not in the manifest" fail \
 	'./scripts/manifest-is-true.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.8.0", "ghcr.io/taipanbox/wardryx:v1.0.9")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.9.0", "ghcr.io/taipanbox/wardryx:v1.0.9")')" \
 	"an image it pulls"
 
 # invariant 15: the delegation plane's default is byte-for-byte what it was
@@ -1655,7 +1655,7 @@ run_case "chain-verifier: its root filesystem becomes writable" fail \
 
 run_case "chain-verifier: its image is unpinned" fail \
 	'./scripts/chain-verifier-is-contained.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/agent-conform:v2.0.3@sha256:f2a5bcbadf4189d2b4979669703aa8b6ef3bfc93a68b90ac6d1f61ac110ed3e4}", "ghcr.io/taipanbox/agent-conform:latest}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/agent-conform:v2.1.0@sha256:ba5227acc8609ffb57d1331b5f0a4f86db49f3ae59ee312e7aa56b1e301debbf}", "ghcr.io/taipanbox/agent-conform:latest}")')" \
 	"is not pinned to a released"
 
 run_case "chain-verifier: its loop is removed" fail \
@@ -1665,7 +1665,7 @@ run_case "chain-verifier: its loop is removed" fail \
 
 run_case "chain-verifier: no verifier service left to judge" fail \
 	'./scripts/chain-verifier-is-contained.sh' \
-	"$(py 'edit("compose.yaml", "${AGENT_CONFORM_IMAGE:-ghcr.io/taipanbox/agent-conform:v2.0.3@sha256:f2a5bcbadf4189d2b4979669703aa8b6ef3bfc93a68b90ac6d1f61ac110ed3e4}", "${AGENT_CONFORM_IMAGE:-registry.invalid/agent-conform}")')" \
+	"$(py 'edit("compose.yaml", "${AGENT_CONFORM_IMAGE:-ghcr.io/taipanbox/agent-conform:v2.1.0@sha256:ba5227acc8609ffb57d1331b5f0a4f86db49f3ae59ee312e7aa56b1e301debbf}", "${AGENT_CONFORM_IMAGE:-registry.invalid/agent-conform}")')" \
 	"measured NOTHING about the chain verifier"
 
 # The bus gate's own half: a shared volume is written through ONE FILE a service
@@ -1944,7 +1944,7 @@ run_case "approver-key-is-wired: the bare-key switch is set" fail \
 
 run_case "approver-key-is-wired: wardryx is pinned back to 2.3.0" fail \
 	'./scripts/approver-key-is-wired.sh' \
-	"$(py 'edit_all("compose.yaml", "wardryx:v2.8.0@sha256:f9b86a82", "wardryx:v2.3.0@sha256:f9b86a82")')" \
+	"$(py 'edit_all("compose.yaml", "wardryx:v2.9.0@sha256:497b015c", "wardryx:v2.3.0@sha256:f9b86a82")')" \
 	"older than v2.4.0"
 
 run_case "approver-key-is-wired: the console loses its key mount" fail \
@@ -2041,7 +2041,7 @@ run_case "preview-key-is-wired: the preview directory is not given the console's
 
 run_case "preview-key-is-wired: wardryx is pinned back to 2.6.2" fail \
 	'./scripts/preview-key-is-wired.sh' \
-	"$(py 'edit_all("compose.yaml", "wardryx:v2.8.0@sha256:f9b86a82", "wardryx:v2.6.2@sha256:f9b86a82")')" \
+	"$(py 'edit_all("compose.yaml", "wardryx:v2.9.0@sha256:497b015c", "wardryx:v2.6.2@sha256:f9b86a82")')" \
 	"older than v2.7.0"
 
 run_case "preview-key-is-wired: the console loses its preview key mount" fail \
@@ -2309,17 +2309,17 @@ run_case "typed-risk-signal: typryx is pinned before the proxy existed" fail \
 
 run_case "typed-risk-signal: wardryx is pinned before it read signals" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.8.0@sha256:f9b86a82114698f64a3251816ee0be6f80b4a6b2c239082b7035f1b4228f06aa}", "ghcr.io/taipanbox/wardryx:v1.1.3}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.9.0@sha256:497b015c525d641e24fcb603e739723b170cd9f0431493fbf99e3d909c380354}", "ghcr.io/taipanbox/wardryx:v1.1.3}")')" \
 	"hold_if_signal and signals on /v1/decide do not exist before it"
 
 run_case "typed-risk-signal: wardryx is pinned before when_absent" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.8.0@sha256:f9b86a82114698f64a3251816ee0be6f80b4a6b2c239082b7035f1b4228f06aa}", "ghcr.io/taipanbox/wardryx:v1.3.2}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.9.0@sha256:497b015c525d641e24fcb603e739723b170cd9f0431493fbf99e3d909c380354}", "ghcr.io/taipanbox/wardryx:v1.3.2}")')" \
 	"needs v1.4.0 or later"
 
 run_case "typed-risk-signal: tokenfuse is pinned before it sent the tool call" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.33.0@sha256:16495658f920d7f63caf0a46d5a9fa3897d0bd12ba82057cb96f52744e24da69}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.34.0@sha256:15755aec97d0e1f66ee21a36a90c6bdb00a880902958f37bf39a6b4dc21c6c4a}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
 	"the broker sends no tool_call to the policy plane before it"
 
 run_case "typed-risk-signal: install.sh starts the proxy profile unconditionally" fail \
@@ -5412,7 +5412,7 @@ run_case "images-are-digest-pinned: the third-party postgres loses its digest" f
 
 run_case "images-are-digest-pinned: the installer names a digest compose does not run" fail \
 	'./scripts/images-are-digest-pinned.sh' \
-	"$(py 'edit_all("install.sh", "b55adca31d67d76e9899508cd12701af360fbbf425f640f5f06314e630c6e74b", "1111111111111111111111111111111111111111111111111111111111111111")')" \
+	"$(py 'edit_all("install.sh", "55fe2bd77766b5e85d522802144772757913fd779ac60ffbb3e64243eca1b292", "1111111111111111111111111111111111111111111111111111111111111111")')" \
 	"pinned to a digest compose.yaml does not run"
 
 run_case "images-are-digest-pinned: no image line left to judge" fail \
@@ -7596,6 +7596,68 @@ run_case "vouchryx-peer: the parse check counts agents itself again" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "  vx_registry_says \"$want\" \"$out\" && return 0", "  grep -qF \"client_credentials grant is open: $want agent(s) enrolled, 1 workload issuer(s)\" <<<\"$out\" && return 0")')" \
 	"vx_peer_parse_check does not read"
+
+# invariant 94: a peer's signed revocation list reaches vouchryx through a keyless carrier.
+PRC='./scripts/peer-revocations-are-carried.sh'
+
+run_case "peer-revocations: the subcommand block is gone (measured nothing)" fail \
+	"$PRC" \
+	"$(py 'edit("install.sh", "vx_peer_sync_resolve() {", "vx_peer_sync_resolver() {")')" \
+	"no vx_peer_sync_resolve"
+
+run_case "peer-revocations: the carrier joins the core network" fail \
+	"$PRC" \
+	"$(py 'edit("compose.yaml", "    networks:\n      - edge\n    command:\n      - peer-sync\n", "    networks:\n      - edge\n      - core\n    command:\n      - peer-sync\n")')" \
+	"not edge alone"
+
+run_case "peer-revocations: vouchryx joins edge" fail \
+	"$PRC" \
+	"$(py 'edit("compose.yaml", "    # Not on guests: a declared container of another project gets its tokens\n    # through guest-door, and never needs core for it (invariant 77).\n    networks:\n      - core\n", "    networks:\n      - core\n      - edge\n")')" \
+	"keep no route out"
+
+run_case "peer-revocations: the carrier is given an environment" fail \
+	"$PRC" \
+	"$(py 'edit("compose.yaml", "    user: \"20003:10001\"\n", "    user: \"20003:10001\"\n    environment:\n      SOME_KEY: x\n")')" \
+	"holds no key"
+
+run_case "peer-revocations: vouchryx mounts the list read-write" fail \
+	"$PRC" \
+	"$(py 'edit("compose.yaml", "      - peerrev:/var/lib/vouchryx-peer:ro\n", "      - peerrev:/var/lib/vouchryx-peer\n")')" \
+	"read only"
+
+run_case "peer-revocations: vouchryx loses its audit journal" fail \
+	"$PRC" \
+	"$(py 'edit("compose.yaml", "      VOUCHRYX_AUDIT_PATH: /var/lib/vouchryx/audit.ndjson\n", "")')" \
+	"no VOUCHRYX_AUDIT_PATH"
+
+run_case "peer-revocations: the audit journal moves onto the bus" fail \
+	"$PRC" \
+	"$(py 'edit("compose.yaml", "VOUCHRYX_AUDIT_PATH: /var/lib/vouchryx/audit.ndjson", "VOUCHRYX_AUDIT_PATH: /var/lib/stack/events/audit.ndjson")')" \
+	"not on vouchryx's private volume"
+
+run_case "peer-revocations: the carrier writes a file vouchryx does not read" fail \
+	"$PRC" \
+	"$(py 'edit("compose.yaml", "      - --to=/var/lib/vouchryx-peer/revocations.jws\n", "      - --to=/var/lib/vouchryx-peer/other.jws\n")')" \
+	"not the file the carrier writes"
+
+run_case "peer-revocations: the address rule takes a query string" fail \
+	"$PRC" \
+	"$(py 'edit_all("install.sh", "/v1/revocations\\.jws$ ]]", "/v1/revocations\\.jws ]]")')" \
+	"was accepted"
+
+run_case "peer-revocations: a peer with no address is written with no line" fail \
+	"$PRC" \
+	"$(py 'edit("install.sh", "vx_env_set VOUCHRYX_PEER_REVOCATIONS \"$VX_PEER|unread\"", "vx_env_forget VOUCHRYX_PEER_REVOCATIONS")')" \
+	"'<peer>|unread'"
+
+run_case "peer-revocations: the carrier leaves the installer-managed profiles" fail \
+	"$PRC" \
+	"$(py 'edit("install.sh", " slo-signal peer-sync\"", " slo-signal\"")')" \
+	"not in PROFILES_INSTALLED"
+
+run_case "peer-revocations: a comment above the address rule is reworded (must pass)" pass \
+	"$PRC" \
+	"$(py 'edit("install.sh", "# The address of the peer'"'"'s signed revocation list (CLAUDE.md invariant 94), given now", "# The peer'"'"'s signed revocation list address (CLAUDE.md invariant 94), given now")')"
 
 echo
 if [ -n "$(git status --porcelain)" ]; then
