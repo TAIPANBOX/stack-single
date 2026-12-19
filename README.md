@@ -1766,7 +1766,7 @@ the broker admits is not a key the gateway holds. The setting is a literal in `c
 `WITH_TYPED=1`; it never prints a key's value.
 
 **Measured end to end** (typryx v0.2.0, tokenfuse
-v1.1.1; this launcher pins typryx v0.7.0 now), live on Docker Desktop on 2026-09-26: an `ask` whose typryx key
+v1.1.1; this launcher pins typryx v0.7.1 now), live on Docker Desktop on 2026-09-26: an `ask` whose typryx key
 travelled only as `{{secret:typryx_key}}` through the broker was answered,
 typryx wrote its `typed_answer` to the shared bus under the key's agent with
 the caller's `run_id`, the broker wrote its own `tool_call`, a wrong key was
@@ -1993,7 +1993,7 @@ post, never what Jev said.
 
 **The opt-in training log.** `@decided 2026-09-30`: typryx can keep a local
 training log, off by default. typryx v0.3.0 is the first release that has it and
-this launcher pins typryx v0.7.0, so it is there. Switch it on with `TYPED_TRAINING=1` next to any typed mode
+this launcher pins typryx v0.7.1, so it is there. Switch it on with `TYPED_TRAINING=1` next to any typed mode
 (`WITH_TYPED=1`, `TYPED_MODE=jev` or `TYPED_MODE=own-model`):
 
 ```bash
