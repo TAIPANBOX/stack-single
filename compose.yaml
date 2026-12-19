@@ -2529,7 +2529,7 @@ services:
     pids_limit: 64
     mem_limit: 256m
     restart: "no"
-    image: ${MOCKRYX_IMAGE:-ghcr.io/taipanbox/mockryx:v0.5.1@sha256:3926512211a4609a402d3812ae0321df46baaa90406ea439e3f5c89316ef85ef}
+    image: ${MOCKRYX_IMAGE:-ghcr.io/taipanbox/mockryx:v0.6.0@sha256:3856eed5dd9e3554d6247664a0377a7d7a08eda5610f056a22c9119448837476}
     networks:
       - core
     user: "65532:10001"
