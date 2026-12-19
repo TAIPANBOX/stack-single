@@ -5731,7 +5731,7 @@ run_case "profiles-off-are-removed: a profile the two lists leave out is refused
 
 run_case "profiles-off-are-removed: the record plane left out of the installer list keeps record-seal under WITH_RECORD=0" fail \
 	'./scripts/profiles-off-are-removed.sh' \
-	"$(py 'edit("install.sh", "PROFILES_INSTALLED=\"record typed typed-risk-signal delegation openai-door slo-signal\"", "PROFILES_INSTALLED=\"typed typed-risk-signal delegation openai-door slo-signal\"")')" \
+	"$(py 'edit("install.sh", "PROFILES_INSTALLED=\"record typed typed-risk-signal delegation openai-door slo-signal peer-sync\"", "PROFILES_INSTALLED=\"typed typed-risk-signal delegation openai-door slo-signal peer-sync\"")')" \
 	"D. with WITH_RECORD=0 the running record-seal is not removed"
 
 run_case "finops-is-opt-in: the installer-managed list names the add-on, so the installer could start it" fail \
