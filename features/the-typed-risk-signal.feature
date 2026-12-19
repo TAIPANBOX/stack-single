@@ -135,3 +135,10 @@ Feature: a typed risk signal can hold a tool call, and only when the operator as
     When the markers go or the block is removed
     Then typed-risk-signal.sh says it measured nothing, never OK
     # -> gates-have-teeth.sh "typed-risk-signal: the policy block is gone"
+
+  Scenario: the proxy exports its counters on its own network only
+    Given the typed risk signal is on
+    When the proxy starts
+    Then it serves its decision and no-signal counters on port 4331 of the risk-signal network, the installer reads them there, and no port is published or reachable from the planes' network
+    # -> gates-have-teeth.sh "typed-risk-signal: the proxy stops exporting its counters"
+    # -> gates-have-teeth.sh "typed-risk-signal: the installer stops reading the proxy counters"

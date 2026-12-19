@@ -1054,6 +1054,15 @@ run_case "typed-risk-signal: the proxy misses a request setting typryx has" fail
 	"$(py 'edit("compose.yaml", "      TYPRYX_OPENAI_REASONING_EFFORT: ${TYPRYX_OPENAI_REASONING_EFFORT:-}\n      TYPRYX_TIMEOUT_MS: ${TYPRYX_TIMEOUT_MS:-}\n    volumes:", "      TYPRYX_TIMEOUT_MS: ${TYPRYX_TIMEOUT_MS:-}\n    volumes:")')" \
 	"TYPRYX_OPENAI_REASONING_EFFORT differs"
 
+run_case "typed-risk-signal: the proxy stops exporting its counters" fail \
+	'./scripts/typed-risk-signal.sh' \
+	"$(py 'edit("compose.yaml", "      TYPRYX_PROXY_METRICS_ADDR: 0.0.0.0:4331\n", "")')" \
+	"does not export its counters"
+run_case "typed-risk-signal: the installer stops reading the proxy counters" fail \
+	'./scripts/typed-risk-signal.sh' \
+	"$(py 'edit("install.sh", "check \"typed risk signal: the proxy exports its counters\" \\\n", "check \"typed risk signal: the proxy answers again\" \\\n")')" \
+	"does not check that the proxy exports its counters"
+
 run_case "typed-data-mode: components.json keeps the old typryx pin" fail \
 	'./scripts/typed-data-mode.sh' \
 	"$(py 'edit("components.json", "ghcr.io/taipanbox/typryx:v0.7.0", "ghcr.io/taipanbox/typryx:v0.2.0")')" \
