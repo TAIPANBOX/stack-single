@@ -1563,12 +1563,14 @@ On by default. Every six hours a routine (`verdryx-slo`) measures each agent's e
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `SLO_SIGNAL` | `1` | `0` removes the routine, wardryx's reading of the file and the rule, together |
-| `SLO_HOLD_TARGET` | `agent://*` | The agents the rule holds, as one glob. `none` measures and records the budget on every decision and holds nobody |
+| `SLO_HOLD_TARGET` | `agent://*` | The agents the rule holds: one glob, or a comma-separated list of up to 16 (`agent://acme.example/slo/*,agent://acme.example/lab/hermes-*`), one rule each. `none` measures and records the budget on every decision and holds nobody |
 | `ROUTINE_SLO_INTERVAL` | `21600` | Seconds between two measurements |
 | `ROUTINE_SLO_WINDOW` | `28d` | The window a budget is measured over: hours, days or weeks |
 | `WARDRYX_SIGNAL_EVENTS_MAX_AGE` | `48h` | How long an event keeps holding after its time. Keep it at least twice the interval |
 
 `SLO_SIGNAL` and `SLO_HOLD_TARGET` are saved in `.env` and survive a re-run. The rule is one block in `policy.yaml` between two marker lines that the installer alone writes, and every other line stays yours. Any hold of your own on the `slo_burn` signal goes outside the markers.
+
+A list writes one rule per glob, `slo-burn-hold`, `slo-burn-hold-2` and so on, each with the same signal and the same values, because a wardryx rule takes one target. An entry follows the single-glob rule (`agent://` and letters, digits and `. _ ~ : / * -`), and the run is refused before anything is installed, with `policy.yaml` and `.env` unchanged, for an empty entry, a space, a repeated glob, `none` beside a glob, `agent://*` beside another glob (it already covers every agent), or more than 16 entries. A single glob, `none` and an existing `.env` behave as before, and a re-run with the same list changes nothing. A shorter list takes the extra rules away on the next run.
 
 **What spends a budget.** A run that something had to stop, and a run that cost more than three times the fleet's median. So an agent you attack on purpose spends its budget, and so does one that does far heavier work than the rest of the fleet. A rehearsal identity is an agent too. Narrow the rule with `SLO_HOLD_TARGET`, or use `none` while you learn what your fleet looks like. A hold itself spends nothing: an agent on hold can earn its budget back while it keeps working.
 

@@ -3452,8 +3452,8 @@ typed_apply() {
 # writes. Every line outside the markers is the operator's, byte for byte. wardryx reads policy.yaml
 # at start, so a run that changes it restarts wardryx after `up` (section 5).
 #
-# On unless SLO_SIGNAL=0. SLO_HOLD_TARGET narrows the rule to one agent glob, and `none` leaves the
-# rule out: the budget is measured and every decision records it, and nothing is held. Both are
+# On unless SLO_SIGNAL=0. SLO_HOLD_TARGET narrows the rule to one agent glob or a comma-separated list of
+# them (one rule each, slo-burn-hold, slo-burn-hold-2, ...), and `none` leaves the rule out: the budget is measured and every decision records it, and nothing is held. Both are
 # saved in .env and survive a re-run.
 #
 # The block is functions only, so scripts/slo-signal-is-wired.sh can run it on its own.
@@ -3477,12 +3477,29 @@ slo_resolve() { # reads SLO_SIGNAL and SLO_HOLD_TARGET, then .env; sets SLO_SIGN
     0) SLO_SIGNAL_ON=0 ;;
     *) die "SLO_SIGNAL must be 1 (on) or 0 (off). Nothing was installed." ;;
   esac
-  case "${target:-agent://*}" in
-    none) SLO_HOLD_RULE_TARGET=none ;;
-    agent://*[!A-Za-z0-9._~:/*-]*) die "SLO_HOLD_TARGET must be an agent glob such as agent://acme.example/* or none. Nothing was installed." ;;
-    agent://*) SLO_HOLD_RULE_TARGET="${target:-agent://*}" ;;
-    *) die "SLO_HOLD_TARGET must be an agent glob such as agent://acme.example/* or none. Nothing was installed." ;;
-  esac
+  slo_target_check "${target:-agent://*}"
+  SLO_HOLD_RULE_TARGET="${target:-agent://*}"
+}
+slo_target_check() { # LIST: none, one agent glob, or comma-separated agent globs; refuses before anything is installed
+  local list="$1" entry n=0 seen=,
+  local msg="SLO_HOLD_TARGET must be an agent glob such as agent://acme.example/*, a comma-separated list of them, or none. Nothing was installed."
+  [ "$list" = none ] && return 0
+  case "$list" in *,) die "$msg" ;; ,*) die "$msg" ;; esac
+  local IFS=,
+  for entry in $list; do
+    case "$entry" in
+      agent://*[!A-Za-z0-9._~:/*-]*) die "$msg" ;;
+      agent://*) ;;
+      *) die "$msg" ;;
+    esac
+    n=$((n + 1))
+    case "$seen" in *",$entry,"*) die "$msg" ;; esac
+    seen="$seen$entry,"
+  done
+  [ "$n" -le 16 ] || die "$msg"
+  if [ "$n" -gt 1 ]; then
+    case "$seen" in *,agent://\*,*) die "$msg" ;; esac
+  fi
 }
 slo_env_drop() { # NAME: remove NAME from .env
   local tmp
@@ -3500,16 +3517,23 @@ slo_apply() { # writes the choice to .env; compose hands wardryx the path
     slo_env_drop WARDRYX_SIGNAL_EVENTS
   fi
 }
-slo_policy_block() {
-  printf '%s\n' \
-    '# slo-burn-hold: begin (managed by install.sh; SLO_SIGNAL and SLO_HOLD_TARGET, invariant 66)' \
-    '- name: slo-burn-hold' \
-    "  target: \"$SLO_HOLD_RULE_TARGET\"" \
-    '  hold_if_signal:' \
-    '    name: slo_burn' \
-    '    values: [exhausted, fast_burn]' \
-    '    min_probability: 1' \
-    '# slo-burn-hold: end'
+slo_policy_block() { # one rule per glob: wardryx takes one target a rule; the first keeps the name a single glob has
+  local entry n=0 name
+  local IFS=,
+  printf '%s\n' '# slo-burn-hold: begin (managed by install.sh; SLO_SIGNAL and SLO_HOLD_TARGET, invariant 66)'
+  for entry in $SLO_HOLD_RULE_TARGET; do
+    n=$((n + 1))
+    name=slo-burn-hold
+    [ "$n" -eq 1 ] || name="slo-burn-hold-$n"
+    printf '%s\n' \
+      "- name: $name" \
+      "  target: \"$entry\"" \
+      '  hold_if_signal:' \
+      '    name: slo_burn' \
+      '    values: [exhausted, fast_burn]' \
+      '    min_probability: 1'
+  done
+  printf '%s\n' '# slo-burn-hold: end'
 }
 slo_policy_apply() { # sets SLO_POLICY_CHANGED
   local tmp="policy.yaml.slo-burn.$$"
