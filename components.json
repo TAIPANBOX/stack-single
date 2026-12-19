@@ -133,7 +133,7 @@
           "ghcr.io/taipanbox/tokenfuse-control-plane:v1.34.0@sha256:326d25e3838948f38ea096fa9c5bcb946fced969d055cd097e6b7a1bf8555123",
           "ghcr.io/taipanbox/tokenfuse:v1.34.0@sha256:15755aec97d0e1f66ee21a36a90c6bdb00a880902958f37bf39a6b4dc21c6c4a",
           "ghcr.io/taipanbox/trailryx-node:v1.8.0@sha256:e4b4306d5fb2576e3227313b9bc374f377fc7cae4ccadb966b6530dbff31e8b4",
-          "ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc",
+          "ghcr.io/taipanbox/typryx:v0.7.1@sha256:25bc77adf003229268e1c3bd11bb0a4ffb262ba36c1a51a56f951498398da6a8",
           "ghcr.io/taipanbox/vouchryx:v1.0.1@sha256:676219b7f0b448b24df7c57fee46bc2113e518d8f30474ae0542bff0139a550c",
           "ghcr.io/taipanbox/wardryx:v2.9.0@sha256:497b015c525d641e24fcb603e739723b170cd9f0431493fbf99e3d909c380354"
         ]

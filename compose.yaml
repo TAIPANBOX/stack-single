@@ -952,7 +952,7 @@ services:
     pids_limit: 256
     mem_limit: 512m
     profiles: ["typed"]
-    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}
+    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.1@sha256:25bc77adf003229268e1c3bd11bb0a4ffb262ba36c1a51a56f951498398da6a8}
     networks:
       - core
     # Group 10001, not 65532 alone, since 2026-09-26: the journal below moved
@@ -1275,7 +1275,7 @@ services:
     pids_limit: 256
     mem_limit: 256m
     profiles: ["typed-risk-signal"]
-    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.0@sha256:77d785bfcd319d517a0adb26e9f37cb23be8bcf86ecee32845ca6174389ea6fc}
+    image: ${TYPRYX_IMAGE:-ghcr.io/taipanbox/typryx:v0.7.1@sha256:25bc77adf003229268e1c3bd11bb0a4ffb262ba36c1a51a56f951498398da6a8}
     user: "65532:65532"
     command: ["wardryx-proxy"]
     environment:
