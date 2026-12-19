@@ -1175,6 +1175,10 @@ if compose_has tokenfuse-mcp-broker && compose_has typryx; then
     risk_probe() { docker run --rm --network agent-stack_risk-signal busybox:1.36 wget -q -T5 -O /dev/null "$1"; }
     check "typed risk signal: the proxy answers on its own network" \
           "risk_probe http://typryx-wardryx-proxy:4330/healthz"
+    check "typed risk signal: the proxy exports its counters" \
+          "risk_probe http://typryx-wardryx-proxy:4331/metrics"
+    check "typed risk signal: the proxy's counters are NOT reachable from the planes' network" \
+          "! probe http://typryx-wardryx-proxy:4331/metrics"
     check "typed risk signal: the proxy is NOT reachable from the planes' network" \
           "! probe http://typryx-wardryx-proxy:4330/healthz"
     check "typed risk signal: the proxy is NOT on the host" \

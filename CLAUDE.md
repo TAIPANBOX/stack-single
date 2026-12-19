@@ -731,7 +731,7 @@ an absent invariant.
     `features/the-typed-risk-signal.feature`; teeth in
     `scripts/gates-have-teeth.sh`; CI's third install leg runs it for real on
     the stub. Not covered: a real backend (no signal measured from Jev or an own
-    model), the signal under load, and `install.sh` on Debian by hand.)*
+    model), the signal under load, and `install.sh` on Debian by hand.)* `@claude 2026-12-19` (typryx#55): the proxy exports its counters at `/metrics` on `0.0.0.0:4331` of the same network (`TYPRYX_PROXY_METRICS_ADDR`, no published port), the installer reads them from the network and checks they are not reachable from the planes' network. (gate: `scripts/typed-risk-signal.sh`, two teeth cases `typed-risk-signal: ...`.)
 
 23. **Every stream file on the bus is one heraldyx and idryx accept for its
     writer's source.** `@claude 2026-10-04`, from the estate audit's launcher

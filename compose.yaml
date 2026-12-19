@@ -1291,6 +1291,10 @@ services:
       # than a model on a CPU (about 2100 ms), so at the default most real
       # asks would be dropped as late and the signal would almost never appear.
       TYPRYX_PROXY_ASK_TIMEOUT_MS: ${TYPED_RISK_ASK_TIMEOUT_MS:-3000}
+      # The proxy's own counters at /metrics (typryx v0.7.0): decisions, those that went to wardryx without a
+      # signal by reason (unanswered:timeout among them) and the ask timeout. On the `risk-signal` network only,
+      # like 4330, and no port is published: a scraper joins that network on purpose or reads it with `docker exec`.
+      TYPRYX_PROXY_METRICS_ADDR: 0.0.0.0:4331
       # The backend config the typed plane already passes, identical to the
       # typryx service above and for the same reasons (empty reads as unset).
       TYPRYX_BACKEND: ${TYPRYX_BACKEND:-stub}

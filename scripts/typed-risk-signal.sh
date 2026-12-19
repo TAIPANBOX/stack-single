@@ -414,6 +414,7 @@ assert e.get('TYPRYX_ALLOW_OPEN_BIND') == '1', 'the proxy does not say it runs o
 assert not e.get('TYPRYX_KEYS'), 'the proxy has TYPRYX_KEYS, which would demand a header the broker cannot send'
 assert e.get('TYPRYX_PROXY_UPSTREAM') == 'http://wardryx:8090', 'the proxy upstream is ' + repr(e.get('TYPRYX_PROXY_UPSTREAM'))
 assert e.get('TYPRYX_PROXY_ADDR', '').endswith(':4330'), 'the proxy address is ' + repr(e.get('TYPRYX_PROXY_ADDR'))
+assert e.get('TYPRYX_PROXY_METRICS_ADDR') == '0.0.0.0:4331', 'the proxy does not export its counters (TYPRYX_PROXY_METRICS_ADDR is ' + repr(e.get('TYPRYX_PROXY_METRICS_ADDR')) + '), so a timeout would only be felt as a missing signal'
 assert not e.get('TYPRYX_EVENTS') and not e.get('TYPRYX_LEDGER_DIR') and not e.get('TYPRYX_TRAINING_DIR'), 'the proxy names a journal, ledger or training log: a second appender on typryx\'s files, and a bus file name the source rule would refuse'
 assert p.get('read_only') is True, 'the proxy root filesystem is writable'
 b = svc['tokenfuse-mcp-broker']['environment']
@@ -458,6 +459,12 @@ TYPED_RISK_WARDRYX_URL='http://typryx-wardryx-proxy:4330'
 EOF
   rm -rf "$cdir"
 fi
+
+# The proxy's counters are read by the installer's checks, on the proxy's own network only (typryx#55).
+grep -q 'check "typed risk signal: the proxy exports its counters" \\' install.sh \
+  || fail "install.sh does not check that the proxy exports its counters"
+grep -q "check \"typed risk signal: the proxy's counters are NOT reachable from the planes' network\" \\\\" install.sh \
+  || fail "install.sh does not check that the proxy's counters stay off the planes' network"
 
 if [ "$problems" -gt 0 ]; then
   echo
