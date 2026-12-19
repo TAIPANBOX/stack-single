@@ -211,6 +211,83 @@ out="$(run "$d")"
 grep -q 'target: "agent://acme.example/\*"' "$d/policy.yaml" || fail "D3: the target did not survive a re-run"
 [ "$(grep -c '^- name: slo-burn-hold$' "$d/policy.yaml" || true)" = 1 ] || fail "D3: a re-run wrote a second rule"
 
+# D3b. a list of globs is one rule per glob (wardryx takes one target a rule), each with the same signal
+# body, the first keeping the name a single glob has always had. A re-run, with or without the variable,
+# moves nothing, and a shorter list takes the extra rule away.
+d="$(box)"
+LIST='agent://a.example/slo/*,agent://a.example/lab/hermes-*'
+out="$(run "$d" SLO_HOLD_TARGET="$LIST")"
+[ "$(rc_of "$out")" = 0 ] || fail "D3b: a list of two globs was refused: $out"
+[ "$(grep -c '^- name: slo-burn-hold' "$d/policy.yaml" || true)" = 2 ] || fail "D3b: two globs did not write two rules"
+grep -q '^- name: slo-burn-hold$' "$d/policy.yaml" || fail "D3b: the first rule lost the name a single glob has"
+grep -q '^- name: slo-burn-hold-2$' "$d/policy.yaml" || fail "D3b: the second rule is not slo-burn-hold-2"
+grep -q 'target: "agent://a.example/slo/\*"' "$d/policy.yaml" || fail "D3b: the first glob is not a target"
+grep -q 'target: "agent://a.example/lab/hermes-\*"' "$d/policy.yaml" || fail "D3b: the second glob is not a target"
+[ "$(grep -c '^    name: slo_burn$' "$d/policy.yaml" || true)" = 2 ] || fail "D3b: a rule reads no slo_burn signal"
+[ "$(grep -c 'values: \[exhausted, fast_burn\]' "$d/policy.yaml" || true)" = 2 ] || fail "D3b: a rule does not hold on exhausted and fast_burn"
+[ "$(grep -c 'min_probability: 1$' "$d/policy.yaml" || true)" = 2 ] || fail "D3b: a rule names no probability"
+grep -q 'when_absent' "$d/policy.yaml" && fail "D3b: a rule sets when_absent"
+head -n "$(wc -l <"$starter_file")" "$d/policy.yaml" | cmp -s - "$starter_file" || fail "D3b: the operator's lines changed"
+[ "$(envval "$d" SLO_HOLD_TARGET)" = "$LIST" ] || fail "D3b: .env does not keep the list"
+before="$(cat "$d/policy.yaml")"
+out="$(run "$d" SLO_HOLD_TARGET="$LIST")"
+grep -q 'changed=0' <<<"$out" || fail "D3b: the same list on a re-run changed policy.yaml: $out"
+out="$(run "$d")"
+grep -q 'changed=0' <<<"$out" || fail "D3b: a re-run without the variable changed policy.yaml: $out"
+[ "$before" = "$(cat "$d/policy.yaml")" ] || fail "D3b: a re-run moved the rules"
+[ "$(envval "$d" SLO_HOLD_TARGET)" = "$LIST" ] || fail "D3b: a re-run lost the saved list"
+out="$(run "$d" SLO_HOLD_TARGET='agent://a.example/slo/*')"
+grep -q 'changed=1' <<<"$out" || fail "D3b: a shorter list did not change policy.yaml: $out"
+grep -q 'slo-burn-hold-2' "$d/policy.yaml" && fail "D3b: a shorter list left the second rule"
+[ "$(grep -c '^- name: slo-burn-hold$' "$d/policy.yaml" || true)" = 1 ] || fail "D3b: a shorter list lost the first rule"
+# three globs
+d="$(box)"
+out="$(run "$d" SLO_HOLD_TARGET='agent://a/*,agent://b/*,agent://c/x-*')"
+grep -q '^- name: slo-burn-hold-3$' "$d/policy.yaml" || fail "D3b: three globs did not write a third rule: $out"
+
+# D3c. a bad list is refused with nothing changed: an empty entry, none beside a glob, every agent beside
+# another glob, a repeated glob, a bad entry anywhere, a space, and more entries than a box needs.
+many="$(printf 'agent://n%s/*,' {1..17})"
+for bad in 'agent://a/*,,agent://b/*' 'agent://a/*,' ',agent://a/*' 'none,agent://a/*' 'agent://a/*,none' \
+	'agent://*,agent://a/*' 'agent://a/*,agent://*' 'agent://a/*,agent://a/*' 'agent://a/*,everything' \
+	'everything,agent://a/*' 'agent://a/*,agent://b"x' 'agent://a/*, agent://b/*' "${many%,}"; do
+	d="$(box)"
+	out="$(run "$d" SLO_HOLD_TARGET="$bad")"
+	[ "$(rc_of "$out")" != 0 ] || fail "D3c: the list '$bad' was accepted"
+	cmp -s "$d/policy.yaml" "$starter_file" || fail "D3c: the refused list '$bad' changed policy.yaml"
+	grep -q '^SLO_HOLD_TARGET=' "$d/.env" && fail "D3c: the refused list '$bad' reached .env"
+	grep -qF -- "$bad" <<<"${out//$'\n'/ }" && [ ${#bad} -gt 5 ] && fail "D3c: the refusal of '$bad' echoes it"
+done
+
+# D3d. exactly 16 globs are accepted, with a sixteenth rule, and a directory called `agent:` in the working
+# directory and in the box changes nothing: a glob is a glob, never a pathname (reproduced on the first
+# draft, which split the list with an unquoted expansion and wrote a rule per file it matched).
+sixteen="$(printf 'agent://n%s/*,' {1..16})"
+d="$(box)"
+out="$(run "$d" SLO_HOLD_TARGET="${sixteen%,}")"
+[ "$(rc_of "$out")" = 0 ] || fail "D3d: sixteen globs were refused: $out"
+grep -q '^- name: slo-burn-hold-16$' "$d/policy.yaml" || fail "D3d: sixteen globs did not write a sixteenth rule"
+[ "$(grep -c '^- name: slo-burn-hold' "$d/policy.yaml" || true)" = 16 ] || fail "D3d: sixteen globs did not write sixteen rules"
+for sh in 1 2; do
+	d="$(box)"
+	mkdir -p "$d/agent:/acme.example"
+	touch "$d/agent:/acme.example/other" "$d/agent:/acme.example/planted"
+	if [ "$sh" = 1 ]; then want='agent://acme.example/*'; else want='agent://acme.example/*,agent://b.example/*'; fi
+	out="$(run "$d" SLO_HOLD_TARGET="$want")"
+	[ "$(rc_of "$out")" = 0 ] || fail "D3d: the glob with a planted directory was refused: $out"
+	grep -q 'target: "agent://acme.example/other"' "$d/policy.yaml" && fail "D3d: a glob was expanded as a pathname"
+	grep -q 'target: "agent://acme.example/\*"' "$d/policy.yaml" || fail "D3d: the glob did not stay a glob"
+	[ "$(grep -c '^- name: slo-burn-hold' "$d/policy.yaml" || true)" = "$sh" ] || fail "D3d: $sh glob(s) did not write $sh rule(s) beside a planted directory"
+done
+
+# D3e. a list in another order is another policy, and says so: it is rewritten once and then stays.
+d="$(box)"
+run "$d" SLO_HOLD_TARGET='agent://a/*,agent://b/*' >/dev/null
+out="$(run "$d" SLO_HOLD_TARGET='agent://b/*,agent://a/*')"
+grep -q 'changed=1' <<<"$out" || fail "D3e: a list in another order did not rewrite policy.yaml: $out"
+out="$(run "$d")"
+grep -q 'changed=0' <<<"$out" || fail "D3e: the reordered list moved again on a re-run: $out"
+
 # D4. none: measured and recorded, and nobody held.
 d="$(box)"
 out="$(run "$d" SLO_HOLD_TARGET=none)"

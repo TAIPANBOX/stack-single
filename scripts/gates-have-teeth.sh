@@ -309,7 +309,7 @@ open("compose.yaml", "w").write(s[:j] + "for door in gateway; do" + s[j + len("f
 	"the Anthropic door alone"
 run_case "slo-signal-is-wired: the rule holds on a broken file" fail \
 	'./scripts/slo-signal-is-wired.sh' \
-	"$(py 'edit("install.sh", "    \x27    min_probability: 1\x27 \\\n", "    \x27    min_probability: 1\x27 \\\n    \x27    when_absent: hold\x27 \\\n")')" \
+	"$(py 'edit("install.sh", "      \x27    min_probability: 1\x27\n  done\n", "      \x27    min_probability: 1\x27 \\\n      \x27    when_absent: hold\x27\n  done\n")')" \
 	"a broken file would then hold every tool call"
 run_case "slo-signal-is-wired: the flag off leaves wardryx reading" fail \
 	'./scripts/slo-signal-is-wired.sh' \
@@ -317,8 +317,28 @@ run_case "slo-signal-is-wired: the flag off leaves wardryx reading" fail \
 	"with the flag off wardryx still reads the file"
 run_case "slo-signal-is-wired: a target is written into YAML unchecked" fail \
 	'./scripts/slo-signal-is-wired.sh' \
-	"$(py 'edit("install.sh", "    agent://*[!A-Za-z0-9._~:/*-]*) die \"SLO_HOLD_TARGET must be an agent glob such as agent://acme.example/* or none. Nothing was installed.\" ;;\n", "")')" \
+	"$(py 'edit("install.sh", "      agent://*[!A-Za-z0-9._~:/*-]*) die \"$msg\" ;;\n", "")')" \
 	"was accepted"
+run_case "slo-signal-is-wired: a repeated glob is accepted in the list" fail \
+	'./scripts/slo-signal-is-wired.sh' \
+	"$(py 'edit("install.sh", "    case \"$seen\" in *\",$entry,\"*) die \"$msg\" ;; esac\n", "")')" \
+	"was accepted"
+run_case "slo-signal-is-wired: every agent beside another glob is accepted" fail \
+	'./scripts/slo-signal-is-wired.sh' \
+	"$(py 'edit("install.sh", "    case \"$seen\" in *,agent://\\*,*) die \"$msg\" ;; esac\n", "    :\n")')" \
+	"was accepted"
+run_case "slo-signal-is-wired: a glob is split by an unquoted expansion" fail \
+	'./scripts/slo-signal-is-wired.sh' \
+	"$(py 'edit("install.sh", "  for entry in \"${entries[@]}\"; do\n    n=$((n + 1))", "  for entry in $SLO_HOLD_RULE_TARGET; do\n    n=$((n + 1))")')" \
+	"expanded as a pathname"
+run_case "slo-signal-is-wired: the list ceiling moves" fail \
+	'./scripts/slo-signal-is-wired.sh' \
+	"$(py 'edit("install.sh", "[ \"$n\" -le 16 ] || die \"$msg\"", "[ \"$n\" -le 15 ] || die \"$msg\"")')" \
+	"sixteen globs were refused"
+run_case "slo-signal-is-wired: a list writes only its first glob" fail \
+	'./scripts/slo-signal-is-wired.sh' \
+	"$(py 'edit("install.sh", "    [ \"$n\" -eq 1 ] || name=\"slo-burn-hold-$n\"\n", "    [ \"$n\" -eq 1 ] || continue\n")')" \
+	"did not write two rules"
 run_case "slo-signal-is-wired: the risk block moves on every run" fail \
 	'./scripts/slo-signal-is-wired.sh' \
 	"$(py 'edit("install.sh", "  if [ \"$TYPED_RISK_ON\" = 1 ] && [ \"$(sed -n \x27/^# typed-risk-hold: begin/,/^# typed-risk-hold: end/p\x27 policy.yaml)\" = \"$(typed_risk_policy_block)\" ]; then return 0; fi\n", "")')" \

@@ -1093,6 +1093,60 @@ jobs:
   # the box as it was. The tree of this commit is served from the runner as a release with no bundle, then with
   # a bundle that is not one, and install.sh is piped into bash the way the README says. The positive path needs
   # a tarball signed by release.yml on a tag, which a pull request cannot make; it is proven after a release.
+  # CLAUDE.md invariant 66 (stack-single#231): SLO_HOLD_TARGET as a list of globs. The installer's own slo block
+  # writes policy.yaml for two globs, and the pinned wardryx image, serving that file, holds an agent whose
+  # error budget is spent when it sits under either glob and does not hold one outside both. The budget
+  # event is a one-line verdryx file (the first line of a chain needs no prev_hash), one burning agent a run.
+  slo-list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: two globs are two rules, and wardryx holds under either and under no other
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/slo-list"; mkdir -p "$work"; chmod 0755 "$work"
+          printf 'SENTINEL=1\n' >"$work/.env"; : >"$work/policy.yaml"
+          sed -n '/^# slo-signal: begin$/,/^# slo-signal: end$/p' install.sh >"$work/block.sh"
+          test -s "$work/block.sh"
+          ( cd "$work" && env -i PATH="$PATH" STACK_DIR="$work" SLO_HOLD_TARGET='agent://ci.example/slo/*,agent://ci.example/lab/hermes-*' bash -c '
+              set -euo pipefail
+              note() { :; }; die() { echo "die: $*"; exit 1; }
+              typed_set_env() { { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$STACK_DIR/.env.t"; printf "%s=\x27%s\x27\n" "$1" "$2" >>"$STACK_DIR/.env.t"; cat "$STACK_DIR/.env.t" >"$STACK_DIR/.env"; rm -f "$STACK_DIR/.env.t"; }
+              . ./block.sh; slo_resolve; slo_apply; slo_policy_apply' )
+          cat "$work/policy.yaml"
+          [ "$(grep -c '^- name: slo-burn-hold' "$work/policy.yaml")" = 2 ] || { echo "::error::two globs did not write two rules"; exit 1; }
+          image="$(awk '/^  wardryx:/{f=1} f&&/image:/{print;exit}' compose.yaml | sed 's/.*:-//;s/}$//')"
+          echo "wardryx image: $image"
+          sudo docker pull "$image" >/dev/null
+          key="ci$(openssl rand -hex 16)"
+          probe() { # BURNING ASKED WANT
+            local port=$((18090 + RANDOM % 500)) name="wx-$RANDOM" dec ready
+            python3 - "$1" "$work/verdryx.ndjson" <<'PY2'
+          import datetime, json, sys
+          ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+          e = {"schema": "taipanbox.dev/agent-event/v0.2", "ts": ts, "source": "verdryx", "type": "slo_burn", "severity": "high",
+               "agent_id": sys.argv[1], "data": {"sli": "task_success", "target": 0.95, "observed": 0.8, "events": 100, "window": "28d",
+               "budget_remaining": -3.0, "burn_rate": 14.4, "trigger": "exhausted", "identity_field": "agent_id"}}
+          open(sys.argv[2], "w").write(json.dumps(e) + "\n")
+          PY2
+            chmod 0644 "$work/verdryx.ndjson" "$work/policy.yaml"
+            sudo docker run -d --name "$name" -p "127.0.0.1:$port:8090" -v "$work:/d:ro" \
+              -e "WARDRYX_KEYS=$key:ci:pep" -e WARDRYX_SIGNAL_EVENTS=/d/verdryx.ndjson \
+              "$image" serve -addr 0.0.0.0:8090 -policy /d/policy.yaml >/dev/null
+            for _ in $(seq 1 30); do ready="$(curl -fs "http://127.0.0.1:$port/readyz" 2>/dev/null || true)"; grep -Eq '"signal_events": *"ok"' <<<"$ready" && break; sleep 1; done
+            if ! grep -Eq '"signal_events": *"ok"' <<<"$ready"; then sudo docker logs "$name"; echo "::error::wardryx does not believe the budget file"; exit 1; fi
+            dec="$(curl -fs -X POST "http://127.0.0.1:$port/v1/decide" -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+              -d "{\"agent_id\":\"$2\",\"run_id\":\"r1\",\"model\":\"m\"}")"
+            sudo docker rm -f "$name" >/dev/null
+            echo "burning $1, asking $2: $dec"
+            if ! grep -Eq "\"decision\": *\"$3\"" <<<"$dec"; then echo "::error::agent $2 (budget spent for $1) was not $3"; exit 1; fi
+          }
+          probe agent://ci.example/slo/canary-1 agent://ci.example/slo/canary-1 hold
+          probe agent://ci.example/lab/hermes-7 agent://ci.example/lab/hermes-7 hold
+          probe agent://ci.example/prod/worker agent://ci.example/prod/worker allow
+          probe agent://ci.example/slo/canary-1 agent://ci.example/lab/hermes-7 allow
+
   piped:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
