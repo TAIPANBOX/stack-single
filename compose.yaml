@@ -1352,7 +1352,7 @@ services:
     pids_limit: 256
     mem_limit: 256m
     profiles: ["delegation"]
-    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.0@sha256:55fe2bd77766b5e85d522802144772757913fd779ac60ffbb3e64243eca1b292}
+    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.1@sha256:676219b7f0b448b24df7c57fee46bc2113e518d8f30474ae0542bff0139a550c}
     # Not on guests: a declared container of another project gets its tokens
     # through guest-door, and never needs core for it (invariant 77).
     networks:
@@ -1465,7 +1465,7 @@ services:
     pids_limit: 64
     mem_limit: 128m
     profiles: ["peer-sync"]
-    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.0@sha256:55fe2bd77766b5e85d522802144772757913fd779ac60ffbb3e64243eca1b292}
+    image: ${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.1@sha256:676219b7f0b448b24df7c57fee46bc2113e518d8f30474ae0542bff0139a550c}
     user: "20003:10001"
     networks:
       - edge
