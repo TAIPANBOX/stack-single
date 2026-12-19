@@ -309,7 +309,7 @@ open("compose.yaml", "w").write(s[:j] + "for door in gateway; do" + s[j + len("f
 	"the Anthropic door alone"
 run_case "slo-signal-is-wired: the rule holds on a broken file" fail \
 	'./scripts/slo-signal-is-wired.sh' \
-	"$(py 'edit("install.sh", "    \x27    min_probability: 1\x27 \\\n", "    \x27    min_probability: 1\x27 \\\n    \x27    when_absent: hold\x27 \\\n")')" \
+	"$(py 'edit("install.sh", "      \x27    min_probability: 1\x27\n  done\n", "      \x27    min_probability: 1\x27 \\\n      \x27    when_absent: hold\x27\n  done\n")')" \
 	"a broken file would then hold every tool call"
 run_case "slo-signal-is-wired: the flag off leaves wardryx reading" fail \
 	'./scripts/slo-signal-is-wired.sh' \
