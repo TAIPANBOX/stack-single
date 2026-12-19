@@ -1515,7 +1515,7 @@ What is wired now, and what is not:
   has written some. heraldyx 0.10.0 can check checkpoints against the key statements
   custody publishes, and that gate stays off here for the same reason: there is nothing
   for it to check yet.
-- **the witness's findings are mailed** by heraldyx (pin `v0.10.0`; v0.8.0 is the first release
+- **the witness's findings are mailed** by heraldyx (pin `v0.10.1`; v0.8.0 is the first release
   that renders the keyryx source), at `ALERT_MIN_SEVERITY`, `high` by default; the
   medium ones go in the digest. heraldyx reads them through a read-only mount.
 - **the console shows them** as incidents: the console reads `GENARYX_EVENTS_EXTRA`,
@@ -1523,7 +1523,7 @@ What is wired now, and what is not:
 
 ### Rotating and revoking a Keyryx key
 
-keyryx (pin `v0.2.1`) rotates and revokes only on its admin socket, inside custody's data
+keyryx (pin `v0.2.2`) rotates and revokes only on its admin socket, inside custody's data
 directory, for root and custody's own uid. There is no network admin key: keyryx refuses to
 start if `KEYRYX_ADMIN_KEYS` holds anything, and this launcher never sets it (CLAUDE.md
 invariant 86). On the box:
@@ -1766,7 +1766,7 @@ the broker admits is not a key the gateway holds. The setting is a literal in `c
 `WITH_TYPED=1`; it never prints a key's value.
 
 **Measured end to end** (typryx v0.2.0, tokenfuse
-v1.1.1; this launcher pins typryx v0.7.1 now), live on Docker Desktop on 2026-09-26: an `ask` whose typryx key
+v1.1.1; this launcher pins typryx v0.7.2 now), live on Docker Desktop on 2026-09-26: an `ask` whose typryx key
 travelled only as `{{secret:typryx_key}}` through the broker was answered,
 typryx wrote its `typed_answer` to the shared bus under the key's agent with
 the caller's `run_id`, the broker wrote its own `tool_call`, a wrong key was
@@ -1993,7 +1993,7 @@ post, never what Jev said.
 
 **The opt-in training log.** `@decided 2026-09-30`: typryx can keep a local
 training log, off by default. typryx v0.3.0 is the first release that has it and
-this launcher pins typryx v0.7.1, so it is there. Switch it on with `TYPED_TRAINING=1` next to any typed mode
+this launcher pins typryx v0.7.2, so it is there. Switch it on with `TYPED_TRAINING=1` next to any typed mode
 (`WITH_TYPED=1`, `TYPED_MODE=jev` or `TYPED_MODE=own-model`):
 
 ```bash
@@ -2500,7 +2500,7 @@ cd /opt/agent-stack
 docker compose --profile finops up -d costcrew
 ```
 
-That pulls one image, `ghcr.io/taipanbox/costcrew:v0.12.0`, and starts it beside
+That pulls one image, `ghcr.io/taipanbox/costcrew:v0.12.1`, and starts it beside
 a small one-shot that prepares its volume. It is the FinOps console: cloud and
 AI spend, a crew of agents that triages it, and a person who reviews what the
 crew wrote.
@@ -2591,7 +2591,7 @@ then turn cadence on there. Each step is yours. A box given its own client keys 
 carries the crew's key there as a `<secret>:costcrew` line, and the installer puts that id on
 the gateway's static list.
 
-**Moving to a newer console.** The pin is `ghcr.io/taipanbox/costcrew:v0.12.0`.
+**Moving to a newer console.** The pin is `ghcr.io/taipanbox/costcrew:v0.12.1`.
 On a box that already ran an earlier pin, the same `up -d costcrew` picks it
 up. From v0.8.0 every analyst's id is `agent://<host>/costcrew/<name>`. This launcher
 binds no analyst id to a gateway key, an identity map or a policy, so nothing here
