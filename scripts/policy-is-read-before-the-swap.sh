@@ -48,7 +48,7 @@ if [ -z "$PIN" ] || [ -z "$STARTER" ]; then
 fi
 
 # ---- A. the order ----------------------------------------------------------------------
-first() { grep -n -m1 -E "$1" install.sh | cut -d: -f1; }
+first() { grep -n -m1 -E "$1" install.sh | cut -d: -f1 || true; } # no line is an answer the checks below name
 ask="$(first '^policy_file_check$')"
 [ "$(grep -c '^policy_file_check$' install.sh || true)" = 1 ] || fail "A: install.sh does not ask exactly once"
 for writer in typed_risk_policy_apply tool_hold_policy_apply slo_policy_apply; do
