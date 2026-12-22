@@ -627,7 +627,8 @@ if [ -z "$PROBE_BLOCK" ] || [ -z "$BLOCK" ]; then
   fail "K. install.sh has no '# gateway-probe:' or '# agent-tokens:' block, so the door origins were not measured against the bind"
 else
   printf '%s\n' "$PROBE_BLOCK" >"$scratch/k-probe.sh"
-  printf '%s\n' "$BLOCK" >"$scratch/k-block.sh"
+  # The .env readers the block calls are defined above stack_checks (invariant 96), so they are lifted with it.
+  { sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh; printf '%s\n' "$BLOCK"; } >"$scratch/k-block.sh"
   # Invariant 88: the doors' issuers are written from this site's vouchryx issuer, which the
   # `# vouchryx-issuer:` block resolves; lifted here too, so the doors are judged as install.sh writes them.
   sed -n '/^# vouchryx-read: begin$/,/^# vouchryx-read: end$/p; /^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh >"$scratch/k-vx.sh"

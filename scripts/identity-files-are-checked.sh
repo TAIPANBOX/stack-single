@@ -94,6 +94,8 @@ trap 'rm -rf "$scratch"' EXIT
 
 # ---- the block, and the doors it names ----------------------------------------
 BLOCK="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.sh)"
+# The .env readers the block calls are defined above stack_checks (invariant 96), so they are lifted with it.
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 block_ok=0
 if [ -z "$BLOCK" ]; then
   fail "install.sh has no '# identity-files: begin' .. '# identity-files: end' block, so this measured nothing about the installer's half"

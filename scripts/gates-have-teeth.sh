@@ -3506,6 +3506,61 @@ run_case "status-is-read-only: the drift check's reads are not reached" fail \
 	"$(py 'edit("install.sh", "when it looks.\nrunning_images\n", "when it looks.\n")')" \
 	"so the drift check was not measured here"
 
+# Every function status calls is defined before it runs (scripts/status-calls-only-what-is-defined.sh,
+# CLAUDE.md invariant 96). The first two are the fault as it shipped; the third is the same fault where
+# check() hides the message, the fourth where the stub box never goes.
+run_case "status-calls-only-what-is-defined: identity_env_get is defined after status again" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'import re
+s = open("install.sh").read()
+m = re.search(r"^identity_env_get\(\) \{.*?^\}\n", s, re.M | re.S)
+assert m, "no identity_env_get"
+open("install.sh", "w").write(s.replace(m[0], "", 1) + m[0])')" \
+	"found no such function or command: identity_env_get"
+
+run_case "status-calls-only-what-is-defined: client_key_secret is defined after status again" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'import re
+s = open("install.sh").read()
+m = re.search(r"^client_key_secret\(\) \{.*?^\}\n", s, re.M | re.S)
+assert m, "no client_key_secret"
+open("install.sh", "w").write(s.replace(m[0], "", 1) + m[0])')" \
+	"names client_key_secret"
+
+run_case "status-calls-only-what-is-defined: a check calls a function nobody defined, its message thrown away" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "check \"cloud answers inside\"", "check \"extra\" \"no_such_helper\"\ncheck \"cloud answers inside\"")')" \
+	"found no such function or command: no_such_helper"
+
+run_case "status-calls-only-what-is-defined: a branch the stub box does not take calls a later function" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "  if [ \"$TYPED_PLANE\" = jev ]; then\n    # Not asked on purpose", "  if [ \"$TYPED_PLANE\" = jev ]; then\n    typed_resolve\n    # Not asked on purpose")')" \
+	"names typed_resolve"
+
+run_case "status-calls-only-what-is-defined: status no longer judges the broker's callers" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "\n  broker_callers_status\n", "\n")')" \
+	"invariant 75 was not checked"
+
+run_case "status-calls-only-what-is-defined: status prints the secret of a key it judged" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "missing=\"$missing $id\"; continue", "missing=\"$missing $id $bk\"; continue")')" \
+	"status printed the secret"
+
+run_case "status-calls-only-what-is-defined: the status entry point is gone" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "if [ \"${1:-}\" = status ]; then status_main; fi", ":")')" \
+	"measured NOTHING"
+
+run_case "status-calls-only-what-is-defined: the list of checks has another name" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit_all("install.sh", "stack_checks", "box_checks")')" \
+	"measured NOTHING"
+
+run_case "status-calls-only-what-is-defined: a comment in the check list names a later function" pass \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "\nstack_checks() {\n", "\nstack_checks() {\n# typed_resolve is install only\n")')"
+
 # The drift check in status (scripts/status-reads-what-runs.sh, CLAUDE.md invariant 67). Each fault
 # is a way of reading green on a box that has moved, or of turning "could not read it" into a pass.
 run_case "status-reads-what-runs: the line no longer names the pin" fail \

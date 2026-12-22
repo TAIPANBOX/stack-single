@@ -62,6 +62,8 @@ trap 'rm -rf "$scratch"' EXIT
 
 GEN="$(sed -n '/^# gen: begin$/,/^# gen: end$/p' install.sh)"
 IDB="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.sh)"
+# The .env readers the block calls are defined above stack_checks (invariant 96), so they are lifted with it.
+[ -z "$IDB" ] || IDB="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$IDB"
 MINT="$(sed -n '/^# identity-mint: begin$/,/^# identity-mint: end$/p' install.sh)"
 TOK="$(sed -n '/^# agent-tokens: begin$/,/^# agent-tokens: end$/p' install.sh)"
 DRL="$(sed -n '/^# drills-broker-key: begin$/,/^# drills-broker-key: end$/p' install.sh)"
