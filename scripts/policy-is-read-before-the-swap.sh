@@ -55,6 +55,10 @@ for writer in typed_risk_policy_apply tool_hold_policy_apply slo_policy_apply; d
 	at="$(first "^$writer\$")"
 	[ -n "$at" ] && [ "$at" -lt "${ask:-0}" ] || fail "A: $writer writes policy.yaml after the question, so the file wardryx starts with is not the one it read"
 done
+keep="$(first '^policy_file_keep$')"
+[ -n "$keep" ] && [ "$keep" -lt "$(first '^typed_risk_policy_apply$')" ] || fail "A: the file is not kept before the first block that writes it, so a stopped run leaves it changed"
+user="$(sed -n '/^  wardryx:$/,/^  [a-z]/s/^    user: "\(.*\)"$/\1/p' compose.yaml)"
+[ -n "$user" ] || fail "A: compose.yaml names no user for wardryx, so the reader was NOT measured"
 for starter in '^"\$\{COMPOSE\[@\]\}" .*up -d' '^trailryx_pin_apply$' '^ +"\$\{COMPOSE\[@\]\}" .*(restart|up -d) '; do
 	at="$(first "$starter")"
 	[ -n "$at" ] || { fail "A: install.sh has no line matching $starter, so the order was NOT measured"; continue; }
@@ -93,6 +97,7 @@ out="$(asked)"
 grep -q '^went on$' <<<"$out" || fail "B1: a file wardryx reads stopped the run: $out"
 grep -q 'example/wardryx:this-run check ' "$scratch/box/log" || fail "B1: the image asked is not the one this run starts"
 grep -q -- "$scratch/box/policy.yaml:/etc/wardryx/policy.yaml:ro" "$scratch/box/log" || fail "B1: the file asked about is not the box's, read only"
+grep -q -- "--user $user " "$scratch/box/log" || fail "B1: the file is not read as the user compose runs wardryx as, so a file only that user can or cannot read is answered wrong"
 grep -q -- '--network none' "$scratch/box/log" || fail "B1: the question is asked with a network"
 
 out="$(asked ANSWER=1 SAYS='wardryx: load policy: policy: parse /etc/wardryx/policy.yaml: document 2: yaml: unmarshal errors:\n  line 7: field deny_tols not found')"
@@ -117,6 +122,31 @@ out="$(
 )"
 grep -q 'does not load the tool hold' <<<"$out" && fail "B4: a file wardryx refuses without the hold is blamed on the hold, with the advice to turn it off"
 grep -qF 'line 3' <<<"$out" || fail "B4: the stop does not say what wardryx said"
+
+# A wardryx too old for the hold, and an operator's file it does load: that one is the hold's to say.
+cat >"$scratch/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in *:/etc/wardryx/policy.yaml:ro)
+	grep -q "$REFUSE" "${a%%:*}" || exit 0
+	printf 'wardryx: load policy: %s\n' "$REFUSE" >&2
+	exit 1 ;; esac; done
+STUB
+blocks() { # REFUSE SCRIPT: the blocks run over a box with one line of the operator's
+	rm -rf "$scratch/box"
+	mkdir -p "$scratch/box"
+	printf 'mine\n' >"$scratch/box/policy.yaml"
+	env PATH="$scratch/bin:$PATH" STACK_DIR="$scratch/box" REFUSE="$1" \
+		bash -c ". '$scratch/lib.sh'; TOOL_HOLD_ON=1; policy_file_keep; $2" 2>&1 || true
+}
+out="$(blocks when_no_grant tool_hold_policy_apply)"
+grep -q 'does not load the tool hold' <<<"$out" || fail "B5: a wardryx that refuses the hold alone is not said to: $out"
+
+# A stopped run gives the file back as it was. A block left in it would read as nothing to do on the next
+# run, and wardryx would go on with the policy it started with.
+out="$(blocks mine 'tool_hold_reads() { :; }; tool_hold_policy_apply; grep -c "^# tool-hold: begin" "$STACK_DIR/policy.yaml"; policy_file_check')"
+grep -qx 1 <<<"$out" || fail "B6: the block was not written, so putting the file back was NOT measured: $out"
+[ "$(cat "$scratch/box/policy.yaml")" = mine ] || fail "B6: a stopped run leaves its own block in policy.yaml, and the next run does not restart wardryx for it"
+[ "$(ls "$scratch/box")" = policy.yaml ] || fail "B6: a stopped run leaves a file beside policy.yaml"
 
 # ---- C. the pinned image ---------------------------------------------------------------
 if ! docker info >/dev/null 2>&1; then

@@ -2333,15 +2333,47 @@ tool_hold_render() { # SOURCE DEST ON: SOURCE with the block taken out, and put 
   if [ -s "$2" ] && [ "$(tail -c 1 "$2" | od -An -c | tr -d ' ')" != '\n' ]; then printf '\n' >>"$2"; fi
   tool_hold_block >>"$2"
 }
-# Whether the wardryx this box will run loads FILE. An older one refuses the two keys at load,
-# and on a box whose doors fail closed that is every call refused, model calls too.
-tool_hold_reads() { # FILE
-  local image why
+# Whether the wardryx this run starts loads FILE: 0 it does, 1 it refuses, 2 docker could not ask it
+# (125 and up are docker's own exits, not wardryx's). POLICY_WHY is what was said, all of it: a YAML
+# fault names its line on the second one.
+policy_ask() { # FILE
+  local image rc=0
   image="$(compose_image wardryx)"
   [ -n "$image" ] || image="$TOOL_HOLD_WARDRYX_IMAGE"
+  POLICY_WHY="$(docker run --rm --network none --user 20001:10001 -v "$1:/etc/wardryx/policy.yaml:ro" "$image" check /etc /etc/wardryx/policy.yaml 2>&1 >/dev/null)" || rc=$?
+  [ "$rc" != 0 ] || return 0
+  [ "$rc" -lt 125 ] || return 2
+  return 1
+}
+# CLAUDE.md invariant 95. policy.yaml is the operator's, wardryx reads it once, at start, and the doors
+# fail closed without wardryx: a line it refuses, found after the swap, is every agent call refused. So the
+# file is read by the image this run starts while the old container still answers. On a refusal the file goes
+# back to what it was before this run's blocks: a block left changed would read as nothing to do on the next
+# run, and wardryx would not be restarted for it.
+policy_file_keep() { POLICY_BEFORE="$(cat "$STACK_DIR/policy.yaml" && printf x)" || die "could not read policy.yaml"; }
+policy_file_refused() {
+  local file="$STACK_DIR/policy.yaml"
+  if [ -n "${POLICY_BEFORE:-}" ]; then printf '%s' "${POLICY_BEFORE%x}" >"$file" || die "could not put policy.yaml back"; fi
+  printf '\n   wardryx does not load %s. It said:\n\n' "$file"
+  sed 's/^/     /' <<<"${POLICY_WHY//\/etc\/wardryx\/policy.yaml/$file}"
+  printf '\n   No container was replaced, and policy.yaml is as you left it. A wardryx that runs keeps the policy it\n'
+  printf '   started with, and will not start again on this file. Correct the line above and run again.\n'
+  die "the wardryx this run starts refuses policy.yaml, and without wardryx every agent call is refused."
+}
+policy_file_check() {
+  local rc=0
+  policy_ask "$STACK_DIR/policy.yaml" || rc=$?
+  case "$rc" in
+    0) note "policy.yaml: the wardryx this run starts loads it" ;;
+    1) policy_file_refused ;;
+    *) note "policy.yaml: wardryx could not be asked whether it loads the file, so this run goes on without knowing. docker said: ${POLICY_WHY%%$'\n'*}" ;;
+  esac
+}
+# An older wardryx refuses the hold's two keys at load.
+tool_hold_reads() { # FILE
   chmod 0644 "$1" || return 1
-  why="$(docker run --rm --network none -v "$1:/etc/wardryx/policy.yaml:ro" "$image" check /etc /etc/wardryx/policy.yaml 2>&1 >/dev/null)" && return 0
-  TOOL_HOLD_WHY="${why%%$'\n'*}"
+  policy_ask "$1" && return 0
+  TOOL_HOLD_WHY="${POLICY_WHY%%$'\n'*}"
   return 1
 }
 tool_hold_policy_apply() { # reads TOOL_HOLD_ON; sets TOOL_HOLD_POLICY_CHANGED
@@ -2359,6 +2391,13 @@ tool_hold_policy_apply() { # reads TOOL_HOLD_ON; sets TOOL_HOLD_POLICY_CHANGED
   fi
   if [ "$TOOL_HOLD_ON" = 1 ] && ! tool_hold_reads "$tmp"; then
     rm -f "$tmp"
+    # Refused without the hold as well: the fault is a line of the operator's, not the hold.
+    tool_hold_render "$file" "$tmp" 0 || die "could not read policy.yaml to manage the tool hold"
+    chmod 0644 "$tmp"
+    local rc=0
+    policy_ask "$tmp" || rc=$?
+    rm -f "$tmp"
+    [ "$rc" != 1 ] || policy_file_refused
     die "the wardryx this box runs does not load the tool hold, so policy.yaml was left as it was. It said: ${TOOL_HOLD_WHY:-nothing}. Run a wardryx of 2.6.0 or later, or set TOOL_HOLD=0."
   fi
   { chmod 0644 "$tmp" && mv -f "$tmp" "$file"; } || die "could not write policy.yaml with the tool hold"
@@ -7683,11 +7722,13 @@ if [ ! -f policy.yaml ]; then
 EOF
   note "wrote policy.yaml"
 fi
+policy_file_keep
 typed_risk_policy_apply
 # Between the two: the budget block is taken out and put back last, so it stays last and the
 # tool hold, which leaves itself alone when it says the right thing, does not move.
 tool_hold_policy_apply
 slo_policy_apply
+policy_file_check
 mkdir -p environments
 if [ ! -f environments/single.json ]; then
   cat > environments/single.json <<'EOF'

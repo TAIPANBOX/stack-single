@@ -1055,12 +1055,14 @@ jobs:
           running() { sudo docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.State.Running}} {{.RestartCount}}' agent-stack-wardryx-1 agent-stack-tokenfuse-gateway-1; }
           running >"$RUNNER_TEMP/swap-before.txt"
           printf -- '- name: mine\n  target: "*"\n  deny_tool: [""]\n' | sudo tee -a "$file" >/dev/null
+          sudo cp "$file" "$RUNNER_TEMP/policy.broken"
           if sudo env STACK_DIR=/opt/agent-stack ./install.sh >"$RUNNER_TEMP/broken.log" 2>&1; then
             tail -30 "$RUNNER_TEMP/broken.log"; echo "::error::a policy file wardryx refuses did not stop the run"; exit 1
           fi
           tail -12 "$RUNNER_TEMP/broken.log"
           grep -q 'policy "mine": deny_tool holds only blank entries' "$RUNNER_TEMP/broken.log" || { echo "::error::the stop does not say which line of the file is wrong"; exit 1; }
           running | diff "$RUNNER_TEMP/swap-before.txt" - || { echo "::error::a stopped run touched a running container"; exit 1; }
+          sudo cmp "$file" "$RUNNER_TEMP/policy.broken" || { echo "::error::a stopped run changed policy.yaml"; exit 1; }
           sudo docker run --rm --network agent-stack_core busybox:1.36 wget -q -T5 -O /dev/null http://wardryx:8090/healthz || { echo "::error::wardryx does not answer after a stopped run"; exit 1; }
           sudo cp -p "$RUNNER_TEMP/policy.good" "$file"
 

@@ -788,6 +788,12 @@ Add it to `/opt/agent-stack/policy.yaml` beside the rule above and run
 `docker compose restart wardryx`. A decision under a list is never cached, so each
 model call reaches wardryx.
 
+**A line wardryx does not accept stops `./install.sh`, not the box.** Before it replaces any
+container, the installer has the wardryx it is about to start read `policy.yaml`. If that wardryx
+refuses the file, the run prints what it said and stops: the running wardryx goes on with the policy
+it started with, and `policy.yaml` stays as you left it. A `docker compose restart wardryx` by hand
+has no such check.
+
 ### Client keys and the identity map (on by default)
 
 The gateway answers no caller without a client key, and a key may speak only as
