@@ -2352,10 +2352,11 @@ policy_ask() { # FILE
 # run, and wardryx would not be restarted for it.
 policy_file_keep() { POLICY_BEFORE="$(cat "$STACK_DIR/policy.yaml" && printf x)" || die "could not read policy.yaml"; }
 policy_file_refused() {
-  local file="$STACK_DIR/policy.yaml"
+  local file="$STACK_DIR/policy.yaml" why
   if [ -n "${POLICY_BEFORE:-}" ]; then printf '%s' "${POLICY_BEFORE%x}" >"$file" || die "could not put policy.yaml back"; fi
   printf '\n   wardryx does not load %s. It said:\n\n' "$file"
-  sed 's/^/     /' <<<"${POLICY_WHY//\/etc\/wardryx\/policy.yaml/$file}"
+  why="${POLICY_WHY//\/etc\/wardryx\/policy.yaml/"$file"}"
+  printf '     %s\n' "${why//$'\n'/$'\n     '}"
   printf '\n   No container was replaced, and policy.yaml is as you left it. A wardryx that runs keeps the policy it\n'
   printf '   started with, and will not start again on this file. Correct the line above and run again.\n'
   die "the wardryx this run starts refuses policy.yaml, and without wardryx every agent call is refused."

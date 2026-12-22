@@ -531,7 +531,7 @@ run_case "policy-is-read-before-the-swap: a refusal is a note" fail \
 	"did not stop the run"
 run_case "policy-is-read-before-the-swap: a refusal keeps the first line alone" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "<<<\"${POLICY_WHY//", "<<<\"${POLICY_WHY%%$\x27\\n\x27*}\"; : \"${POLICY_WHY//")')" \
+	"$(py 'edit("install.sh", "  printf \x27     %s\\n\x27 \"${why//", "  why=\"${why%%$\x27\\n\x27*}\"\n  printf \x27     %s\\n\x27 \"${why//")')" \
 	"to its last line"
 run_case "policy-is-read-before-the-swap: docker's own failure stops a run" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
