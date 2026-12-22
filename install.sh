@@ -2241,7 +2241,7 @@ journal_status() {
 # TOOL_HOLD=1 in the environment is the operator's decision to turn it on over that list. It
 # is read from the environment and never from .env, like ALLOW_ROLLBACK: a line left in a
 # file must not answer for a person.
-TOOL_HOLD_WARDRYX_IMAGE="ghcr.io/taipanbox/wardryx:v2.9.0@sha256:497b015c525d641e24fcb603e739723b170cd9f0431493fbf99e3d909c380354"
+TOOL_HOLD_WARDRYX_IMAGE="ghcr.io/taipanbox/wardryx:v2.10.0@sha256:45a9f9bb49406d29c459ef136ec1a412924990edc5ec25cbf0f83caac1b9dda0"
 TOOL_HOLD_ON=1
 TOOL_HOLD_SAID=""
 NET="${NET:-agent-stack_core}"

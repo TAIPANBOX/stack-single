@@ -135,7 +135,7 @@
           "ghcr.io/taipanbox/trailryx-node:v1.8.0@sha256:e4b4306d5fb2576e3227313b9bc374f377fc7cae4ccadb966b6530dbff31e8b4",
           "ghcr.io/taipanbox/typryx:v0.7.2@sha256:fff4a5e71df601422797615179747e08c486db74aa3039c9d34821429b0b8f0f",
           "ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd",
-          "ghcr.io/taipanbox/wardryx:v2.9.0@sha256:497b015c525d641e24fcb603e739723b170cd9f0431493fbf99e3d909c380354"
+          "ghcr.io/taipanbox/wardryx:v2.10.0@sha256:45a9f9bb49406d29c459ef136ec1a412924990edc5ec25cbf0f83caac1b9dda0"
         ]
       },
       "declared": {
