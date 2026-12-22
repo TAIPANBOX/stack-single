@@ -1045,6 +1045,31 @@ jobs:
           fi
           sudo env STACK_DIR=/opt/agent-stack ./install.sh status 2>&1 | grep 'install journal:'
 
+      # CLAUDE.md invariant 95: wardryx 2.10.0 does not start on a deny_tool of blanks, and the doors fail
+      # closed without it. The run must stop before it replaces anything, and the box must not notice.
+      - name: a policy file wardryx refuses stops a run, and the running wardryx still answers
+        if: matrix.profile == 'default'
+        run: |
+          file=/opt/agent-stack/policy.yaml
+          sudo cp -p "$file" "$RUNNER_TEMP/policy.good"
+          running() { sudo docker ps -q --no-trunc --filter label=com.docker.compose.project=agent-stack | sort | xargs sudo docker inspect -f '{{.Name}} {{.Id}} {{.State.StartedAt}}'; }
+          installed() { sudo sh -c 'cd /opt/agent-stack && sha256sum identity/* keyryx/policy.json'; }
+          running >"$RUNNER_TEMP/swap-before.txt"
+          grep -q '^/agent-stack-wardryx-1 ' "$RUNNER_TEMP/swap-before.txt" || { echo "::error::wardryx does not run before this step, so it measures nothing"; exit 1; }
+          installed >"$RUNNER_TEMP/files-before.txt"
+          printf -- '- name: mine\n  target: "*"\n  deny_tool: [""]\n' | sudo tee -a "$file" >/dev/null
+          sudo cp "$file" "$RUNNER_TEMP/policy.broken"
+          if sudo env STACK_DIR=/opt/agent-stack ./install.sh >"$RUNNER_TEMP/broken.log" 2>&1; then
+            tail -30 "$RUNNER_TEMP/broken.log"; echo "::error::a policy file wardryx refuses did not stop the run"; exit 1
+          fi
+          tail -12 "$RUNNER_TEMP/broken.log"
+          grep -q 'policy "mine": deny_tool holds only blank entries' "$RUNNER_TEMP/broken.log" || { echo "::error::the stop does not say which line of the file is wrong"; exit 1; }
+          running | diff "$RUNNER_TEMP/swap-before.txt" - || { echo "::error::a stopped run touched a running container"; exit 1; }
+          installed | diff "$RUNNER_TEMP/files-before.txt" - || { echo "::error::a stopped run installed a file"; exit 1; }
+          sudo cmp "$file" "$RUNNER_TEMP/policy.broken" || { echo "::error::a stopped run changed policy.yaml"; exit 1; }
+          sudo docker run --rm --network agent-stack_core busybox:1.36 wget -q -T5 -O /dev/null http://wardryx:8090/healthz || { echo "::error::wardryx does not answer after a stopped run"; exit 1; }
+          sudo cp -p "$RUNNER_TEMP/policy.good" "$file"
+
       # CLAUDE.md invariant 92: each other agent gets a key of its own with AGENT_NAMES, bound to that agent
       # alone; dropping the name removes the key. Last on the static-only leg, where a static key answers on
       # its own, so the gateway's own answer is the proof.

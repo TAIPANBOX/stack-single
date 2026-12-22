@@ -2333,15 +2333,62 @@ tool_hold_render() { # SOURCE DEST ON: SOURCE with the block taken out, and put 
   if [ -s "$2" ] && [ "$(tail -c 1 "$2" | od -An -c | tr -d ' ')" != '\n' ]; then printf '\n' >>"$2"; fi
   tool_hold_block >>"$2"
 }
-# Whether the wardryx this box will run loads FILE. An older one refuses the two keys at load,
-# and on a box whose doors fail closed that is every call refused, model calls too.
-tool_hold_reads() { # FILE
-  local image why
+# Whether the wardryx this run starts loads FILE: 0 it does, 1 it refuses, 2 docker could not ask it
+# (125 and up are docker's own exits, not wardryx's). POLICY_WHY is what was said, all of it: a YAML
+# fault names its line on the second one.
+policy_ask() { # FILE
+  local image rc=0
   image="$(compose_image wardryx)"
   [ -n "$image" ] || image="$TOOL_HOLD_WARDRYX_IMAGE"
+  POLICY_WHY="$(docker run --rm --network none --user 20001:10001 --group-add 20001 -v "$1:/etc/wardryx/policy.yaml:ro" "$image" check /etc /etc/wardryx/policy.yaml 2>&1 >/dev/null)" || rc=$?
+  [ "$rc" != 0 ] || return 0
+  [ "$rc" -lt 125 ] || return 2
+  return 1
+}
+# CLAUDE.md invariant 95. policy.yaml is the operator's, wardryx reads it once, at start, and the doors
+# fail closed without wardryx: a line it refuses, found after the swap, is every agent call refused. So the
+# file is read by the image this run starts while the old container still answers. On a refusal the file goes
+# back to what it was before this run's blocks: a block left changed would read as nothing to do on the next
+# run, and wardryx would not be restarted for it.
+policy_file_keep() { POLICY_BEFORE="$(cat "$STACK_DIR/policy.yaml" && printf x)" || die "could not read policy.yaml"; }
+policy_file_restore() { # by its bytes, trailing newlines too; an unchanged file is not written
+  local file="$STACK_DIR/policy.yaml"
+  if [ -z "${POLICY_BEFORE:-}" ] || [ "$(cat "$file" && printf x)" = "$POLICY_BEFORE" ]; then return 0; fi
+  printf '%s' "${POLICY_BEFORE%x}" >"$file" || die "could not put policy.yaml back as it was before this run"
+}
+policy_file_refused() {
+  local file="$STACK_DIR/policy.yaml" why rc=0
+  why="${POLICY_WHY//\/etc\/wardryx\/policy.yaml/"$file"}"
+  printf '\n   The wardryx image of this run does not load %s. It said:\n\n' "$file"
+  printf '     %s\n' "${why//$'\n'/$'\n     '}"
+  policy_file_restore
+  policy_ask "$file" || rc=$?
+  printf '\n   No container was replaced, and policy.yaml is as it was before this run. Do not start the stack by hand\n'
+  printf '   (docker compose up) until a run has gone through: compose.yaml may already name the new images.\n'
+  if [ "$rc" = 0 ]; then
+    die "policy.yaml loads without the blocks this run writes into it, and not with them: this wardryx image is too old for one of them. Remove WARDRYX_IMAGE from .env if it names an older image, or turn that block's feature off."
+  fi
+  printf '   Line numbers count the blocks the installer keeps in the file. Correct the file and run again; then\n'
+  printf '   docker compose restart wardryx, which is what makes it read a line of your own.\n'
+  die "wardryx refuses policy.yaml, and without wardryx every agent call is refused, so the run stops here."
+}
+policy_file_check() {
+  local rc=0
+  policy_ask "$STACK_DIR/policy.yaml" || rc=$?
+  case "$rc" in
+    0) note "policy.yaml: the wardryx image of this run loads it" ;;
+    1) policy_file_refused ;;
+    *)
+      note "policy.yaml: wardryx could not be asked whether it loads the file, so this run goes on without knowing. docker said:"
+      printf '     %s\n' "${POLICY_WHY//$'\n'/$'\n     '}"
+      ;;
+  esac
+}
+# An older wardryx refuses the hold's two keys at load.
+tool_hold_reads() { # FILE
   chmod 0644 "$1" || return 1
-  why="$(docker run --rm --network none -v "$1:/etc/wardryx/policy.yaml:ro" "$image" check /etc /etc/wardryx/policy.yaml 2>&1 >/dev/null)" && return 0
-  TOOL_HOLD_WHY="${why%%$'\n'*}"
+  policy_ask "$1" && return 0
+  TOOL_HOLD_WHY="${POLICY_WHY%%$'\n'*}"
   return 1
 }
 tool_hold_policy_apply() { # reads TOOL_HOLD_ON; sets TOOL_HOLD_POLICY_CHANGED
@@ -2359,7 +2406,15 @@ tool_hold_policy_apply() { # reads TOOL_HOLD_ON; sets TOOL_HOLD_POLICY_CHANGED
   fi
   if [ "$TOOL_HOLD_ON" = 1 ] && ! tool_hold_reads "$tmp"; then
     rm -f "$tmp"
-    die "the wardryx this box runs does not load the tool hold, so policy.yaml was left as it was. It said: ${TOOL_HOLD_WHY:-nothing}. Run a wardryx of 2.6.0 or later, or set TOOL_HOLD=0."
+    # Refused without the hold as well: the fault is a line of the operator's, not the hold.
+    tool_hold_render "$file" "$tmp" 0 || die "could not read policy.yaml to manage the tool hold"
+    chmod 0644 "$tmp"
+    local rc=0
+    policy_ask "$tmp" || rc=$?
+    rm -f "$tmp"
+    [ "$rc" != 1 ] || policy_file_refused
+    policy_file_restore
+    die "the wardryx this box runs does not load the tool hold, so policy.yaml is as it was before this run. It said: ${TOOL_HOLD_WHY:-nothing}. Run a wardryx of 2.6.0 or later, or set TOOL_HOLD=0."
   fi
   { chmod 0644 "$tmp" && mv -f "$tmp" "$file"; } || die "could not write policy.yaml with the tool hold"
   TOOL_HOLD_POLICY_CHANGED=1
@@ -7529,80 +7584,15 @@ if [ -z "$BUILD_FROM_SOURCE" ]; then
   note "pulled $pulled published image(s); nothing was compiled"
 fi
 
-# ---- 3d. closing a retained reservation, opt-in ------------------------------
-# A retained reservation is a call the provider may have billed that the
-# gateway could not settle (tokenfuse invariant 50). A person closes one with
-# evidence: the console mints a short-lived token after a passkey assertion,
-# and the gateway verifies it. Both are keyed by ONE shared secret.
-# WITH_CLOSURE=1 mints that secret once into .env as CLOSURE_SECRET, and writes
-# the same bytes to ./closure/secret, readable by uid 10001 alone, for
-# the console, with no trailing newline: the console trims whitespace from the
-# file and the gateway reads its variable as given, so a newline on one side
-# would make every token fail. Off by default: with no CLOSURE_SECRET in .env,
-# compose hands both sides an empty value, which each reads as off. A re-run
-# keeps the secret; turning closing off is removing CLOSURE_SECRET and
-# CLOSURE_SECRET_FILE from .env. Invariant 26.
-mkdir -p closure || die "could not create ./closure"
-if [ "${WITH_CLOSURE:-}" = "1" ]; then
-  add_env_default CLOSURE_SECRET "$(gen 48)"
-  add_env_default CLOSURE_SECRET_FILE /run/closure/secret
-  closure_secret="$(sed -n 's/^CLOSURE_SECRET=//p' .env | tail -n 1)"
-  [ "${#closure_secret}" -ge 32 ] \
-    || die "CLOSURE_SECRET in .env is shorter than 32 characters; remove that line and re-run with WITH_CLOSURE=1"
-  ( umask 077; printf '%s' "$closure_secret" >closure/secret.tmp ) \
-    || die "could not write the closure secret for the console"
-  chown 10001:10001 closure/secret.tmp || die "could not hand the closure secret to the uid the console runs as"
-  chmod 0400 closure/secret.tmp || die "could not set the mode of the closure secret"
-  mv -f closure/secret.tmp closure/secret || die "could not move the closure secret into place"
-  note "closing retained reservations is on: one secret, in .env and in ./closure/secret"
-fi
-
-# ---- 3e. client keys and the identity map, read by the gateway itself ---------
-# Section 0f checked what a shell can check without a JSON parser. Here, with the
-# gateway image on the box and nothing restarted yet, that image reads the pair
-# this run will leave (section 0f says how and what is refused), and only then are
-# the keys written to .env and the map moved into ./identity. The image is the one
-# compose resolves for tokenfuse-gateway, so a BUILD_FROM_SOURCE box checks with
-# the gateway it built. awk reads to the end rather than exiting early: an early
-# exit is a SIGPIPE for compose under pipefail.
-#
-# With the OpenAI door on (section 0g), its own pair is read the same way by the
-# image compose resolves for tokenfuse-gateway-openai, and the two maps are compared
-# in the console's image, which has python3; only when every check has passed is
-# anything written, for either door.
+# ---- 3c. policy.yaml, read by the wardryx this run starts ---------------------
+# Before anything below puts a new key, map or peer file in place: a stop here is a fault in the operator's
+# own file, and a file installed by a stopped run reads as nothing to restart for on the next one.
 compose_image() { # SERVICE [compose options]: the image compose resolves for SERVICE
   local svc="$1"
   shift
   { GATEWAY_CLIENT_KEYS="${GATEWAY_CLIENT_KEYS:-not-written-before-section-3e:none}" "${COMPOSE[@]}" "$@" config 2>/dev/null || true; } \
     | awk -v want="  $svc:" '/^  [^ ]/{s=($0==want)} s&&/^    image: /&&!d{print $2; d=1}'
 }
-IDENTITY_IMAGE="$(compose_image tokenfuse-gateway)"
-DOOR_IMAGE=""
-DOOR_CHECK_IMAGE=""
-if [ "$DOOR_ON" = 1 ]; then
-  DOOR_IMAGE="$(compose_image tokenfuse-gateway-openai --profile openai-door)"
-  DOOR_CHECK_IMAGE="$(compose_image console)"
-fi
-identity_door main
-identity_check "$IDENTITY_IMAGE"
-door_identity_check "$DOOR_IMAGE" "$DOOR_CHECK_IMAGE"
-# A key the next tokenfuse refuses (CLAUDE.md invariant 92), named while the operator can still change it.
-MAP_CHECK_IMAGE="$(compose_image console)"
-identity_many_warn "$MAP_CHECK_IMAGE" "the gateway" "${IDENTITY_STAGE:+$IDENTITY_STAGE/identity.json}"
-identity_many_warn "$MAP_CHECK_IMAGE" "the OpenAI door" "${IDENTITY_openai_STAGE:+$IDENTITY_openai_STAGE/identity.json}"
-# A peer site's staged files, read by vouchryx's own image before they are put in place, then the
-# peer check over what is in place (CLAUDE.md invariant 91). A peer needs agent tokens, which turn the
-# delegation profile on; with no image resolved, a peer stops the run in vx_peer_parse_check.
-VX_PARSE_IMAGE=""
-if [ "${DELEGATION_ON:-0}" = 1 ]; then VX_PARSE_IMAGE="$(compose_image vouchryx --profile delegation)"; fi
-vx_peer_parse_check "$VX_PARSE_IMAGE"
-vx_peer_commit
-vx_peer_check
-identity_apply
-door_identity_apply
-mint_apply
-agent_static_keys_apply
-
 # typed-risk-policy: begin
 # With the typed risk signal on, a tool call that arrives with no risk signal is
 # held for a person (CLAUDE.md invariant 57). It is one rule in policy.yaml,
@@ -7655,7 +7645,6 @@ typed_risk_policy_apply() { # reads TYPED_RISK_ON; sets TYPED_RISK_POLICY_CHANGE
 }
 # typed-risk-policy: end
 
-# ---- 4. the files the services read -----------------------------------------
 if [ ! -f policy.yaml ]; then
   cat > policy.yaml <<'EOF'
 # Seeded scoped to fire-drill identities only, so a fresh box denies something
@@ -7683,11 +7672,83 @@ if [ ! -f policy.yaml ]; then
 EOF
   note "wrote policy.yaml"
 fi
+policy_file_keep
 typed_risk_policy_apply
 # Between the two: the budget block is taken out and put back last, so it stays last and the
 # tool hold, which leaves itself alone when it says the right thing, does not move.
 tool_hold_policy_apply
 slo_policy_apply
+policy_file_check
+
+# ---- 3d. closing a retained reservation, opt-in ------------------------------
+# A retained reservation is a call the provider may have billed that the
+# gateway could not settle (tokenfuse invariant 50). A person closes one with
+# evidence: the console mints a short-lived token after a passkey assertion,
+# and the gateway verifies it. Both are keyed by ONE shared secret.
+# WITH_CLOSURE=1 mints that secret once into .env as CLOSURE_SECRET, and writes
+# the same bytes to ./closure/secret, readable by uid 10001 alone, for
+# the console, with no trailing newline: the console trims whitespace from the
+# file and the gateway reads its variable as given, so a newline on one side
+# would make every token fail. Off by default: with no CLOSURE_SECRET in .env,
+# compose hands both sides an empty value, which each reads as off. A re-run
+# keeps the secret; turning closing off is removing CLOSURE_SECRET and
+# CLOSURE_SECRET_FILE from .env. Invariant 26.
+mkdir -p closure || die "could not create ./closure"
+if [ "${WITH_CLOSURE:-}" = "1" ]; then
+  add_env_default CLOSURE_SECRET "$(gen 48)"
+  add_env_default CLOSURE_SECRET_FILE /run/closure/secret
+  closure_secret="$(sed -n 's/^CLOSURE_SECRET=//p' .env | tail -n 1)"
+  [ "${#closure_secret}" -ge 32 ] \
+    || die "CLOSURE_SECRET in .env is shorter than 32 characters; remove that line and re-run with WITH_CLOSURE=1"
+  ( umask 077; printf '%s' "$closure_secret" >closure/secret.tmp ) \
+    || die "could not write the closure secret for the console"
+  chown 10001:10001 closure/secret.tmp || die "could not hand the closure secret to the uid the console runs as"
+  chmod 0400 closure/secret.tmp || die "could not set the mode of the closure secret"
+  mv -f closure/secret.tmp closure/secret || die "could not move the closure secret into place"
+  note "closing retained reservations is on: one secret, in .env and in ./closure/secret"
+fi
+
+# ---- 3e. client keys and the identity map, read by the gateway itself ---------
+# Section 0f checked what a shell can check without a JSON parser. Here, with the
+# gateway image on the box and nothing restarted yet, that image reads the pair
+# this run will leave (section 0f says how and what is refused), and only then are
+# the keys written to .env and the map moved into ./identity. The image is the one
+# compose resolves for tokenfuse-gateway, so a BUILD_FROM_SOURCE box checks with
+# the gateway it built. awk reads to the end rather than exiting early: an early
+# exit is a SIGPIPE for compose under pipefail.
+#
+# With the OpenAI door on (section 0g), its own pair is read the same way by the
+# image compose resolves for tokenfuse-gateway-openai, and the two maps are compared
+# in the console's image, which has python3; only when every check has passed is
+# anything written, for either door.
+IDENTITY_IMAGE="$(compose_image tokenfuse-gateway)"
+DOOR_IMAGE=""
+DOOR_CHECK_IMAGE=""
+if [ "$DOOR_ON" = 1 ]; then
+  DOOR_IMAGE="$(compose_image tokenfuse-gateway-openai --profile openai-door)"
+  DOOR_CHECK_IMAGE="$(compose_image console)"
+fi
+identity_door main
+identity_check "$IDENTITY_IMAGE"
+door_identity_check "$DOOR_IMAGE" "$DOOR_CHECK_IMAGE"
+# A key the next tokenfuse refuses (CLAUDE.md invariant 92), named while the operator can still change it.
+MAP_CHECK_IMAGE="$(compose_image console)"
+identity_many_warn "$MAP_CHECK_IMAGE" "the gateway" "${IDENTITY_STAGE:+$IDENTITY_STAGE/identity.json}"
+identity_many_warn "$MAP_CHECK_IMAGE" "the OpenAI door" "${IDENTITY_openai_STAGE:+$IDENTITY_openai_STAGE/identity.json}"
+# A peer site's staged files, read by vouchryx's own image before they are put in place, then the
+# peer check over what is in place (CLAUDE.md invariant 91). A peer needs agent tokens, which turn the
+# delegation profile on; with no image resolved, a peer stops the run in vx_peer_parse_check.
+VX_PARSE_IMAGE=""
+if [ "${DELEGATION_ON:-0}" = 1 ]; then VX_PARSE_IMAGE="$(compose_image vouchryx --profile delegation)"; fi
+vx_peer_parse_check "$VX_PARSE_IMAGE"
+vx_peer_commit
+vx_peer_check
+identity_apply
+door_identity_apply
+mint_apply
+agent_static_keys_apply
+
+# ---- 4. the files the services read -----------------------------------------
 mkdir -p environments
 if [ ! -f environments/single.json ]; then
   cat > environments/single.json <<'EOF'

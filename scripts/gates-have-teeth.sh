@@ -512,6 +512,71 @@ run_case "tool-hold-is-seeded: no block measured nothing" fail \
 	"$(py 'edit("install.sh", "# tool-hold: begin\n", "# tool-hold: gone\n")')" \
 	"NOT measured"
 
+# invariant 95: the wardryx a run starts reads policy.yaml before any container is replaced
+run_case "policy-is-read-before-the-swap: nothing asks" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\nslo_policy_apply\n")')" \
+	"does not ask exactly once"
+run_case "policy-is-read-before-the-swap: the question comes before the last block" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\npolicy_file_check\nslo_policy_apply\n")')" \
+	"writes policy.yaml after the question"
+run_case "policy-is-read-before-the-swap: the question comes after the swap" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\nslo_policy_apply\n"); edit("install.sh", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npolicy_file_check\n")')" \
+	"before policy.yaml is read"
+run_case "policy-is-read-before-the-swap: a refusal is a note" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "    1) policy_file_refused ;;\n", "    1) note refused ;;\n")')" \
+	"did not stop the run"
+run_case "policy-is-read-before-the-swap: a refusal keeps the first line alone" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "  printf \x27     %s\\n\x27 \"${why//", "  why=\"${why%%$\x27\\n\x27*}\"\n  printf \x27     %s\\n\x27 \"${why//")')" \
+	"to its last line"
+run_case "policy-is-read-before-the-swap: docker's own failure stops a run" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "  [ \"$rc\" -lt 125 ] || return 2\n", "")')" \
+	"could not put stopped the run"
+run_case "policy-is-read-before-the-swap: a stopped run keeps its block" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "  if [ -z \"${POLICY_BEFORE:-}\" ] || [", "  if true || [")')" \
+	"leaves its own block"
+run_case "policy-is-read-before-the-swap: the operator's line is blamed on the hold" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "    [ \"$rc\" != 1 ] || policy_file_refused\n", "")')" \
+	"blamed on the hold"
+run_case "policy-is-read-before-the-swap: the file is read as another user" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", " --user 20001:10001 --group-add 20001 -v \"$1:/etc", " --user 20001:10001 -v \"$1:/etc")')" \
+	"as the user compose runs"
+run_case "policy-is-read-before-the-swap: a comment that names the function is not a fault" pass \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "\npolicy_file_check\n", "\n# policy_file_check reads the file\npolicy_file_check\n")')"
+run_case "policy-is-read-before-the-swap: a restart comes before the question" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "\npolicy_file_keep\n", "\n\"${COMPOSE[@]}\" restart wardryx\npolicy_file_keep\n")')" \
+	"touched before policy.yaml is read"
+run_case "policy-is-read-before-the-swap: a map is installed before the question" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "\nidentity_apply\n", "\n"); edit("install.sh", "\npolicy_file_keep\n", "\nidentity_apply\npolicy_file_keep\n")')" \
+	"puts its files in place before"
+run_case "policy-is-read-before-the-swap: the file comes back without its last newlines" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "POLICY_BEFORE=\"$(cat \"$STACK_DIR/policy.yaml\" && printf x)\"", "POLICY_BEFORE=\"$(cat \"$STACK_DIR/policy.yaml\")x\"")')" \
+	"other bytes than it took"
+run_case "policy-is-read-before-the-swap: the installer's block is blamed on the operator" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "  if [ \"$rc\" = 0 ]; then\n    die \"policy.yaml loads without", "  if false; then\n    die \"policy.yaml loads without")')" \
+	"blamed on the operator"
+run_case "policy-is-read-before-the-swap: the hold's stop keeps another block" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "    [ \"$rc\" != 1 ] || policy_file_refused\n    policy_file_restore\n", "    [ \"$rc\" != 1 ] || policy_file_refused\n")')" \
+	"leaves another block"
+run_case "policy-is-read-before-the-swap: no question measured nothing" fail \
+	'./scripts/policy-is-read-before-the-swap.sh' \
+	"$(py 'edit("install.sh", "\npolicy_file_check() {\n", "\npolicy_file_gone() {\n")')" \
+	"measured NOTHING"
+
 # invariant 10: the bus has a writer, and every volume a non-root service
 # writes has an owner. Both faults were live on every install until 2026-09-13.
 run_case "bus-has-a-writer: the gateway stops exporting events" fail \
