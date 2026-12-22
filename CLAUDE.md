@@ -74,6 +74,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/openai-door.sh
 ./scripts/features-are-bound.sh
 ./scripts/status-is-read-only.sh
+./scripts/status-calls-only-what-is-defined.sh
 ./scripts/status-reads-what-runs.sh
 ./scripts/containers-carry-the-baseline.sh
 ./scripts/browser-sandbox-is-measured.sh
