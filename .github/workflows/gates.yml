@@ -79,6 +79,8 @@ jobs:
         run: ./scripts/slo-signal-is-wired.sh
       - name: a tool call nothing grants is held for a person, and an upgrade stops with the list (invariant 70)
         run: ./scripts/tool-hold-is-seeded.sh
+      - name: the wardryx a run starts reads policy.yaml before any container is replaced (invariant 95)
+        run: ./scripts/policy-is-read-before-the-swap.sh
       - name: the FinOps console is an optional add-on that leaves the core unchanged
         run: ./scripts/finops-is-opt-in.sh
       - name: closing a retained reservation is off by default, one secret for gateway and console
