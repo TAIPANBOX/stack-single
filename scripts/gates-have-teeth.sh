@@ -3547,6 +3547,27 @@ run_case "status-calls-only-what-is-defined: status prints the secret of a key i
 	"$(py 'edit("install.sh", "missing=\"$missing $id\"; continue", "missing=\"$missing $id $bk\"; continue")')" \
 	"status printed the secret"
 
+run_case "status-calls-only-what-is-defined: an agent-* command calls a later function" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "\n  tool_hold_put \"$agent\" \"$tools\" \"$sources\" \"$why\"\n", "\n  typed_resolve\n  tool_hold_put \"$agent\" \"$tools\" \"$sources\" \"$why\"\n")')" \
+	"names typed_resolve"
+
+run_case "status-calls-only-what-is-defined: a later function is spelled another way" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "\ncheck \"cloud answers inside\"", "\n[ \"$TYPED_PLANE\" != jev ] || later_one\ncheck \"cloud answers inside\"")
+open("install.sh", "a").write("function later_one\n{\n  :\n}\n")')" \
+	"names later_one"
+
+run_case "status-calls-only-what-is-defined: a broker key the gateway lacks is not counted as a failure" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "closed tool-call check\\n\x27 \"$missing\"; fail=$((fail+1)); }", "closed tool-call check\\n\x27 \"$missing\"; }")')" \
+	"the verdict does not hear them"
+
+run_case "status-calls-only-what-is-defined: the agent-* entry point is gone" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "\ncase \"${1:-}\" in agent-allow|agent-deny|agent-list) tool_hold_main", "\ncase \"${1:-}\" in agent-allow) tool_hold_main")')" \
+	"measured NOTHING about them"
+
 run_case "status-calls-only-what-is-defined: the status entry point is gone" fail \
 	'./scripts/status-calls-only-what-is-defined.sh' \
 	"$(py 'edit("install.sh", "if [ \"${1:-}\" = status ]; then status_main; fi", ":")')" \

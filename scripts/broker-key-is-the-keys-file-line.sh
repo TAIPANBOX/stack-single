@@ -74,11 +74,6 @@ VX_ISSUER='http://vouchryx:4310'
 note() { :; }
 gen() { head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c "$1"; }
 identity_entry_why() { :; }
-identity_env_get() {
-  local v=""
-  [ -f "$STACK_DIR/.env" ] && v="$(sed -n "s/^$1='\(.*\)'\$/\1/p" "$STACK_DIR/.env" | tail -1)"
-  printf '%s' "$v"
-}
 identity_env_set() {
   local f="$STACK_DIR/.env"
   touch "$f"

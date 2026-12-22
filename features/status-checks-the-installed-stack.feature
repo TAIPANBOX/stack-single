@@ -60,10 +60,11 @@ Feature: status checks an installed stack and changes nothing
   Scenario: status runs every check it names, the broker's callers among them
     Given an installed stack that requires agent tokens, with a broker key the gateway does not hold
     When the operator runs status
-    Then status finds every function it calls, names the key's id and never its secret, and ends 1
+    Then status finds every function it calls, names the key's id and never its secret, and counts it as a failed check
     # -> gates-have-teeth.sh "status-calls-only-what-is-defined: identity_env_get is defined after status again"
     # -> gates-have-teeth.sh "status-calls-only-what-is-defined: client_key_secret is defined after status again"
     # -> gates-have-teeth.sh "status-calls-only-what-is-defined: a check calls a function nobody defined, its message thrown away"
     # -> gates-have-teeth.sh "status-calls-only-what-is-defined: a branch the stub box does not take calls a later function"
     # -> gates-have-teeth.sh "status-calls-only-what-is-defined: status no longer judges the broker's callers"
     # -> gates-have-teeth.sh "status-calls-only-what-is-defined: status prints the secret of a key it judged"
+    # -> gates-have-teeth.sh "status-calls-only-what-is-defined: a broker key the gateway lacks is not counted as a failure"

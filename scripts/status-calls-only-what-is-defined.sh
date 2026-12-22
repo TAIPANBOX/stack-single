@@ -20,13 +20,18 @@
 #        A1. a box whose broker keys are the gateway's: no name is missing, and status prints the
 #            `ok` line of the callers' check, so the check ran rather than returned early;
 #        A2. a box with one key the gateway lacks, one with another secret and one off its static
-#            list: status names each id, prints no secret, and ends 1.
+#            list: status names each id, prints no secret, and counts three failed checks more
+#            than it does on A1 (the stub stack fails some checks of its own on both).
 #   B. READ. A stub box does not take every branch. So bash itself prints the functions it holds at
 #      the line where status starts (declare -f, which drops comments), and every function reachable
-#      from status_main is searched for the name of one install.sh defines only later.
+#      from status_main, or from tool_hold_main (agent-allow, agent-deny and agent-list leave at the
+#      next line), is searched for the name of one install.sh defines only later. It reads names, not
+#      calls: a message or a local that spells a later function's name fails too, and is reworded.
 #
-# It refuses to report OK when the handler records nothing, when the entry point is gone, or when
-# status_main cannot be read.
+# Not covered: a variable set only later, and a function name built at run time.
+#
+# It refuses to report OK when the handler records nothing, when an entry point is gone, or when
+# the functions status starts from cannot be read.
 #
 # (teeth cases: scripts/gates-have-teeth.sh, "status-calls-only-what-is-defined: ...")
 set -uo pipefail
@@ -44,6 +49,12 @@ if [ ! -f install.sh ] || [ ! -f compose.yaml ]; then
 fi
 if [ "$(grep -cxF "$ENTRY" install.sh)" != 1 ]; then
   echo "FAIL: install.sh does not start status on exactly one line of its own, so this gate measured NOTHING about status."
+  exit 1
+fi
+
+# shellcheck disable=SC2016  # the line as install.sh spells it, not an expansion
+if ! grep -q '^case "\${1:-}" in agent-allow|agent-deny|agent-list) tool_hold_main "\$@" ;; esac$' install.sh; then
+  echo "FAIL: install.sh does not start the agent-* commands on a line of their own, so this gate measured NOTHING about them."
   exit 1
 fi
 
@@ -141,6 +152,9 @@ box broken 'fixture-one:agents,fixture-two:other-secret,fixture-three:off-the-li
   'fixture-four:not-held,fixture-five:other-secret,fixture-three:off-the-list' 'not-held,other-secret,off-the-list'
 run_status broken
 [ "$rc" -eq 1 ] || fail "box broken: status ended $rc over three broker keys the gateway refuses, not 1"
+failed_of() { sed -n 's/^\([0-9][0-9]*\) check(s) failed$/\1/p' "$work/$1.out"; }
+[ "$(failed_of broken)" = "$(($(failed_of sound) + 3))" ] \
+  || fail "box broken: status counts $(failed_of broken) failed check(s) and $(failed_of sound) on the sound box: the three broker keys must add three, or the verdict does not hear them"
 for want in \
   'MCP broker: admits the static key(s) not-held that the gateway does not hold' \
   'MCP broker: the gateway holds the key(s) other-secret with another secret' \
@@ -157,7 +171,9 @@ python3 - "$ENTRY" "$work/install.sh" <<'PY'
 import sys
 entry, out = sys.argv[1:3]
 text = open("install.sh").read()
-open(out, "w").write(text.replace("\n" + entry + "\n", '\nif [ "${1:-}" = status ]; then declare -f >"$DUMP"; exit 0; fi\n', 1))
+# One function at a time, each between NULs, so no line inside a body can be taken for its end.
+dump = 'for f in $(compgen -A function); do printf "%s\\0" "$f"; declare -f "$f"; printf "\\0"; done >"$DUMP"; exit 0'
+open(out, "w").write(text.replace("\n" + entry + "\n", '\nif [ "${1:-}" = status ]; then ' + dump + "; fi\n", 1))
 PY
 STACK_DIR="$work/sound" bash "$work/install.sh" status >/dev/null 2>&1
 python3 - "$DUMP" <<'PY' || problems=$((problems + 1))
@@ -165,23 +181,28 @@ import os
 import re
 import sys
 
-dump = open(sys.argv[1]).read() if os.path.exists(sys.argv[1]) else ""
-# declare -f prints a top-level function as `name () ` at column 0 and ends it with `}` at column 0.
-held = {m[1]: m[2] for m in re.finditer(r"^([A-Za-z_]\w*) \(\) *\n(.*?)^\}$", dump, re.M | re.S)}
-if "status_main" not in held or "stack_checks" not in held:
-    print("FAIL: bash holds no status_main or no stack_checks where status starts, so its functions were not read and this measured NOTHING.")
+parts = open(sys.argv[1]).read().split("\0") if os.path.exists(sys.argv[1]) else []
+held = dict(zip(parts[0::2], parts[1::2]))
+roots = ["status_main", "tool_hold_main"]
+gone = [n for n in roots + ["stack_checks"] if n not in held]
+if gone:
+    print(f"FAIL: bash holds no {' and no '.join(gone)} where status starts, so what it calls was not read and this measured NOTHING.")
+    sys.exit(1)
+# Every way bash spells a definition: name(), name (), function name.
+defs = re.compile(r"^[ \t]*(?:function[ \t]+([\w.:-]+)|([\w.:-]+)[ \t]*\(\))", re.M)
+everything = {a or b for a, b in defs.findall(open("install.sh").read())}
+odd = sorted(n for n in everything if not re.fullmatch(r"[A-Za-z_]\w*", n))
+if odd:
+    print(f"FAIL: install.sh defines {' '.join(odd)}: a name that is not a plain word cannot be followed here, so rename it")
     sys.exit(1)
 word = re.compile(r"(?<![\w$./{-])[A-Za-z_]\w*(?![\w=-])")
-via = {"status_main": None}
-queue = ["status_main"]
+queue = list(roots)
 nested = set()
 for name in queue:
-    nested |= set(re.findall(r"^\s+(?:function )?([A-Za-z_]\w*) \(\)", held[name], re.M))
+    nested |= {a or b for a, b in defs.findall(held[name].split("\n", 1)[1])}
     for w in sorted(set(word.findall(held[name]))):
-        if w in held and w not in via:
-            via[w] = name
+        if w in held and w not in queue:
             queue.append(w)
-everything = set(re.findall(r"^\s*([A-Za-z_]\w*)\(\) *[{(]", open("install.sh").read(), re.M))
 later = everything - set(held) - nested
 if not later:
     print("FAIL: install.sh defines nothing after status starts, so this measured NOTHING.")
@@ -189,9 +210,9 @@ if not later:
 bad = 0
 for name in queue:
     for w in sorted(set(word.findall(held[name])) & later):
-        print(f"FAIL: {name}, which status reaches, names {w}, and install.sh defines {w} only after status has run and exited: move the definition above stack_checks")
+        print(f"FAIL: {name}, which status or an agent-* command reaches, names {w}, and install.sh defines {w} only after they have run and exited: move the definition above stack_checks")
         bad += 1
-print(f"      read {len(queue)} functions status reaches; {len(later)} are defined after it")
+print(f"      read {len(queue)} functions status and the agent-* commands reach; {len(later)} are defined after them")
 sys.exit(1 if bad else 0)
 PY
 
@@ -199,4 +220,4 @@ if [ "$problems" -ne 0 ]; then
   printf 'status-calls-only-what-is-defined: %d problem(s)\n' "$problems"
   exit 1
 fi
-echo "OK: every function status calls is defined before it runs, and it judges the broker's callers"
+echo "OK: every function status and the agent-* commands call is defined before it runs, and it judges the broker's callers"
