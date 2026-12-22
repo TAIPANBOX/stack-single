@@ -59,6 +59,24 @@ keep="$(first '^policy_file_keep$')"
 [ -n "$keep" ] && [ "$keep" -lt "$(first '^typed_risk_policy_apply$')" ] || fail "A: the file is not kept before the first block that writes it, so a stopped run leaves it changed"
 user="$(sed -n '/^  wardryx:$/,/^  [a-z]/s/^    user: "\(.*\)"$/\1/p' compose.yaml)"
 [ -n "$user" ] || fail "A: compose.yaml names no user for wardryx, so the reader was NOT measured"
+group="$(sed -n '/^  wardryx:$/,/^    command:/s/^      - "\([0-9]*\)"$/\1/p' compose.yaml)"
+[ -n "$group" ] || fail "A: compose.yaml names no extra group for wardryx, so the reader was NOT measured"
+# A stop must also come before a file is installed that the next run would find unchanged.
+for installs in vx_peer_commit identity_apply door_identity_apply mint_apply; do
+	at="$(first "^$installs\$")"
+	[ -n "$at" ] && [ "${ask:-999999}" -lt "$at" ] || fail "A: $installs puts its files in place before policy.yaml is read, and the run after a stop does not restart anything for them"
+done
+# Every line of the main flow, and every function that drives compose, up to the question.
+early="$(awk -v ask="${ask:-0}" '
+	function drives(l) { return l ~ /(COMPOSE\[@\]|docker compose).* (up|start|stop|restart|rm|down|kill|create)( |$)/ }
+	/^[ \t]*#/ { next }
+	/^[a-z_0-9]+\(\) *\{/ { name = $1; sub(/\(.*/, "", name); infn = ($0 !~ /\}$/); if (drives($0) && $0 !~ /printf|note|die|echo/) bad[name] = 1; next }
+	infn { if (drives($0) && $0 !~ /printf|note |die |echo|check /) bad[name] = 1; if (/^\}/) infn = 0; next }
+	NR >= ask { next }
+	(drives($0) || $0 ~ /docker (start|stop|restart|kill|rm) /) && $0 !~ /printf|note |die |echo|check / { print NR ": " $0 }
+	{ calls[NR] = $1 }
+	END { for (n in calls) if (calls[n] in bad) print n ": " calls[n] }' install.sh)"
+[ -z "$early" ] || fail "A: a container is touched before policy.yaml is read: $early"
 for starter in '^"\$\{COMPOSE\[@\]\}" .*up -d' '^trailryx_pin_apply$' '^ +"\$\{COMPOSE\[@\]\}" .*(restart|up -d) '; do
 	at="$(first "$starter")"
 	[ -n "$at" ] || { fail "A: install.sh has no line matching $starter, so the order was NOT measured"; continue; }
@@ -97,7 +115,7 @@ out="$(asked)"
 grep -q '^went on$' <<<"$out" || fail "B1: a file wardryx reads stopped the run: $out"
 grep -q 'example/wardryx:this-run check ' "$scratch/box/log" || fail "B1: the image asked is not the one this run starts"
 grep -q -- "$scratch/box/policy.yaml:/etc/wardryx/policy.yaml:ro" "$scratch/box/log" || fail "B1: the file asked about is not the box's, read only"
-grep -q -- "--user $user " "$scratch/box/log" || fail "B1: the file is not read as the user compose runs wardryx as, so a file only that user can or cannot read is answered wrong"
+grep -q -- "--user $user --group-add $group " "$scratch/box/log" || fail "B1: the file is not read as the user compose runs wardryx as, so a file only that user can or cannot read is answered wrong"
 grep -q -- '--network none' "$scratch/box/log" || fail "B1: the question is asked with a network"
 
 out="$(asked ANSWER=1 SAYS='wardryx: load policy: policy: parse /etc/wardryx/policy.yaml: document 2: yaml: unmarshal errors:\n  line 7: field deny_tols not found')"
@@ -105,12 +123,18 @@ grep -q '^stopped$' <<<"$out" || fail "B2: a file wardryx refuses did not stop t
 grep -qF 'field deny_tols not found' <<<"$out" || fail "B2: the stop does not say what wardryx said, to its last line"
 grep -qF "parse $scratch/box/policy.yaml" <<<"$out" || fail "B2: the stop names a path inside the container and not the operator's file"
 grep -qi 'no container was replaced' <<<"$out" || fail "B2: the stop does not say that what was running still runs"
-[ "$(cat "$scratch/box/policy.yaml")" = mine ] || fail "B2: the stop changed the operator's file"
 
-# Docker's own failure (125 to 127) is not wardryx's answer: a run must not stop on it, or say it read the file.
-out="$(asked ANSWER=125 SAYS='docker: no such image')"
-grep -q '^went on$' <<<"$out" || fail "B3: a question docker could not put stopped the run"
-grep -q 'could not be asked' <<<"$out" || fail "B3: a question docker could not put passes with no word"
+[ "$(cksum <"$scratch/box/policy.yaml")" = "$(printf 'mine\n' | cksum)" ] || fail "B2: the stop changed the operator's file"
+for rc in 2 124; do grep -q '^stopped$' <<<"$(asked ANSWER="$rc" SAYS=no)" || fail "B2: a wardryx that exits $rc did not stop the run"; done
+grep -q '^stopped$' <<<"$(asked TOOL_HOLD_ON=0 ANSWER=1 SAYS=no)" || fail "B2: with the tool hold off nothing is asked"
+
+# Docker's own failure (125 and up) is not wardryx's answer: a run must not stop on it, or say it read the file.
+for rc in 125 137; do
+	out="$(asked ANSWER="$rc" SAYS='Unable to find image locally\ndocker: no such image')"
+	grep -q '^went on$' <<<"$out" || fail "B3: a question docker could not put stopped the run ($rc)"
+	grep -q 'could not be asked' <<<"$out" || fail "B3: a question docker could not put passes with no word ($rc)"
+	grep -q 'docker: no such image' <<<"$out" || fail "B3: the reason docker gave is not said"
+done
 
 # On a box whose hold is not in the file yet, the operator's own broken line must not be blamed on the hold.
 out="$(
@@ -131,6 +155,7 @@ for a in "$@"; do case "$a" in *:/etc/wardryx/policy.yaml:ro)
 	printf 'wardryx: load policy: %s\n' "$REFUSE" >&2
 	exit 1 ;; esac; done
 STUB
+chmod +x "$scratch/bin/docker"
 blocks() { # REFUSE SCRIPT: the blocks run over a box with one line of the operator's
 	rm -rf "$scratch/box"
 	mkdir -p "$scratch/box"
@@ -147,6 +172,22 @@ out="$(blocks mine 'tool_hold_reads() { :; }; tool_hold_policy_apply; grep -c "^
 grep -qx 1 <<<"$out" || fail "B6: the block was not written, so putting the file back was NOT measured: $out"
 [ "$(cat "$scratch/box/policy.yaml")" = mine ] || fail "B6: a stopped run leaves its own block in policy.yaml, and the next run does not restart wardryx for it"
 [ "$(ls "$scratch/box")" = policy.yaml ] || fail "B6: a stopped run leaves a file beside policy.yaml"
+for text in 'mine' 'mine\n\n\n' 'mine \\\\ & 100%%\n'; do
+	out="$(blocks mine "printf '$text' >\"\$STACK_DIR/policy.yaml\"; cp \"\$STACK_DIR/policy.yaml\" '$scratch/kept'; policy_file_keep
+		printf 'added by a block\n' >>\"\$STACK_DIR/policy.yaml\"; policy_file_check")"
+	grep -q 'as it was before this run' <<<"$out" || fail "B6: the run was not stopped, so the bytes were NOT measured: $out"
+	cmp -s "$scratch/kept" "$scratch/box/policy.yaml" || fail "B6: a stopped run gives back other bytes than it took ($text)"
+done
+
+# A block this run writes that an old image refuses is not a line the operator can correct.
+out="$(blocks 'added by a block' "printf 'added by a block\n' >>\"\$STACK_DIR/policy.yaml\"; policy_file_check")"
+grep -q 'too old for one of them' <<<"$out" || fail "B7: a block of the installer is blamed on the operator's file: $out"
+grep -q 'Correct the file' <<<"$out" && fail "B7: the operator is told to correct a line that is not in the file"
+
+# The hold's own stop gives the file back too: a block before it may have changed it.
+out="$(blocks when_no_grant 'printf "typed\n" >>"$STACK_DIR/policy.yaml"; tool_hold_policy_apply')"
+grep -q 'does not load the tool hold' <<<"$out" || fail "B8: the hold was not refused, so its stop was NOT measured: $out"
+[ "$(cksum <"$scratch/box/policy.yaml")" = "$(printf 'mine\n' | cksum)" ] || fail "B8: the hold's stop leaves another block's change in policy.yaml"
 
 # ---- C. the pinned image ---------------------------------------------------------------
 if ! docker info >/dev/null 2>&1; then
@@ -172,7 +213,7 @@ refuses() { # NAME LINES WORDS
 }
 refuses 'a deny_tool of blanks' $'- name: mine\n  target: "*"\n  deny_tool: [""]' 'deny_tool holds only blank entries'
 refuses 'a misspelled field' $'- name: mine\n  target: "*"\n  deny_tols: [rm]' 'deny_tols'
-refuses 'a line that is not YAML' $'- name: mine\n  target: "*\n' 'yaml'
+refuses 'a line that is not YAML' $'- name: mine\n  target: "*\n' 'yaml: '
 refuses 'a rule with no target' $'- name: mine\n  deny_tool: [rm]' 'target is required'
 
 if [ "$status" = 0 ]; then

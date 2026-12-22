@@ -9,6 +9,7 @@ Feature: The policy file is read before the swap
     And it prints everything wardryx said, with the path of the operator's own file
     # -> gates-have-teeth.sh "policy-is-read-before-the-swap: nothing asks"
     # -> gates-have-teeth.sh "policy-is-read-before-the-swap: the question comes after the swap"
+    # -> gates-have-teeth.sh "policy-is-read-before-the-swap: a restart comes before the question"
     # -> gates-have-teeth.sh "policy-is-read-before-the-swap: a refusal is a note"
     # -> gates-have-teeth.sh "policy-is-read-before-the-swap: a refusal keeps the first line alone"
 
@@ -24,6 +25,19 @@ Feature: The policy file is read before the swap
     When wardryx refuses the file
     Then policy.yaml is byte for byte what it was, so the next run restarts wardryx for the change
     # -> gates-have-teeth.sh "policy-is-read-before-the-swap: a stopped run keeps its block"
+    # -> gates-have-teeth.sh "policy-is-read-before-the-swap: the file comes back without its last newlines"
+    # -> gates-have-teeth.sh "policy-is-read-before-the-swap: the hold's stop keeps another block"
+
+  Scenario: A stopped run installs nothing the next one would miss
+    Given a run that also brings a new identity map
+    When wardryx refuses the policy file
+    Then the map is not in place yet, so the next run installs it and restarts the gateway
+    # -> gates-have-teeth.sh "policy-is-read-before-the-swap: a map is installed before the question"
+
+  Scenario: A block of the installer is not the operator's fault
+    Given a wardryx image too old for a block this run writes
+    Then the stop says the file loads without it, and does not ask for a correction
+    # -> gates-have-teeth.sh "policy-is-read-before-the-swap: the installer's block is blamed on the operator"
 
   Scenario: The tool hold is not blamed for the operator's line
     Given a box whose file does not carry the tool hold yet, and a line of the operator's wardryx refuses

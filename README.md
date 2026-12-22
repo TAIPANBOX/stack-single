@@ -791,8 +791,12 @@ model call reaches wardryx.
 **A line wardryx does not accept stops `./install.sh`, not the box.** Before it replaces any
 container, the installer has the wardryx it is about to start read `policy.yaml`. If that wardryx
 refuses the file, the run prints what it said and stops: the running wardryx goes on with the policy
-it started with, and `policy.yaml` stays as you left it. A `docker compose restart wardryx` by hand
-has no such check.
+it started with, and `policy.yaml` stays as you left it. A line of your own is read at the next
+`docker compose restart wardryx`, which has no such check. To ask first, from `/opt/agent-stack`:
+
+```bash
+docker run --rm --network none --user 20001:10001 --group-add 20001 -v "$PWD/policy.yaml:/etc/wardryx/policy.yaml:ro" "$(docker inspect -f '{{.Config.Image}}' agent-stack-wardryx-1)" check /etc /etc/wardryx/policy.yaml
+```
 
 ### Client keys and the identity map (on by default)
 
