@@ -286,6 +286,8 @@ PY
 # ---- B. the installer's block ----------------------------------------------------
 DBLOCK="$(sed -n '/^# openai-door: begin$/,/^# openai-door: end$/p' install.sh)"
 IBLOCK="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.sh)"
+# The .env readers the block calls are defined above stack_checks (invariant 96), so they are lifted with it.
+[ -z "$IBLOCK" ] || IBLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$IBLOCK"
 block_ok=0
 if [ -z "$DBLOCK" ]; then
   fail "install.sh has no '# openai-door: begin' .. '# openai-door: end' block, so this measured nothing about the installer's half"

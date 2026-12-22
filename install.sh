@@ -400,6 +400,30 @@ install_only() {
   "$@"
 }
 
+# env-read: begin
+# What the check of the broker's callers (broker_callers_status, CLAUDE.md invariant 75) reads .env with.
+# Defined here, before stack_checks, because `status` runs before the rest of this file is read (invariant
+# 96); the identity, mint and agent-tokens blocks below call the same two, and the gates lift this block
+# with theirs. Writes nothing.
+identity_env_get() { # NAME: what .env holds for NAME, single quotes removed
+  local v
+  [ -f "$STACK_DIR/.env" ] || return 0
+  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
+  v="${v#\'}"
+  v="${v%\'}"
+  printf '%s' "$v"
+}
+
+# SPEC ID: the secret of the entry for key id ID in a secret:key_id,... list, nothing when there is none.
+client_key_secret() {
+  local IFS=',' e
+  for e in $1; do
+    if [ "${e##*:}" = "$2" ]; then printf '%s' "${e%:*}"; return 0; fi
+  done
+  return 0
+}
+# env-read: end
+
 # vouchryx-read: begin
 # The read-only half of this site's vouchryx settings (CLAUDE.md invariants 88 and 91): the helpers
 # that read .env and judge an issuer, and the check of a peer site's settings. Defined here, before
@@ -4017,15 +4041,6 @@ identity_door() {
   done
 }
 
-identity_env_get() { # NAME: what .env holds for NAME, single quotes removed
-  local v
-  [ -f "$STACK_DIR/.env" ] || return 0
-  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
-  v="${v#\'}"
-  v="${v%\'}"
-  printf '%s' "$v"
-}
-
 identity_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted
   local tmp
   tmp="$(mktemp)" || die "could not make a temporary file to update .env"
@@ -5397,15 +5412,6 @@ broker_caller_hint() {
   else
     printf 'a keys[] entry with key_id %s and the agent ids it speaks as' "$1"
   fi
-}
-
-# SPEC ID: the secret of the entry for key id ID in a secret:key_id,... list, nothing when there is none.
-client_key_secret() {
-  local IFS=',' e
-  for e in $1; do
-    if [ "${e##*:}" = "$2" ]; then printf '%s' "${e%:*}"; return 0; fi
-  done
-  return 0
 }
 
 # ID SPEC: SPEC (a secret:key_id,... list) already holds the key id ID with the secret the broker holds for it, so the

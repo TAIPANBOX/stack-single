@@ -61,7 +61,8 @@ if [ -z "$BLOCK" ]; then
 fi
 grep -q '^agent_tokens_resolve() {' <<<"$BLOCK" \
   || { fail "the agent-tokens block has no agent_tokens_resolve, so the broker line was not measured"; exit 1; }
-printf '%s\n' "$BLOCK" >"$scratch/block.sh"
+# The .env readers the block calls are defined above stack_checks (invariant 96), so they are lifted with it.
+{ sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh; printf '%s\n' "$BLOCK"; } >"$scratch/block.sh"
 
 # The helpers the block calls that live elsewhere in install.sh, stubbed to what they do for a
 # scratch .env and a scratch stack directory. The stubs keep the real semantics that matter here:
@@ -73,11 +74,6 @@ VX_ISSUER='http://vouchryx:4310'
 note() { :; }
 gen() { head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c "$1"; }
 identity_entry_why() { :; }
-identity_env_get() {
-  local v=""
-  [ -f "$STACK_DIR/.env" ] && v="$(sed -n "s/^$1='\(.*\)'\$/\1/p" "$STACK_DIR/.env" | tail -1)"
-  printf '%s' "$v"
-}
 identity_env_set() {
   local f="$STACK_DIR/.env"
   touch "$f"
