@@ -371,11 +371,11 @@ else
   ank missing 1 'rm agent-keys/recon'
 fi
 
-# The README gives the drills' broker entry exactly as the installer writes it.
-RM="$(grep -F '"key_id": "drills-broker"' README.md)"
-[ -n "$RM" ] || fail "C. README has no keys[] entry for drills-broker, which an operator with their own map has to write"
+# The docs give the drills' broker entry exactly as the installer writes it.
+RM="$(grep -F '"key_id": "drills-broker"' docs/what-comes-up.md)"
+[ -n "$RM" ] || fail "C. docs/what-comes-up.md has no keys[] entry for drills-broker, which an operator with their own map has to write"
 for id in $DRILLS_MCP; do
-  grep -qF "\"$id\"" <<<"$RM" || fail "C. README's drills-broker entry does not name $id, so a drill the installer lets through is refused identity_mismatch at the broker on an operator's map"
+  grep -qF "\"$id\"" <<<"$RM" || fail "C. README's drills-broker entry (docs/what-comes-up.md) does not name $id, so a drill the installer lets through is refused identity_mismatch at the broker on an operator's map"
 done
 grep -qF 'mockryx.local/*"' <<<"$RM" && fail "C. README's drills-broker entry is a pattern, which the next tokenfuse refuses unless it is shared, and which lets the key speak as any agent of the drills' domain"
 

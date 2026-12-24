@@ -1155,8 +1155,8 @@ run_case "typed-data-mode: components.json keeps the old typryx pin" fail \
 
 run_case "typed-data-mode: the README names a typryx tag compose does not pin" fail \
 	'./scripts/typed-data-mode.sh' \
-	"$(py 'edit("README.md", "this launcher pins typryx v0.7.2, so it is there", "this launcher pins ghcr.io/taipanbox/typryx:v0.2.0, so it is there")')" \
-	"README.md names typryx:v0.2.0"
+	"$(py 'edit("docs/typed-answers.md", "this launcher pins typryx v0.7.2, so it is there", "this launcher pins ghcr.io/taipanbox/typryx:v0.2.0, so it is there")')" \
+	"docs/typed-answers.md names typryx:v0.2.0"
 
 # ---- run-budget-ceiling (invariant 20): tokenfuse 1.5.0's ceiling is OFF unless
 # every gateway sets it, and nothing on a box says so when it is not set.
@@ -2384,16 +2384,16 @@ run_case "typed-risk-signal: the policy block is gone" fail \
 
 run_case "typed-risk-signal: the README loses its example policy" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 's = open("README.md").read()
+	"$(py 's = open("docs/typed-answers.md").read()
 assert "hold_if_signal" in s
-open("README.md", "w").write(s.replace("hold_if_signal", "hold_if_a_signal"))')" \
+open("docs/typed-answers.md", "w").write(s.replace("hold_if_signal", "hold_if_a_signal"))')" \
 	"shows no hold_if_signal example"
 
 run_case "typed-risk-signal: the README drops when_absent from its example" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 's = open("README.md").read()
+	"$(py 's = open("docs/typed-answers.md").read()
 assert "when_absent: hold" in s
-open("README.md", "w").write(s.replace("when_absent: hold", "when_absent_gone: hold"))')" \
+open("docs/typed-answers.md", "w").write(s.replace("when_absent: hold", "when_absent_gone: hold"))')" \
 	"shows no when_absent: hold"
 
 run_case "typed-risk-signal: typryx is pinned before the proxy existed" fail \
@@ -2888,7 +2888,7 @@ run_case "typed-data-mode: a comment inside the typed block is left alone" pass 
 # moving the README's prose about the log around changes no behaviour.
 run_case "typed-data-mode: a wording change in the training paragraph is left alone" pass \
 	'./scripts/typed-data-mode.sh' \
-	"$(py 'edit("README.md", "The log has no rotation or retention", "The log has no rotation and no retention")')"
+	"$(py 'edit("docs/typed-answers.md", "The log has no rotation or retention", "The log has no rotation and no retention")')"
 
 run_case "run-budget-ceiling: the refusal is reworded" pass \
 	'./scripts/run-budget-ceiling.sh' \
@@ -3732,12 +3732,12 @@ run_case "status-reads-what-runs: a line claims more than a drift check says" fa
 
 run_case "status-reads-what-runs: the README claims more than a drift check says" fail \
 	'./scripts/status-reads-what-runs.sh' \
-	"$(py 'edit("README.md", "### The drift check\n", "### The drift check\n\nEvery image here is verified.\n")')" \
+	"$(py 'edit("docs/status-command.md", "### The drift check\n", "### The drift check\n\nEvery image here is verified.\n")')" \
 	"the README's status section claims more than a drift check can say"
 
 run_case "status-reads-what-runs: the README does not name the drift check" fail \
 	'./scripts/status-reads-what-runs.sh' \
-	"$(py 'edit_all("README.md", "drift check", "image report")')" \
+	"$(py 'edit_all("docs/status-command.md", "drift check", "image report")')" \
 	"the README's status section does not name the drift check"
 
 run_case "status-reads-what-runs: the drift check pulls an image" fail \
@@ -3941,42 +3941,42 @@ open("docs/releases/v99.0.0.md", "w").write("security: an older tree mishandles 
 
 run_case "rollback-floor: the README says the stack cannot be rolled back" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("README.md", "## Going backwards by mistake: the install journal and the rollback index\n", "## Going backwards by mistake: the install journal and the rollback index\n\nThis stack cannot be rolled back.\n")')" \
+	"$(py 'edit("docs/rollback.md", "## Going backwards by mistake: the install journal and the rollback index\n", "## Going backwards by mistake: the install journal and the rollback index\n\nThis stack cannot be rolled back.\n")')" \
 	"the README claims the stack cannot be rolled back"
 
 run_case "rollback-floor: the README stops saying it guards against mistakes" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("README.md", "**This is a guard against mistakes, not protection against an attacker.**", "**This is not protection against an attacker.**")')" \
+	"$(py 'edit("docs/rollback.md", "**This is a guard against mistakes, not protection against an attacker.**", "**This is not protection against an attacker.**")')" \
 	"it does not say this is a guard against mistakes"
 
 run_case "rollback-floor: the README stops naming the attacker" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("README.md", "**This is a guard against mistakes, not protection against an attacker.**", "**This is a guard against mistakes.**")')" \
+	"$(py 'edit("docs/rollback.md", "**This is a guard against mistakes, not protection against an attacker.**", "**This is a guard against mistakes.**")')" \
 	"it does not say this is not protection against an attacker"
 
 run_case "rollback-floor: the README stops saying the tree is not signed" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("README.md", "and the tree is not signed: whoever", "and whoever")')" \
+	"$(py 'edit("docs/rollback.md", "and the tree is not signed: whoever", "and whoever")')" \
 	"it does not say the tree is not signed"
 
 run_case "rollback-floor: the README stops saying where the check lives" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("README.md", "the\ncheck lives inside the tree it checks and", "the\ncheck is in the script and")')" \
+	"$(py 'edit("docs/rollback.md", "the\ncheck lives inside the tree it checks and", "the\ncheck is in the script and")')" \
 	"it does not say the check lives inside the tree it checks"
 
 run_case "rollback-floor: the README stops saying an older tree has no check" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("README.md", "A tree older than this change has no check at all.", "An older tree behaves differently.")')" \
+	"$(py 'edit("docs/rollback.md", "A tree older than this change has no check at all.", "An older tree behaves differently.")')" \
 	"it does not say an older tree has no check at all"
 
 run_case "rollback-floor: the README drops the image overrides" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("README.md", "- A `*_IMAGE` line in `.env`. It moves", "- An image line. It moves")')" \
+	"$(py 'edit("docs/rollback.md", "- A `*_IMAGE` line in `.env`. It moves", "- An image line. It moves")')" \
 	"it does not name .env image overrides as outside this"
 
 run_case "rollback-floor: the README drops a direct compose up" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("README.md", "- `docker compose up` run by hand, with any compose file.", "- Compose run by hand, with any compose file.")')" \
+	"$(py 'edit("docs/rollback.md", "- `docker compose up` run by hand, with any compose file.", "- Compose run by hand, with any compose file.")')" \
 	"it does not name a direct docker compose up as outside this"
 
 run_case "rollback-floor: a comment in the block is reworded" pass \
@@ -4004,7 +4004,7 @@ run_case "rollback-floor: section 1 calls nothing" fail \
 
 run_case "rollback-floor: the README section is gone" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("README.md", "## Going backwards by mistake:", "## Rollback:")')" \
+	"$(py 'edit("docs/rollback.md", "## Going backwards by mistake:", "## Rollback:")')" \
 	"measured against NOTHING"
 
 # scripts/version-is-one-number.sh. The numbers are read, not written here, so a release moves nothing below.
@@ -5799,7 +5799,7 @@ run_case "no-secret-on-argv: an evidence script passes its enrolment secret on a
 
 run_case "broker-key: the README asks for broker:<secret> again" fail \
 	'./scripts/broker-key-is-the-keys-file-line.sh' \
-	"$(py 'edit("README.md", "`<secret>:broker` line (the secret", "`broker:<secret>` line (the secret")')" \
+	"$(py 'edit("docs/what-comes-up.md", "`<secret>:broker` line (the secret", "`broker:<secret>` line (the secret")')" \
 	"still says broker:<secret>"
 
 run_case "broker-key: the installer refuses a keys file that holds its broker line" fail \
@@ -6968,7 +6968,7 @@ run_case "keyryx-custody: heraldyx is pinned below 0.10.0" fail \
 
 run_case "keyryx-custody: the README loses the admin commands" fail \
 	"$KCA" \
-	"$(py 'edit_all("README.md", "keyryx admin revoke", "keyryx revoke")')" \
+	"$(py 'edit_all("docs/keyryx.md", "keyryx admin revoke", "keyryx revoke")')" \
 	"does not name \`keyryx admin revoke\`"
 
 run_case "keyryx-custody: custody joins the bus group" fail \
@@ -7560,7 +7560,7 @@ run_case "keys-and-units: UNIT_BUDGETS is ignored by the mint" fail \
 
 run_case "keys-and-units: the README forgets who chooses the run id" fail \
 	"$KUB" \
-	"$(py 'edit("README.md", "The run id stays the caller", "The run id is the caller")')" \
+	"$(py 'edit("docs/what-comes-up.md", "The run id stays the caller", "The run id is the caller")')" \
 	"run id stays the caller"
 
 # ---- CLAUDE.md invariant 92: a key speaks for one agent ------------------------------------------
@@ -7713,7 +7713,7 @@ run_case "a-key-speaks: agent_named_keys_ok passes any file" fail \
 
 run_case "a-key-speaks: the README's drills-broker entry is a pattern again" fail \
 	"$AKG" \
-	"$(py 'edit("README.md", "\"agent://ungranted.invalid/rehearsal/no-grant\"]}", "\"agent://mockryx.local/*\"]}")')" \
+	"$(py 'edit("docs/what-comes-up.md", "\"agent://ungranted.invalid/rehearsal/no-grant\"]}", "\"agent://mockryx.local/*\"]}")')" \
 	"does not name agent://ungranted.invalid"
 
 run_case "a-key-speaks: the comment above the drills' ids is reworded (must pass)" pass \

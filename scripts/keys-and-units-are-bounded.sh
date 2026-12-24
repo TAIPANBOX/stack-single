@@ -246,9 +246,9 @@ fi
 
 # ---- D. the words ---------------------------------------------------------------------------------------
 for w in KEY_RPS KEY_BURST KEY_CONCURRENCY UNIT_BUDGETS; do
-  grep -q "$w" README.md || fail "D. README does not name $w"
+  grep -q "$w" docs/what-comes-up.md || fail "D. README (docs/what-comes-up.md) does not name $w"
 done
-grep -qi 'run id stays the caller' README.md || fail "D. README does not say the run id stays the caller's, and what bounds it"
+grep -qi 'run id stays the caller' docs/what-comes-up.md || fail "D. README (docs/what-comes-up.md) does not say the run id stays the caller's, and what bounds it"
 
 if [ "$problems" -eq 0 ]; then
   echo "OK: keys-and-units-are-bounded (invariant 93): every gateway rates each key (2, 10, 8 by default), the installer refuses a limit or budget tokenfuse would refuse without echoing it, and every minted unit carries a monthly budget"

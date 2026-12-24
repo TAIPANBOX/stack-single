@@ -330,10 +330,10 @@ else
 fi
 
 # E. the docs and the refusal text name the same form the installer reads
-if grep -q 'broker:<secret>' README.md; then
-  fail "E. README.md still says broker:<secret>, which the installer never reads (it reads <secret>:broker)"
+if grep -q 'broker:<secret>' README.md docs/*.md; then
+  fail "E. README.md or docs/ still says broker:<secret>, which the installer never reads (it reads <secret>:broker)"
 fi
-grep -q '<secret>:broker' README.md || fail "E. README.md does not name the <secret>:broker form"
+grep -q '<secret>:broker' docs/what-comes-up.md || fail "E. docs/what-comes-up.md does not name the <secret>:broker form"
 if grep -q "'broker:<secret>'" install.sh; then
   fail "E. install.sh's refusal still prints 'broker:<secret>'"
 fi

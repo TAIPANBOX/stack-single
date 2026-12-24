@@ -221,7 +221,8 @@ for m in re.finditer(r"[^\n]*: >>?\"[^\n]*", block):
 # ---- C. the install check and the README ---------------------------------------------------
 if not re.search(r'^install_only check "[^"]*another plane.s stream[^"]*" \\\n\s+"bus_writers_probe"', install, re.M):
     bad("install.sh does not run bus_writers_probe as an install check")
-readme = open("README.md").read()
+import glob
+readme = "\n".join(open(p).read() for p in ["README.md"] + sorted(glob.glob("docs/*.md")))
 if "any writer in the bus group can append to any other plane's" in readme:
     bad("the README still says any writer in the bus group can append to any other plane's file")
 

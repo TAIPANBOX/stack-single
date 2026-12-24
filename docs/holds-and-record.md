@@ -1,0 +1,123 @@
+# Holds and the record
+
+Part of the [README](../README.md) documentation. A section named here in quotes may be in another file of the [documentation table](../README.md#documentation).
+
+## An agent whose error budget is spent waits for a person
+
+On by default. Every six hours a routine (`verdryx-slo`) measures each agent's error budget over the last 28 days of traffic on both doors. When a budget is spent, wardryx puts that agent's calls to a person, and the console shows them like any other hold. A granted approval lets that one call through.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `SLO_SIGNAL` | `1` | `0` removes the routine, wardryx's reading of the file and the rule, together |
+| `SLO_HOLD_TARGET` | `agent://*` | The agents the rule holds: one glob, or a comma-separated list of up to 16 (`agent://acme.example/slo/*,agent://acme.example/lab/hermes-*`), one rule each. `none` measures and records the budget on every decision and holds nobody |
+| `ROUTINE_SLO_INTERVAL` | `21600` | Seconds between two measurements |
+| `ROUTINE_SLO_WINDOW` | `28d` | The window a budget is measured over: hours, days or weeks |
+| `WARDRYX_SIGNAL_EVENTS_MAX_AGE` | `48h` | How long an event keeps holding after its time. Keep it at least twice the interval |
+
+`SLO_SIGNAL` and `SLO_HOLD_TARGET` are saved in `.env` and survive a re-run. The rule is one block in `policy.yaml` between two marker lines that the installer alone writes, and every other line stays yours. Any hold of your own on the `slo_burn` signal goes outside the markers.
+
+A list writes one rule per glob, `slo-burn-hold`, `slo-burn-hold-2` and so on, each with the same signal and the same values, because a wardryx rule takes one target. An entry follows the single-glob rule (`agent://` and letters, digits and `. _ ~ : / * -`), and the run is refused before anything is installed, with `policy.yaml` and `.env` unchanged, for an empty entry, a space, a repeated glob, `none` beside a glob, `agent://*` beside another glob (it already covers every agent), or more than 16 entries. A single glob, `none` and an existing `.env` behave as before, and a re-run with the same list changes nothing. A list in another order is another policy: it is rewritten once and wardryx restarts. The names `slo-burn-hold`, `slo-burn-hold-2`, ... belong to the installer, so give a rule of your own outside the markers another name. A shorter list takes the extra rules away on the next run.
+
+**What spends a budget.** A run that something had to stop, and a run that cost more than three times the fleet's median. So an agent you attack on purpose spends its budget, and so does one that does far heavier work than the rest of the fleet. A rehearsal identity is an agent too. Narrow the rule with `SLO_HOLD_TARGET`, or use `none` while you learn what your fleet looks like. A hold itself spends nothing: an agent on hold can earn its budget back while it keeps working.
+
+**How it ends.** The routine writes a line while a budget is spent. wardryx lets the agent go once the newest line is older than `WARDRYX_SIGNAL_EVENTS_MAX_AGE`, so a recovered agent stays on hold for up to that long. A bad spell stops counting once the window has passed it.
+
+**What you can see.** `curl` wardryx's `/readyz` for `"signal_events": "ok"`, `"unreadable"` or `"broken"`. Every decision records the signal, whether or not it held anything, and heraldyx alerts on each `slo_burn` line. The routine shows as restarting in `docker compose ps` when it cannot measure, because a routine that cannot measure must not look like a fleet with nothing to report.
+
+**What guards the file.** It is `verdryx.ndjson` on the bus, owned by a uid nothing else runs as, in a directory no plane can write. Its hash chain says a line was not edited, and does not say who wrote it, so that ownership is the guard. A file that cannot be believed holds nobody, on purpose: this signal can only add a hold, and every other control stands without it. The file grows by a line per spent indicator per run, and wardryx stops believing it at 32 MiB; move it aside before then, and the next run starts a new chain.
+
+## An agent's tool call waits for a person until something grants the tool
+
+On by default on a new box. When an agent calls a tool through the MCP broker and nothing grants it that tool, wardryx holds the call for a person: the agent gets a refusal (`-32004`, `requires approval`, with the policy's reason) and the console shows the hold. Model calls pass as they did, and so do scopyx's questions about where a fetch may go. A rule that only restricts an agent, a `deny_tool` or a `max_steps`, does not end the hold: a restriction is not a permission.
+
+**Give an agent a tool, in one command, on the box:**
+
+```bash
+./install.sh agent-allow agent://acme.example/agents/billing lookup_invoice,send_reminder --why 'the monthly reminders'
+./install.sh agent-allow agent://acme.example/agents/billing all --why 'a rehearsal'     # every tool, with a warning
+./install.sh agent-deny  agent://acme.example/agents/billing send_reminder --why 'reminders stopped'
+./install.sh agent-list
+```
+
+Run it as root, like `status`: it reads the admin key from `.env` and sends it on standard input, never on a command line. `agent-allow` writes through `PUT /v1/policies`, so it is in force at once with no restart, it is on the record as `policy_updated`, and it survives a restart. The agent must name a trust domain, `agent://<domain>/...`, and a `*` may follow the domain. `--why` is required and goes in the policy's name beside the date. `agent-deny` takes the tool back, and the next call waits for a person again. `agent-list` shows whether the hold is on, every grant and where it lives, and, with the hold off, what the hold would stop.
+
+A grant asks for an agent token, so a holder of a static key cannot borrow a granted name: the broker reports the static key, and the call is refused. An agent that really calls with a static key takes `--static-key`, and then its id is the caller's word. On a box with `WITH_AGENT_TOKENS=0` a grant asks for nothing, and the command says so. A grant also lists `none`, the source scopyx sends when it asks about the same agent's fetch.
+
+**What a new box comes with.** One block in `policy.yaml` between two marker lines the installer alone writes. Every other line of the file stays yours.
+
+| Rule | What it is for |
+| --- | --- |
+| `tool-hold` | The floor: `target: "*"`, `when_no_grant: hold`. It lives in the file, and `PUT` refuses it, so a key cannot take it away |
+| `grant-drills` | Every tool for `agent://mockryx.local/*`, the fire drills. Their own deny rules still apply |
+| `grant-install-check` | `ask` for `agent://local.invalid/install-check`, the installer's own check, under the broker's static key |
+| `grant-operator-web` | `fetch_url` and `browse` for `agent://<trust domain>/agents/operator`. Written when the run names `WITH_EGRESS` or `WITH_BROWSER`, or a scopyx of this box runs; a box that starts egress by hand after the install gets it on its next run, or with `agent-allow` |
+
+Felyx and CostCrew get nothing: both make model calls only.
+
+**An existing box stops the upgrade and changes nothing.** Before anything on the box changes, the installer asks `wardryx replay -policy <what this run would write> -format json` about the box's own recorded decisions, grants written through `agent-allow` included. If a call of an agent outside the seeds would be held, the run stops: it prints the agent, the tool, how many calls and when last, and the commands to run. No file changes, the journal gets no line, so the rollback floor cannot move, and the image it pulled to ask is removed again. The same goes for a history that could not be asked. A box that already carries the block is not asked again.
+
+A wardryx older than 2.6.0 cannot store a grant, so the box moves first, with the hold off:
+
+```bash
+TOOL_HOLD=0 ./install.sh                # this release, no hold
+./install.sh agent-allow <agent> <tools> --why 'what it is for'
+./install.sh agent-list                 # asks again: what would still wait
+TOOL_HOLD=1 ./install.sh                # turns it on, and shows anything still on the list
+```
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `TOOL_HOLD` | `1` | `0` removes the block and its grants, and is kept in `.env`. `1` in the environment turns the hold on over whatever the question found: a line in `.env` never does that |
+
+**Going back.** `TOOL_HOLD=0 ./install.sh` first, and only then an older tree or image. A wardryx older than 2.6.0 refuses `when_no_grant` and `grant_tool` at load, and with the doors failing closed that refuses every call. The block goes with `TOOL_HOLD=0`; a `grant_tool` you wrote yourself outside the markers has to go by hand. Grants written through `agent-allow` can stay in the store: 2.5.1 reads past the key. The rollback index does not move for this: the wrong order stops loudly and refuses, and an older tree is safe once the block is out.
+
+**What a person can do about one call.** The console lists each hold with the tool and its target, not the arguments. An approval there shows a token for that one call, once, and whoever runs the agent sends it with the retry as `x-fuse-approval-token`. For anything that will come again, the answer is a grant. wardryx keeps one row per agent, run and call, and at most 20 waiting per agent (`WARDRYX_PENDING_PER_AGENT`), so an agent repeating a call does not flood the queue.
+
+**What it does not see.** A tool an agent reaches around the broker. On a box with no typed plane and no egress there is no broker, so no tool call reaches wardryx at all. An id with no `agent://` scheme is held and cannot be granted, so a person answers its calls one at a time.
+
+## The record: what this box did, sealed
+
+On by default, from the pinned trailryx-node image, with no build (CLAUDE.md invariant 51). The
+installer starts it with the rest of the stack. `WITH_RECORD=0` turns it off, and an install that
+had it running stops and removes it.
+**Signed through keyryx (CLAUDE.md invariants 62 and 63).** The seal signs each sealed root
+through this box's keyryx. Its credential, `keyryx/record-seal.key`, is minted once, read
+only by the seal, and kept across re-runs; keyryx holds only its digest. The keyryx
+witness reads the records and attests to each root, on a volume of their own,
+`keyryxattest`. The seal mounts that volume read only and nothing else of the witness's, so
+the witness's data and its key stay out of its reach. At install the seal pins the kid of keyryx's
+`trailryx-root` key set, which must hold exactly one ES384 key, and keeps the pin on every
+later run.
+
+**Rotating the record root.** The pin is not refreshed on a re-run. When keyryx's
+`trailryx-root` set holds exactly one ES384 key again, remove the `TRAILRYX_KEYRYX_KID` line
+from `.env` and re-run the installer. A set with two ES384 keys, a rotation under way, stops
+the install with its reason, on purpose.
+
+```bash
+./install.sh                    # the record plane is on
+WITH_RECORD=0 ./install.sh      # off: record-seal is stopped and removed
+```
+
+It reads every `*.ndjson` on the shared event bus, appends what is new to a
+hash-chained store of sealed segments, packs the whole ledger and verifies the
+pack before it sleeps. Daily by default, `RECORD_SEAL_INTERVAL` in seconds to
+change that.
+
+**One value you have to set, and nothing here can guess it.** Unlike the local
+sandbox, this deployment governs whatever fleet you point at it, so it does not
+know the domain your agents mint their ids under:
+
+```bash
+RECORD_TRUST_DOMAIN=your-domain.example    # in .env
+```
+
+Leave it and the seal refuses rather than pretending. `--trust-domain` takes
+one value and every id outside it is refused, so a wrong domain would seal
+nothing and report a clean run. It tells you instead, naming how many ids it
+saw and which prefix it was looking for. A partial match is fine and does not
+refuse: a box governing more than one domain is a normal thing to be.
+
+The store lives on its own volume, not on the bus. That is deliberate and it is
+gated: a record kept where its own inputs live is evidence you can delete while
+clearing space on the thing it is evidence about.

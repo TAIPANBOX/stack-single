@@ -101,9 +101,9 @@ ent="$(lineno 'agent-allow\|agent-deny\|agent-list\) tool_hold_main')"
 grep -q '^  tool_hold_status$' install.sh || fail "A: status prints no line about the hold"
 grep -q '^running_images$' install.sh || fail "A: the drift check is gone from stack_checks"
 grep -q '^  check "policy plane: wardryx loaded the tool hold"' install.sh || fail "A: no check reads what wardryx loaded, so a file that says on is believed"
-grep -q '^## .*tool call.*' README.md || fail "A: the README has no section on an agent's tool call"
+grep -q '^## .*tool call.*' docs/holds-and-record.md || fail "A: docs/holds-and-record.md has no section on an agent's tool call"
 for word in 'agent-allow' 'agent-deny' 'agent-list' 'TOOL_HOLD=0'; do
-	grep -qF "$word" README.md || fail "A: the README does not name $word"
+	grep -qF "$word" docs/holds-and-record.md || fail "A: docs/holds-and-record.md does not name $word"
 done
 CIGRANT=.github/ci-tool-grant.yaml
 if [ ! -f "$CIGRANT" ] || ! grep -q '^  target: agent://local.invalid/ci$' "$CIGRANT"; then

@@ -1142,12 +1142,15 @@ if [ "$(id -u)" != 0 ]; then
 fi
 
 # ---- the words this check has no right to -----------------------------------------
-# The section of the README that talks about status, and the scenarios that describe it.
-SECTION="$(sed -n '/^## Checking an installed box again/,/^## /p' README.md)"
+# What the docs say about status (its own file, the guests network that was part of the same
+# section, and the README's summary of it), and the scenarios that describe it.
+SECTION="$(sed -n '/^## Checking an installed box again/,/^## /p' docs/status-command.md)"
+GUESTS="$(cat docs/guests-network.md)"
+SUMMARY="$(sed -n '/^## Checking an installed box again/,/^## /p' README.md)"
 if ! grep -q 'drift check' <<<"$SECTION"; then
 	report "the README's status section does not name the drift check"
 fi
-if grep -qiE '\b(verified|attested|attestation)\b' <<<"$SECTION"; then
+if grep -qiE '\b(verified|attested|attestation)\b' <<<"$SECTION $GUESTS $SUMMARY"; then
 	report "the README's status section claims more than a drift check can say"
 fi
 if [ -f features/status-reads-what-runs.feature ] && grep -qiE '\b(verified|attested|attestation)\b' features/status-reads-what-runs.feature; then

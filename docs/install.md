@@ -1,0 +1,71 @@
+# Installing: the network, compose profiles and images
+
+Part of the [README](../README.md) documentation. A section named here in quotes may be in another file of the [documentation table](../README.md#documentation).
+
+## What the install needs from the network
+
+The installer runs as root on a Debian or Ubuntu box you own (v1.15.0 was installed on a fresh Ubuntu 26.04.1 VM on 2026-11-27: 5 min 12 s with the cosign check, 70 checks ok, 0 failed; the output is in `TAIPANBOX/stack-k8s` under `cloud/aws/evidence/aws-run-2026-11-27/`). Outbound HTTPS is
+needed to these hosts. A step that cannot reach one stops there, and the message
+names the host and what cosign or curl reported.
+
+| Host | What it is for | When |
+|---|---|---|
+| `github.com`, `release-assets.githubusercontent.com` | the pinned cosign v3.1.3 binary. github.com redirects the file to the release-assets host, so both are needed | each install and re-run, until the binary in `/opt/agent-stack/bin/cosign` matches its pinned SHA-256 |
+| `tuf-repo-cdn.sigstore.dev` | the Sigstore trust root that cosign checks each signature against | before each signature check |
+| `ghcr.io` (and the blob host it redirects to) | the image manifests, the signatures, and the pulls | as before this release |
+| `github.com`, `release-assets.githubusercontent.com` (a piped install) | the latest release's tarball and its signature bundle; with `INSTALL_FROM_MAIN=1`, main's tarball from `codeload.github.com` | once per piped install. A clone fetches none of it |
+| `api.ipify.org` | the box's public address | no longer `raw.githubusercontent.com`: a piped install reads nothing from `main` |
+
+Checked on 2026-10-19 with cosign v3.1.3: a signature check does not contact the
+Rekor transparency log or Fulcio, because the inclusion proof travels with the
+signature. Blocking either host did not stop the check. Blocking the trust root
+host or the registry did.
+
+`BUILD_FROM_SOURCE=1` builds the planes locally. It pulls no published image and
+checks no signature, so it does not fetch cosign either.
+
+## Compose profiles: what a re-run does to each one
+
+Every profile in `compose.yaml` is one of two kinds, and the installer treats each by its own rule. The
+two lists are one table in `install.sh` (`PROFILES_INSTALLED` and `PROFILES_OPERATOR`).
+
+- **Installer-managed** (`record`, `typed`, `typed-risk-signal`, `delegation`, `openai-door`, `slo-signal`): this installer
+  starts them from its own flags. A run that turns one off stops and removes its containers, by name.
+- **Operator-started** (`egress`, `egress-browser`, `finops`, `routines`, `manual`): you start them with
+  `docker compose --profile P up -d`, and the installer never removes them. A running container of one is
+  started again at this run's pinned image, so an upgrade leaves no old image behind. A stopped one stays
+  stopped. The closing report lists each one it kept, with its image.
+
+A profile in `compose.yaml` that is in neither list, or in both, is refused by the gate
+`scripts/profiles-off-are-removed.sh`, so a new profile cannot fall through either rule.
+
+## Images: pinned by digest, and ours checked before they start
+
+Every image the stack runs is pinned to the digest of the bytes it names. The
+tag stays beside it for reading. A tag can be moved by whoever controls the
+registry; a digest cannot, so a box running `wardryx:v2.7.0@sha256:91dc...` runs
+that build and nothing else.
+
+The images this project publishes (`ghcr.io/taipanbox/...`) are also signed,
+keyless, by the release workflow that built them, and carry a provenance
+attestation. Before the installer pulls one of them it checks that signature
+against the release workflows of the TAIPANBOX repositories, and the two stack-k8s image workflows, on a version tag. The installer fetches a pinned cosign release,
+checks its SHA-256 before anything can run it, and refuses to start the stack
+if one of our images does not verify. The refusal names the image and stops
+before anything is pulled further or started.
+
+What this does not do:
+
+- Third-party images (`busybox`, `postgres`) are pinned by digest but are not
+  signature-checked. Nothing here verifies who published them.
+- `BUILD_FROM_SOURCE=1` builds the planes on your own box. Nothing built that way
+  is signed or checked. It is your choice to make, and the installer says so.
+- A digest says which bytes a box runs. It does not say those bytes are safe.
+  The signature says which release workflow built them.
+- A `*_IMAGE` line in `.env` replaces a pin for that service, and a pin in
+  `compose.yaml` is then not what the box runs. `./install.sh status` shows every such
+  line as an override, beside what `compose.yaml` pins (see "The drift check").
+
+To move a pin, change the tag and its digest together in `compose.yaml` and in
+`components.json`, and in the one place `install.sh` names the same image.
+`scripts/images-are-digest-pinned.sh` refuses a pair that disagrees.
