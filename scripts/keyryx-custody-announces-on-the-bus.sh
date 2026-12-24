@@ -162,10 +162,10 @@ for path in ("compose.yaml", "install.sh"):
         if re.search(r"\bKEYRYX_ADMIN_KEYS\s*[:=]", live):
             fail("%s:%d assigns KEYRYX_ADMIN_KEYS" % (path, i))
 
-readme = open("README.md").read()
+readme = open("docs/keyryx.md").read()
 for c in ("keyryx admin rotate", "keyryx admin revoke"):
     if c not in readme:
-        fail("README.md does not name `%s`, the only way to rotate or revoke a key on this box" % c)
+        fail("docs/keyryx.md does not name `%s`, the only way to rotate or revoke a key on this box" % c)
 
 if problems:
     print("%d problem(s). See CLAUDE.md invariant 86." % len(problems))

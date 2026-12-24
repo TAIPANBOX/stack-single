@@ -69,9 +69,9 @@ grep -q 'trailryx-node:v[0-9.]*@sha256:' compose.yaml \
   || fail "D. compose.yaml's record-seal image is not the pinned trailryx-node tag with a digest"
 
 # E. the docs
-sect="$(sed -n '/^## The record: what this box did, sealed$/,/^## /p' README.md)"
+sect="$(sed -n '/^## The record: what this box did, sealed$/,/^## /p' docs/holds-and-record.md)"
 if [ -z "$sect" ]; then
-  fail "E. README.md has no 'The record' section, so the default was not measured"
+  fail "E. docs/holds-and-record.md has no 'The record' section, so the default was not measured"
 else
   grep -q 'WITH_RECORD=0' <<<"$sect" || fail "E. the README record section does not say WITH_RECORD=0 turns the plane off"
   grep -q 'Off unless you ask for it' <<<"$sect" && fail "E. the README record section still says the plane is off unless asked for"

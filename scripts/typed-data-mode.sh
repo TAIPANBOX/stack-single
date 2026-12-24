@@ -309,7 +309,7 @@ if [ -z "$pin" ]; then
   fail "compose.yaml names no ghcr.io/taipanbox/typryx:vX.Y.Z image, so this measured nothing about the pin"
 else
   [ "$pin" = v0.7.2 ] || fail "compose.yaml pins typryx $pin; the training log needs v0.3.0 or later, the risk-signal proxy v0.4.0, and this gate names v0.7.2"
-  for f in compose.yaml components.json README.md install.sh; do
+  for f in compose.yaml components.json README.md docs/*.md install.sh; do
     while IFS= read -r t; do
       [ "$t" = "$pin" ] || fail "$f names typryx:$t, but compose.yaml pins typryx:$pin"
     done < <(grep -o 'typryx:v[0-9][0-9.]*' "$f" | sed 's/^typryx://' | sort -u)

@@ -256,8 +256,8 @@ if [ -z "$seeded" ]; then
 elif grep -q 'hold_if_signal' <<<"$seeded"; then
   fail "install.sh seeds a hold_if_signal policy: a classifier would hold tool calls on a box whose operator never chose that"
 fi
-grep -q 'hold_if_signal' README.md || fail "README.md shows no hold_if_signal example, and the signal does nothing until the operator writes one"
-grep -q 'when_absent: hold' README.md || fail "README.md shows no when_absent: hold on its example, so a tool call that arrives with no signal passes"
+grep -q 'hold_if_signal' docs/typed-answers.md || fail "docs/typed-answers.md shows no hold_if_signal example, and the signal does nothing until the operator writes one"
+grep -q 'when_absent: hold' docs/typed-answers.md || fail "docs/typed-answers.md shows no when_absent: hold on its example, so a tool call that arrives with no signal passes"
 
 # ---- E. the seeded hold (invariant 57) ----------------------------------------
 # With the flag on, policy.yaml carries one managed rule that holds a tool call

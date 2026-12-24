@@ -58,9 +58,9 @@ if ! grep -qE '^ *journal_begin ' <<<"$SECTION1"; then
 	echo "FAIL: section 1 of install.sh never calls journal_begin, so the journal measured NOTHING."
 	exit 1
 fi
-README_SECTION="$(sed -n '/^## Going backwards by mistake/,/^## /p' README.md)"
+README_SECTION="$(sed -n '/^## Going backwards by mistake/,/^## /p' docs/rollback.md)"
 if [ -z "$README_SECTION" ]; then
-	echo "FAIL: the README has no 'Going backwards by mistake' section, so what this is and is not was measured against NOTHING."
+	echo "FAIL: docs/rollback.md has no 'Going backwards by mistake' section, so what this is and is not was measured against NOTHING."
 	exit 1
 fi
 
@@ -631,7 +631,7 @@ needs 'older than this change has no check' "it does not say an older tree has n
 needs '_IMAGE' "it does not name .env image overrides as outside this"
 needs 'docker compose up' "it does not name a direct docker compose up as outside this"
 needs 'ALLOW_ROLLBACK=1 ROLLBACK_REASON=' "it does not give the way through"
-if grep -nEi "(cannot|can't|can not|impossible to|never) +(be +)?roll(ed)?( +|-)?back|no way back|cannot go back(wards)?" README.md; then
+if grep -nEi "(cannot|can't|can not|impossible to|never) +(be +)?roll(ed)?( +|-)?back|no way back|cannot go back(wards)?" README.md docs/*.md; then
 	report "the README claims the stack cannot be rolled back"
 fi
 
