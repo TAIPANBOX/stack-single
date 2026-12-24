@@ -90,8 +90,10 @@ nothing becomes the latest without that step.
     --certificate-identity "https://github.com/TAIPANBOX/stack-single/.github/workflows/release.yml@refs/tags/$tag" \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com stack-single.tar.gz
   tar -xzOf stack-single.tar.gz stack-single/install.sh | cmp - install.sh && sudo bash install.sh
-  ``` From a clone (`./install.sh`) none of this runs: the tree
-  you cloned is the one you chose.
+  ```
+
+From a clone (`./install.sh`) none of this runs: the tree
+you cloned is the one you chose.
 
 ## What the install needs from the network
 
