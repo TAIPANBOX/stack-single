@@ -251,7 +251,7 @@ chmod +x "$scratch/bin"/* "$scratch/cosign-stub"
 
 cat > "$scratch/refs.sh" <<'SH'
 refs=(
-  "ghcr.io/taipanbox/tokenfuse:v1.35.0@sha256:5860a6c7e6482c672242f1c506c46dc9866b103cb58ba85b05ad5eafcb60537f"
+  "ghcr.io/taipanbox/tokenfuse:v1.36.0@sha256:cc8cf51fec191266aa0879ffe120037640cd5d97e4e39871725f6f73e73889c9"
   "ghcr.io/taipanbox/wardryx:v2.10.0@sha256:45a9f9bb49406d29c459ef136ec1a412924990edc5ec25cbf0f83caac1b9dda0"
   "ghcr.io/taipanbox/vouchryx:v0.8.0@sha256:2e1848151118de3dd69d2d68918fd50eee29859fdc47fb6fd3092914fe73022a"
 )
@@ -311,7 +311,7 @@ else
   if [ "$n_verify" -ne 3 ] || [ "$n_pull" -ne 3 ]; then
     fail "the run verified $n_verify and pulled $n_pull of the 3 TAIPANBOX images"
   fi
-  for ref in "tokenfuse:v1.35.0" "wardryx:v2.10.0" "vouchryx:v0.8.0"; do
+  for ref in "tokenfuse:v1.36.0" "wardryx:v2.10.0" "vouchryx:v0.8.0"; do
     v=$(grep -n "^verify .*taipanbox/$ref" "$scratch/log" | head -1 | cut -d: -f1)
     p=$(grep -n "^pull .*taipanbox/$ref" "$scratch/log" | head -1 | cut -d: -f1)
     if [ -z "$v" ] || [ -z "$p" ] || [ "$v" -ge "$p" ]; then
