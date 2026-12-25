@@ -493,11 +493,11 @@ run_case "tool-hold-is-seeded: nothing reads what wardryx loaded" fail \
 	"a file that says on is believed"
 run_case "tool-hold-is-seeded: the question runs another image" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.10.0@sha256:45a9f9bb", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.10.0@sha256:0001d23b")')" \
+	"$(py 'edit("install.sh", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.10.1@sha256:74d1eb33", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.10.1@sha256:0001d23b")')" \
 	"not the one compose.yaml pins"
 run_case "tool-hold-is-seeded: the pin goes below 2.6.0" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("compose.yaml", "wardryx:v2.10.0@", "wardryx:v2.5.1@")')" \
+	"$(py 'edit("compose.yaml", "wardryx:v2.10.1@", "wardryx:v2.5.1@")')" \
 	"older than 2.6.0"
 run_case "tool-hold-is-seeded: a wardryx that refuses the file gets it anyway" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -886,7 +886,7 @@ run_case "manifest-is-true: a routine arrives and the manifest does not claim it
 # is one character in one tag, which is exactly how it would arrive.
 run_case "manifest-is-true: a pulled tag moves in compose and not in the manifest" fail \
 	'./scripts/manifest-is-true.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.10.0", "ghcr.io/taipanbox/wardryx:v1.0.9")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.10.1", "ghcr.io/taipanbox/wardryx:v1.0.9")')" \
 	"an image it pulls"
 
 # invariant 15: the delegation plane's default is byte-for-byte what it was
@@ -2038,7 +2038,7 @@ run_case "approver-key-is-wired: the bare-key switch is set" fail \
 
 run_case "approver-key-is-wired: wardryx is pinned back to 2.3.0" fail \
 	'./scripts/approver-key-is-wired.sh' \
-	"$(py 'edit_all("compose.yaml", "wardryx:v2.10.0@sha256:45a9f9bb", "wardryx:v2.3.0@sha256:f9b86a82")')" \
+	"$(py 'edit_all("compose.yaml", "wardryx:v2.10.1@sha256:74d1eb33", "wardryx:v2.3.0@sha256:f9b86a82")')" \
 	"older than v2.4.0"
 
 run_case "approver-key-is-wired: the console loses its key mount" fail \
@@ -2135,7 +2135,7 @@ run_case "preview-key-is-wired: the preview directory is not given the console's
 
 run_case "preview-key-is-wired: wardryx is pinned back to 2.6.2" fail \
 	'./scripts/preview-key-is-wired.sh' \
-	"$(py 'edit_all("compose.yaml", "wardryx:v2.10.0@sha256:45a9f9bb", "wardryx:v2.6.2@sha256:f9b86a82")')" \
+	"$(py 'edit_all("compose.yaml", "wardryx:v2.10.1@sha256:74d1eb33", "wardryx:v2.6.2@sha256:f9b86a82")')" \
 	"older than v2.7.0"
 
 run_case "preview-key-is-wired: the console loses its preview key mount" fail \
@@ -2403,12 +2403,12 @@ run_case "typed-risk-signal: typryx is pinned before the proxy existed" fail \
 
 run_case "typed-risk-signal: wardryx is pinned before it read signals" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.10.0@sha256:45a9f9bb49406d29c459ef136ec1a412924990edc5ec25cbf0f83caac1b9dda0}", "ghcr.io/taipanbox/wardryx:v1.1.3}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.10.1@sha256:74d1eb337b97991b967e3eaaa2f479470b7e42059ce9e6f2507421c2239ef8c7}", "ghcr.io/taipanbox/wardryx:v1.1.3}")')" \
 	"hold_if_signal and signals on /v1/decide do not exist before it"
 
 run_case "typed-risk-signal: wardryx is pinned before when_absent" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.10.0@sha256:45a9f9bb49406d29c459ef136ec1a412924990edc5ec25cbf0f83caac1b9dda0}", "ghcr.io/taipanbox/wardryx:v1.3.2}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/wardryx:v2.10.1@sha256:74d1eb337b97991b967e3eaaa2f479470b7e42059ce9e6f2507421c2239ef8c7}", "ghcr.io/taipanbox/wardryx:v1.3.2}")')" \
 	"needs v1.4.0 or later"
 
 run_case "typed-risk-signal: tokenfuse is pinned before it sent the tool call" fail \
@@ -4586,14 +4586,14 @@ json.dump(d, open("hardening-exceptions.json", "w"))')" \
 
 run_case "containers-carry-the-baseline: keyryx is pinned back to v0.1.3" fail \
 	'./scripts/containers-carry-the-baseline.sh' \
-	"$(py 'edit("compose.yaml", "keyryx:v0.2.2@sha256:9b5774abad5541aa643fe6dc69627a19cf73f4cca6ac1392aeaf4ea896603eba", "keyryx:v0.1.3@sha256:26d5d49cd4a67eb463f35895de96e628e2304183775bf031170e190c579c0147")')" \
+	"$(py 'edit("compose.yaml", "keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f", "keyryx:v0.1.3@sha256:26d5d49cd4a67eb463f35895de96e628e2304183775bf031170e190c579c0147")')" \
 	"keyryx is pinned at v0.1.3, below v0.1.4"
 
 run_case "containers-carry-the-baseline: keyryx is pinned by no digest (measured nothing)" fail \
 	'./scripts/containers-carry-the-baseline.sh' \
 	"$(py 'import re
 s = open("compose.yaml").read()
-s, n = re.subn(r"keyryx:v0\.2\.2@sha256:[0-9a-f]{64}", "keyryx:v0.2.2", s)
+s, n = re.subn(r"keyryx:v0\.2\.3@sha256:[0-9a-f]{64}", "keyryx:v0.2.3", s)
 assert n == 2
 open("compose.yaml", "w").write(s)')" \
 	"the custody under the three was measured against NOTHING"
@@ -6958,7 +6958,7 @@ run_case "keyryx-custody: install.sh writes an admin key" fail \
 
 run_case "keyryx-custody: keyryx is pinned back to v0.1.5" fail \
 	"$KCA" \
-	"$(py 'edit_all("compose.yaml", "keyryx:v0.2.2@sha256:9b5774abad5541aa643fe6dc69627a19cf73f4cca6ac1392aeaf4ea896603eba", "keyryx:v0.1.5@sha256:967dd49907d48edea9cb0af926ec9beae39de31909ced8149eff1546200d99e7")')" \
+	"$(py 'edit_all("compose.yaml", "keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f", "keyryx:v0.1.5@sha256:967dd49907d48edea9cb0af926ec9beae39de31909ced8149eff1546200d99e7")')" \
 	"keyryx 0.2.0 is the first"
 
 run_case "keyryx-custody: heraldyx is pinned below 0.10.0" fail \

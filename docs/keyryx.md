@@ -37,7 +37,7 @@ producer is created alongside, empty until a producer signs one.
 
 What is wired now, and what is not:
 
-- **wardryx** (image pin `v2.10.0`) signs approval tokens through keyryx, over its
+- **wardryx** (image pin `v2.10.1`) signs approval tokens through keyryx, over its
   own socket. A v2 token, signed with the shared secret, is accepted only until
   `WARDRYX_APPROVAL_V2_UNTIL`. That variable is unset here, so a v2 token is refused from
   the switch. On a box with no token in flight that is correct.
@@ -88,7 +88,7 @@ What is wired now, and what is not:
 
 ### Rotating and revoking a Keyryx key
 
-keyryx (pin `v0.2.2`) rotates and revokes only on its admin socket, inside custody's data
+keyryx (pin `v0.2.3`) rotates and revokes only on its admin socket, inside custody's data
 directory, for root and custody's own uid. There is no network admin key: keyryx refuses to
 start if `KEYRYX_ADMIN_KEYS` holds anything, and this launcher never sets it (CLAUDE.md
 invariant 86). On the box:
