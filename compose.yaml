@@ -26,7 +26,7 @@ name: agent-stack
 # The release this file belongs to, the same number as STACK_VERSION in install.sh: a piped
 # install fetches the two in separate requests, and refuses a pair that are not one tree.
 # A top-level x- key is no part of any service, so it recreates no container.
-x-stack-version: "1.22.1"
+x-stack-version: "1.22.2"
 
 x-restart: &restart
   restart: unless-stopped
@@ -385,7 +385,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 256m
-    image: ${KEYRYX_IMAGE:-ghcr.io/taipanbox/keyryx:v0.2.2@sha256:9b5774abad5541aa643fe6dc69627a19cf73f4cca6ac1392aeaf4ea896603eba}
+    image: ${KEYRYX_IMAGE:-ghcr.io/taipanbox/keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f}
     # The image's own 65532 is replaced: custody runs under its own uid, and
     # no other container runs as it (invariant 41).
     user: "20101:20101"
@@ -437,7 +437,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 1g
-    image: ${KEYRYX_IMAGE:-ghcr.io/taipanbox/keyryx:v0.2.2@sha256:9b5774abad5541aa643fe6dc69627a19cf73f4cca6ac1392aeaf4ea896603eba}
+    image: ${KEYRYX_IMAGE:-ghcr.io/taipanbox/keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f}
     user: "20100:10001"
     command:
       - witness
@@ -483,7 +483,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 512
     mem_limit: 512m
-    image: ${WARDRYX_IMAGE:-ghcr.io/taipanbox/wardryx:v2.10.0@sha256:45a9f9bb49406d29c459ef136ec1a412924990edc5ec25cbf0f83caac1b9dda0}
+    image: ${WARDRYX_IMAGE:-ghcr.io/taipanbox/wardryx:v2.10.1@sha256:74d1eb337b97991b967e3eaaa2f479470b7e42059ce9e6f2507421c2239ef8c7}
     # Its own uid (CLAUDE.md invariant 41): wardryx.ndjson is its stream, and
     # no other plane's uid can write it. The GID stays the bus group, so it
     # reads the other streams. group_add 20001 is for the Keyryx socket
