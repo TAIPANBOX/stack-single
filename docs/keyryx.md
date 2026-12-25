@@ -109,7 +109,7 @@ at the default `ALERT_MIN_SEVERITY` of `high` and a rotation goes in the digest.
 are pinned by this box and need a re-pin after a rotation: `keyryx.delegation-root`
 (vouchryx's `VOUCHRYX_KEYRYX_ROOT_PIN`, the steps above) and `trailryx-root` (the record
 seal's `TRAILRYX_KEYRYX_KID`, see "The record plane"). Rotate either only when you mean to
-re-pin it. The record plane (trailryx 1.8.0) does not seal custody's two event types, so
+re-pin it. The record plane (trailryx 1.9.0) does not seal custody's two event types, so
 they are mailed and not in the record; the console shows custody's state in its Keys tab, not
 the events themselves.
 - **a box installed before this release** keeps its old `alerts.ndjson` on the
