@@ -23,7 +23,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gates:
+  # Every gate once, on the clean tree. `teeth` runs beside it, and `gates`, the
+  # required check, is green only when both are.
+  fast-gates:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -214,13 +216,49 @@ jobs:
       - name: a peer's signed revocations are carried to vouchryx by a keyless carrier (invariant 94)
         run: ./scripts/peer-revocations-are-carried.sh
 
-      # Last, because it mutates tracked files and restores them. It needs a
-      # clean tree and says so plainly, so it also reports any earlier step
-      # that starts writing into the checkout. Two of its cases mutate a copy
-      # of the stack-k8s tree, which it fetches the same way the gate above
-      # does when there is no sibling checkout.
       - name: no installer message prints a key or secret value
         run: ./scripts/no-key-in-a-message.sh
 
-      - name: the gates above can still fail
+      # A case that falls in no shard below, or in two, changes no exit code.
+      # This lists the whole run and each shard without running any case.
+      - name: the teeth shards cover every case once (invariant 97)
+        run: ./scripts/teeth-shards-cover-every-case.sh
+
+  # The teeth run (invariant 8), split into shards that run in parallel. Each
+  # shard runs the cases whose position is its own number mod 6. Standard
+  # runners: the repository is public.
+  #
+  # Six, from the case times of a run on main (2026-12-24, 1420 cases, 65
+  # minutes in one job): by position the shards come to 10.1 to 11.6 minutes of
+  # cases each, below the longest install leg.
+  teeth:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # It mutates tracked files and restores them, so it needs a clean tree.
+      # Two of its cases mutate a copy of the stack-k8s tree, which it fetches
+      # when there is no sibling checkout.
+      - name: the gates can still fail (shard ${{ matrix.shard }} of 6)
+        env:
+          TEETH_SHARD: ${{ matrix.shard }}/6
         run: ./scripts/gates-have-teeth.sh
+
+  # The one required check. `if: always()` makes a needed job that failed or was
+  # cancelled read as red here: a skipped required check reads as passing.
+  gates:
+    needs: [fast-gates, teeth]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: every fast gate and every teeth shard passed
+        env:
+          FAST: ${{ needs.fast-gates.result }}
+          TEETH: ${{ needs.teeth.result }}
+        run: |
+          echo "fast-gates: $FAST, teeth (all six shards): $TEETH"
+          test "$FAST" = success && test "$TEETH" = success

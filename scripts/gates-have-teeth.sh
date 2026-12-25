@@ -60,10 +60,52 @@
 # version and the harness version differ only in how many layers of quoting sit
 # between the text and python, which is exactly the difference nobody sees.
 
+# A running bash reads its script file as it goes. Some cases below edit this
+# file and then `git reset` it, which replaces the file under the shell, so the
+# run continues from a copy of itself that no case touches. The copy is removed
+# on exit.
+if [ "${TEETH_RUN_COPY:-}" != "$0" ]; then
+	run_copy="$(mktemp)" || exit 1
+	cp "$0" "$run_copy" || exit 1
+	TEETH_RUN_COPY="$run_copy" exec "$BASH" "$run_copy" "$@"
+fi
+discard_copy() {
+	if [ "${TEETH_RUN_COPY:-}" = "$0" ]; then
+		rm -f "$0"
+	fi
+}
+trap discard_copy EXIT
+
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
-if [ -n "$(git status --porcelain)" ]; then
+# Two switches, read before anything else. Unset, a run is the whole list.
+#
+# TEETH_SHARD=i/N runs only the cases whose position k (1-based, in the order
+# they are written) has (k - 1) % N == i - 1. CI runs the shards as parallel
+# jobs; scripts/teeth-shards-cover-every-case.sh proves that together they run
+# every case once.
+#
+# TEETH_LIST=1 prints each case name, one per line, and runs none of them. It
+# mutates nothing, so it must not reset a tree that holds someone's work: the
+# names go to fd 3, everything else to /dev/null, and restore() does nothing.
+shard_i=""
+shard_n=""
+ran=0
+if [ -n "${TEETH_SHARD:-}" ]; then
+	shard_i="${TEETH_SHARD%/*}"
+	shard_n="${TEETH_SHARD#*/}"
+	if ! grep -Eq '^[0-9]+/[0-9]+$' <<<"$TEETH_SHARD" ||
+		[ "$shard_i" -lt 1 ] || [ "$shard_i" -gt "$shard_n" ]; then
+		printf 'TEETH_SHARD must be i/N with 1 <= i <= N, not "%s"\n' "$TEETH_SHARD"
+		exit 1
+	fi
+fi
+if [ "${TEETH_LIST:-}" = 1 ]; then
+	exec 3>&1 1>/dev/null
+fi
+
+if [ "${TEETH_LIST:-}" != 1 ] && [ -n "$(git status --porcelain)" ]; then
 	printf 'this script mutates tracked files, so it needs a clean tree.\n'
 	printf 'commit or stash first; it restores with `git checkout` and cannot\n'
 	printf 'tell your edits from its own.\n'
@@ -86,7 +128,8 @@ TEETH_BASE_SRC="${SRC:-}"
 if [ -z "$TEETH_BASE_SRC" ] && [ -d ../stack-k8s/images ]; then
 	TEETH_BASE_SRC="$(cd ../stack-k8s && pwd)"
 fi
-if [ -z "$TEETH_BASE_SRC" ]; then
+# A listing runs no case, so it fetches nothing.
+if [ -z "$TEETH_BASE_SRC" ] && [ "${TEETH_LIST:-}" != 1 ]; then
 	TEETH_BASE_SRC="$(mktemp -d)"
 	if ! curl -fsSL "https://codeload.github.com/TAIPANBOX/stack-k8s/tar.gz/refs/heads/main" |
 		tar -xz -C "$TEETH_BASE_SRC" --strip-components=1; then
@@ -100,6 +143,9 @@ fi
 export TEETH_BASE_SRC
 
 restore() {
+	if [ "${TEETH_LIST:-}" = 1 ]; then
+		return 0
+	fi
 	git reset -q --hard HEAD 2>/dev/null
 	git clean -fdq 2>/dev/null
 }
@@ -111,6 +157,7 @@ baseline_dir="$(mktemp -d)"
 cleanup() {
 	restore
 	rm -rf "$baseline_dir"
+	discard_copy
 }
 trap cleanup EXIT INT TERM
 
@@ -125,12 +172,23 @@ cases=0
 # including one this harness caused itself.
 run_case() {
 	local name="$1" expect="$2" gate="$3" edit="$4" needle="${5:-}"
+	cases=$((cases + 1))
+
+	# Position k of this case decides its shard (see the head). A case outside
+	# this shard is neither run nor judged here; the shard that owns it runs it.
+	if [ -n "$shard_i" ] && [ $(( (cases - 1) % shard_n )) -ne $((shard_i - 1)) ]; then
+		return 0
+	fi
+	if [ "${TEETH_LIST:-}" = 1 ]; then
+		printf '%s\n' "$name" >&3
+		return 0
+	fi
 	# TEETH_ONLY=REGEX runs only the cases whose name matches REGEX (1.4.0): a change runs the cases it
-	# touches, and CI runs the whole list. Unset, every case runs, as before.
+	# touches. It changes no position, so the shards stay as they are; CI never sets it.
 	if [ -n "${TEETH_ONLY:-}" ] && ! grep -q -E -- "$TEETH_ONLY" <<<"$name"; then
 		return 0
 	fi
-	cases=$((cases + 1))
+	ran=$((ran + 1))
 
 	# The baseline applies to EVERY case, not only the ones expecting a failure.
 	# It was `fail`-only until 2026-08-09, which left the mirror of the bug it was
@@ -7829,6 +7887,57 @@ run_case "peer-revocations: a comment above the address rule is reworded (must p
 	"$PRC" \
 	"$(py 'edit("install.sh", "# The address of the peer'"'"'s signed revocation list (CLAUDE.md invariant 94), given now", "# The peer'"'"'s signed revocation list address (CLAUDE.md invariant 94), given now")')"
 
+# ---- the teeth run is split into CI shards (CLAUDE.md invariant 97) ----
+TSC=./scripts/teeth-shards-cover-every-case.sh
+run_case "teeth-shards-cover-every-case: the shard filter uses one shard too many" fail \
+	"$TSC" \
+	"$(py 'edit("scripts/gates-have-teeth.sh", "% shard_n )) -ne", "% (shard_n + 1) )) -ne")')" \
+	"do not cover the whole list"
+
+run_case "teeth-shards-cover-every-case: the shard filter is gone, so every shard runs everything" fail \
+	"$TSC" \
+	"$(py 'edit("scripts/gates-have-teeth.sh", "if [ -n \"$shard_i\" ] && [ $(( (cases", "if false && [ $(( (cases")')" \
+	"runs in more than one shard"
+
+run_case "teeth-shards-cover-every-case: the listing prints nothing" fail \
+	"$TSC" \
+	"$(py 'edit("scripts/gates-have-teeth.sh", "\"$name\" >&3", "\"$name\"")')" \
+	"measured nothing"
+
+run_case "teeth-shards-cover-every-case: the CI matrix leaves the last shard out" fail \
+	"$TSC" \
+	"$(py 'edit(".github/workflows/gates.yml", "shard: [1, 2, 3, 4, 5, 6]", "shard: [1, 2, 3, 4, 5]")')" \
+	"does not run every shard"
+
+run_case "teeth-shards-cover-every-case: the required check stops waiting for the shards" fail \
+	"$TSC" \
+	"$(py 'edit(".github/workflows/gates.yml", "needs: [fast-gates, teeth]", "needs: [fast-gates]")')" \
+	"does not wait for the teeth shards"
+
+run_case "teeth-shards-cover-every-case: a red shard leaves the required check green" fail \
+	"$TSC" \
+	"$(py 'edit(".github/workflows/gates.yml", "test \"$FAST\" = success && test \"$TEETH\" = success", "test \"$FAST\" = success")')" \
+	"does not require the teeth shards to succeed"
+
+run_case "teeth-shards-cover-every-case: a reworded comment is not a fault" pass \
+	"$TSC" \
+	"$(py 'edit("scripts/gates-have-teeth.sh", "# Position k of this case decides its shard (see the head). A case outside", "# Position k of this case decides its shard (see the head, reworded). A case outside")')"
+
+# The listing is done: what follows reports a run.
+if [ "${TEETH_LIST:-}" = 1 ]; then
+	exit 0
+fi
+
+# A run that owned no case has measured nothing, and must not read as green.
+if [ "$ran" -eq 0 ]; then
+	printf 'no case ran, so this measured NOTHING\n'
+	failures=$((failures + 1))
+fi
+scope=""
+if [ -n "$shard_i" ]; then
+	scope=" (shard $shard_i/$shard_n of $cases)"
+fi
+
 echo
 if [ -n "$(git status --porcelain)" ]; then
 	printf 'FAIL: this script left the tree dirty, so it cannot be trusted about anything above\n'
@@ -7837,11 +7946,11 @@ if [ -n "$(git status --porcelain)" ]; then
 fi
 
 if [ "$failures" -gt 0 ]; then
-	printf '%d of %d cases failed.\n' "$failures" "$cases"
+	printf '%d of %d cases failed%s.\n' "$failures" "$ran" "$scope"
 	printf 'A gate that has quietly stopped catching anything looks exactly like a gate\n'
 	printf 'with nothing to catch, and stays that way until the fault it guards ships.\n'
 	exit 1
 fi
 
-printf 'OK: %d cases. Every gate fails on its own fault, passes on a non-fault,\n' "$cases"
+printf 'OK: %d cases%s. Every gate fails on its own fault, passes on a non-fault,\n' "$ran" "$scope"
 printf '    and refuses to report success when it measured nothing.\n'
