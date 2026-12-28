@@ -89,6 +89,8 @@ jobs:
         run: ./scripts/closure-off-by-default.sh
       - name: no quote of the owner, no owner marker, no attribution by name
         run: ./scripts/no-owner-quotes.sh
+      - name: CLAUDE.md is an index of the invariants, one file each
+        run: ./scripts/invariants-are-indexed.sh
       - name: the agent firewall runs in enforce by default, one switch moves it
         run: ./scripts/firewall-is-enforce.sh
       - name: personal data is recorded in shadow by default, one switch moves it

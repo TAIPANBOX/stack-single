@@ -56,6 +56,7 @@ step "policy.yaml is read before the swap" "./scripts/policy-is-read-before-the-
 step "the FinOps console is an add-on, core unchanged" "./scripts/finops-is-opt-in.sh"
 step "closing a retained reservation is off by default" "./scripts/closure-off-by-default.sh"
 step "no quote of the owner in a public file" "./scripts/no-owner-quotes.sh"
+step "CLAUDE.md is an index of the invariants" "./scripts/invariants-are-indexed.sh"
 step "the agent firewall is enforce by default" "./scripts/firewall-is-enforce.sh"
 step "personal data is shadow by default, one switch moves it" "./scripts/pii-is-shadow.sh"
 step "client keys and the identity map are files, read by the gateway before anything restarts" "./scripts/identity-files-are-checked.sh"

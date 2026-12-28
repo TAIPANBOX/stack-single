@@ -579,7 +579,7 @@ c_no_entrypoint() {
     || echo "FAIL: $DOOR door: a gateway image with no ENTRYPOINT, the shape BUILD_FROM_SOURCE builds, could not check the files: $(grep -E '^(count|die)' <<<"$out")"
 }
 c_prefixes() {
-  # tokenfuse 1.19.0 (CLAUDE.md invariant 137): a gateway that binds beyond loopback with no client
+  # tokenfuse 1.19.0 (its own invariant 137): a gateway that binds beyond loopback with no client
   # authentication refuses to start, whatever its map says, so a map of units and prefixes with no keys
   # is refused by the image. The installer never reaches that point: it refuses a map with no keys before
   # anything is installed (section 0f). This case therefore asserts the image's refusal, and that it says why.
