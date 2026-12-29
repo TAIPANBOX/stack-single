@@ -1400,6 +1400,137 @@ jobs:
           sudo docker compose --profile egress-browser ps -a || true
           sudo docker compose --profile egress-browser logs --tail 40 scopyx-browser || true
 
+  # CLAUDE.md invariant 99: a key custody holds is changed with one command, on a real stack. The record's root key
+  # is rotated by a run that is killed while the new key waits, and finished by `keys resume`: the root sealed after
+  # it is signed by the new key. Then the delegation root, the approval key, and two revocations. At the end an
+  # install over the box passes every check and moves no pin.
+  keys:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      STACK_DIR: /opt/agent-stack
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: install
+        run: |
+          sudo env STACK_DIR=$STACK_DIR ./install.sh 2>&1 | tee "$RUNNER_TEMP/install.log"
+          grep -q "every check passed" "$RUNNER_TEMP/install.log" || { echo "::error::the install did not pass every check"; exit 1; }
+          # What the steps below read custody and .env with.
+          cat >"$RUNNER_TEMP/lib.sh" <<'LIB'
+          keys() { sudo env STACK_DIR="$STACK_DIR" "$GITHUB_WORKSPACE/install.sh" keys "$@"; }
+          pin() { sudo sed -n "s/^$1=//p" "$STACK_DIR/.env" | tr -d "'"; }
+          custody() { sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -qO- "http://keyryx:4340$1"; }
+          active() { custody /v1/keys | python3 -c 'import json,sys; print(",".join(k["kid"] for k in json.load(sys.stdin)["keys"] if k["name"].startswith(sys.argv[1]) and k["state"] == "active"))' "$1"; }
+          runs_with() { sudo docker inspect -f "{{range .Config.Env}}{{if eq . \"$2\"}}yes{{end}}{{end}}" "agent-stack-$1-1"; }
+          events() { sudo docker run --rm -v agent-stack_events:/e:ro "$BUSYBOX" cat /e/keyryx-custody.ndjson; }
+          bad() { echo "::error::$*"; exit 1; }
+          LIB
+
+      - name: "the record's root key: a rotation killed half way, and resumed"
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          keys list
+          # The seal takes this box's own agents, so the pass after the change has a root to sign.
+          echo "RECORD_TRUST_DOMAIN='local'" | sudo tee -a "$STACK_DIR/.env" >/dev/null
+          (cd "$STACK_DIR" && sudo docker compose --profile record up -d --no-deps record-seal)
+          sleep 20
+          before="$(pin TRAILRYX_KEYRYX_KID)"
+          [ "$before" = "$(active trailryx-root)" ] || bad "the box does not start with the pin of the key that signs"
+          keys rotate trailryx-root >/dev/null 2>&1 && bad "a rotation with no reason was taken"
+          rc=0; sudo env STACK_DIR="$STACK_DIR" timeout -s KILL 45 ./install.sh keys rotate trailryx-root --why ci || rc=$?
+          [ "$rc" = 137 ] || bad "the rotation was to be killed while the new key waits, and ended $rc"
+          [ "$(pin TRAILRYX_KEYRYX_KID)" = "$before" ] || bad "the pin moved before the new key signs"
+          keys list | tee "$RUNNER_TEMP/list.txt"
+          grep -q 'not finished: the rotation of trailryx-root' "$RUNNER_TEMP/list.txt" || bad "keys list does not show the change that was cut off"
+          if keys rotate wardryx-approval --why ci; then bad "a second rotation started over an unfinished one"; fi
+          # A refused metered call is an event of an agent of this box, sealed on the pass after the change.
+          curl -s -o /dev/null -X POST http://127.0.0.1:4100/v1/messages -H 'content-type: application/json' \
+            -H "x-fuse-key: $(sudo sed -n "s/^GENARYX_COPILOT_FUSE_KEY='\(.*\)'\$/\1/p" "$STACK_DIR/.env")" -H 'x-fuse-agent-id: agent://local/genaryx/felyx' \
+            -H "x-fuse-run-id: ci-keys" -H 'x-fuse-budget-usd: 0.000001' -d '{"model":"claude-haiku-4-5","max_tokens":1,"messages":[{"role":"user","content":"ci"}]}'
+          sleep 5
+          keys resume | tee "$RUNNER_TEMP/resume.txt"
+          after="$(pin TRAILRYX_KEYRYX_KID)"
+          echo "pinned before: $before, after: $after"
+          [ "$after" != "$before" ] && [ "$after" = "$(active trailryx-root)" ] || bad "the pin is not the key that signs now"
+          [ "$(runs_with record-seal "TRAILRYX_KEYRYX_KID=$after")" = yes ] || bad "the record seal does not run with the new pin"
+          [ "$(events | grep '"type":"key_rotated"' | grep -c "\"kid\":\"$after\"")" = 1 ] || bad "custody did not announce the new key"
+          grep -q 'signed its waiting roots under the new key' "$RUNNER_TEMP/resume.txt" || bad "no root was signed on the pass after the change"
+          # The newest signature on the box is the new key's, by its public point and not by what a log says.
+          custody /v1/jwks/trailryx-root >"$RUNNER_TEMP/root.jwks"
+          sudo docker run --rm -v agent-stack_records:/r:ro "$BUSYBOX" sh -c 'cat "$(find /r/signing/signed -type f -exec stat -c "%Y %n" {} + | sort -n | tail -n 1 | cut -d" " -f2-)"' >"$RUNNER_TEMP/signed.txt"
+          python3 - "$RUNNER_TEMP/root.jwks" "$RUNNER_TEMP/signed.txt" "$after" <<'PY'
+          import base64, json, re, sys
+          key = next(k for k in json.load(open(sys.argv[1]))["keys"] if k["kid"] == sys.argv[3])
+          b = lambda v: base64.urlsafe_b64decode(v + "=" * (-len(v) % 4)).hex()
+          got = re.search(r"^public_key=(.*)$", open(sys.argv[2]).read(), re.M).group(1)
+          if got != "04" + b(key["x"]) + b(key["y"]):
+              sys.exit("::error::the newest sealed root is not signed by the new key")
+          print("the newest sealed root is signed by", sys.argv[3])
+          PY
+
+      - name: the delegation root, both halves and both pins
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          before="$(active keyryx.delegation-root)"
+          keys rotate keyryx.delegation-root --why ci
+          after="$(active keyryx.delegation-root)"
+          for kid in ${before//,/ }; do case ",$after," in *",$kid,"*) bad "a half of the root still signs with $kid" ;; esac; done
+          [ "$(pin VOUCHRYX_KEYRYX_ROOT_PIN)" = "$after" ] || bad "vouchryx's pin of the root is not the pair that signs"
+          # The witness compares its pin with the whole set custody serves, retired keys included, for equality.
+          served="$(custody /v1/jwks/keyryx.delegation-root | python3 -c 'import json,sys; print(",".join(sorted(k["kid"] for k in json.load(sys.stdin)["keys"])))')"
+          [ "$(tr ',' '\n' <<<"$served" | wc -l)" = 4 ] || bad "custody does not serve the new pair and the retired one: $served"
+          [ "$(pin KEYRYX_WITNESS_DELEGATION_ROOT_PIN)" = "$served" ] || bad "the witness's pin is not the set custody serves"
+          [ "$(runs_with vouchryx "VOUCHRYX_KEYRYX_ROOT_PIN=$after")" = yes ] || bad "vouchryx does not run with the new pin"
+          [ "$(runs_with keyryx-witness "KEYRYX_WITNESS_DELEGATION_ROOT_PIN=$served")" = yes ] || bad "the witness does not run with the new pin"
+          if keys revoke "${after#*,}" --why ci; then bad "a kid keyryx's command line does not take was taken"; fi
+          # A key the pin does not name is a stranger: it is named, and custody is not asked.
+          sudo sed -i.ci "s/^\(KEYRYX_WITNESS_DELEGATION_ROOT_PIN='\)[^,]*,/\1/" "$STACK_DIR/.env"
+          if keys rotate keyryx.delegation-root --why ci 2>&1 | tee "$RUNNER_TEMP/stranger.txt"; then bad "a key of the root nobody approved was taken over"; fi
+          grep -qF "Served and not approved: ${served%%,*}" "$RUNNER_TEMP/stranger.txt" || bad "the refusal does not name the key nobody approved"
+          sudo mv "$STACK_DIR/.env.ci" "$STACK_DIR/.env"
+          [ "$(custody /v1/jwks/keyryx.delegation-root | python3 -c 'import json,sys; print(",".join(sorted(k["kid"] for k in json.load(sys.stdin)["keys"])))')" = "$served" ] || bad "custody was asked to rotate over a key nobody approved"
+
+      - name: the approval key, then its retired key and a key of vouchryx taken away
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          before="$(active wardryx-approval)"
+          keys rotate wardryx-approval --why ci
+          [ "$(active wardryx-approval)" != "$before" ] || bad "the approval key did not change"
+          keys revoke "$before" --why ci
+          case "$(custody /v1/jwks/wardryx-approval)" in *"$before"*) bad "the revoked approval key is still published" ;; esac
+          kid="$(active vouchryx)"; kid="${kid%%,*}"
+          keys revoke "$kid" --why ci
+          case "$(sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -qO- http://vouchryx:4310/.well-known/jwks.json)" in *"$kid"*) bad "vouchryx still serves the revoked key" ;; esac
+          keys list
+
+      # The parent of a piped install runs its tree's install.sh as a child, and the child takes the lock.
+      - name: a piped install over the box passes every check and moves no pin
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          pins="$(pin TRAILRYX_KEYRYX_KID) $(pin VOUCHRYX_KEYRYX_ROOT_PIN) $(pin KEYRYX_WITNESS_DELEGATION_ROOT_PIN)"
+          git archive --format=tar --prefix=stack-single/ HEAD | gzip -n >"$RUNNER_TEMP/main.tar.gz"
+          sudo env STACK_DIR="$STACK_DIR" INSTALL_FROM_MAIN=1 STACK_MAIN_TARBALL="file://$RUNNER_TEMP/main.tar.gz" bash <install.sh 2>&1 | tee "$RUNNER_TEMP/again.log"
+          grep -q "fetching main, UNSIGNED" "$RUNNER_TEMP/again.log" || bad "the install did not come through the pipe"
+          grep -q "every check passed" "$RUNNER_TEMP/again.log" || bad "a piped install over the box did not pass every check"
+          [ "$(sudo stat -c '%a %U' "$STACK_DIR/.keys-lock")" = "600 root" ] || bad "the lock is not 600 root"
+          sudo env STACK_DIR="$STACK_DIR" bash -s -- keys list <install.sh | tee "$RUNNER_TEMP/piped-list.txt"
+          [ "$(grep -c ' agree ' "$RUNNER_TEMP/piped-list.txt")" = 3 ] || bad "keys list through a pipe does not show three pins that agree"
+          [ "$pins" = "$(pin TRAILRYX_KEYRYX_KID) $(pin VOUCHRYX_KEYRYX_ROOT_PIN) $(pin KEYRYX_WITNESS_DELEGATION_ROOT_PIN)" ] || bad "an install moved a pin"
+          grep -q 'no key change is unfinished' <<<"$(keys resume)" || bad "a change is left open"
+          echo "the journal:"; sudo cat "$STACK_DIR/.keys-history"
+          [ "$(sudo stat -c '%a %U' "$STACK_DIR/.keys-history")" = "640 root" ] || bad "the journal is not 640 root"
+
+      - name: state on failure
+        if: failure()
+        run: |
+          cd /opt/agent-stack 2>/dev/null && sudo docker compose ps -a || true
+          cd /opt/agent-stack 2>/dev/null && sudo docker compose logs --tail=60 keyryx keyryx-witness vouchryx wardryx record-seal || true
+          sudo cat /opt/agent-stack/.keys-history || true
+
   upgrade-tool-hold:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -1430,7 +1561,7 @@ jobs:
         run: |
           cd /opt/agent-stack
           # The previous tag may have no journal, and a stopped run must not start one either.
-          snap() { sudo sh -c 'sha256sum .env policy.yaml compose.yaml; cat .install-history 2>/dev/null | sha256sum; ls -a | sha256sum'; }
+          snap() { sudo sh -c 'sha256sum .env policy.yaml compose.yaml; cat .install-history 2>/dev/null | sha256sum; ls -a | grep -vx .keys-lock | sha256sum'; }
           snap >"$RUNNER_TEMP/before.txt"
           # shellcheck disable=SC2046
           sudo docker inspect --format '{{.Name}} {{.Image}} {{.State.StartedAt}} {{.RestartCount}}' $(sudo docker ps -aq) | sort >"$RUNNER_TEMP/ps-before.txt"

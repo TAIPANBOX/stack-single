@@ -547,7 +547,7 @@ run_case "tool-hold-is-seeded: all gives no warning" fail \
 	"prints no warning"
 run_case "tool-hold-is-seeded: status prints no line" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "  journal_status\n  tool_hold_status\n", "  journal_status\n")')" \
+	"$(py 'edit("install.sh", "  keys_unfinished\n  tool_hold_status\n", "  keys_unfinished\n")')" \
 	"status prints no line"
 run_case "tool-hold-is-seeded: nothing reads what wardryx loaded" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -3998,6 +3998,16 @@ run_case "status-calls-only-what-is-defined: the agent-* entry point is gone" fa
 	"$(py 'edit("install.sh", "\ncase \"${1:-}\" in agent-allow|agent-deny|agent-list) tool_hold_main", "\ncase \"${1:-}\" in agent-allow) tool_hold_main")')" \
 	"measured NOTHING about them"
 
+run_case "status-calls-only-what-is-defined: a keys command calls a later function" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'within("install.sh", "keys_pin", "  body=\"${body%x}\"\n", "  body=\"${body%x}\"\n  typed_forget_env NONE\n")')" \
+	"names typed_forget_env"
+
+run_case "status-calls-only-what-is-defined: the keys entry point is gone" fail \
+	'./scripts/status-calls-only-what-is-defined.sh' \
+	"$(py 'edit("install.sh", "\nif [ \"${1:-}\" = keys ]; then keys_main", "\nif [ \"${1:-}\" = keyz ]; then keys_main")')" \
+	"measured NOTHING about it"
+
 run_case "status-calls-only-what-is-defined: the status entry point is gone" fail \
 	'./scripts/status-calls-only-what-is-defined.sh' \
 	"$(py 'edit("install.sh", "if [ \"${1:-}\" = status ]; then status_main; fi", ":")')" \
@@ -4290,7 +4300,22 @@ run_case "rollback-floor: the check stands after the package step" fail \
 	'./scripts/rollback-floor.sh' \
 	"$(py 'edit("install.sh", "\nrollback_floor_check\n\n# env-guard: begin\n", "\n\n# env-guard: begin\n")
 edit("install.sh", "say \"installing docker and git\"\nexport DEBIAN_FRONTEND=noninteractive\n", "say \"installing docker and git\"\nexport DEBIAN_FRONTEND=noninteractive\napt-get update -qq\nrollback_floor_check\n")')" \
-	"the floor check comes after the first apt-get"
+	"the floor check does not refuse early"
+
+run_case "rollback-floor: the floor is not read again under the lock" fail \
+	'./scripts/rollback-floor.sh' \
+	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nkeys_unfinished\n", "keys_lock_install\nkeys_unfinished\n")')" \
+	"the run went on with the floor it read before the wait"
+
+run_case "rollback-floor: a first install does not read the floor under the lock" fail \
+	'./scripts/rollback-floor.sh' \
+	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nif [", "keys_lock_install\nif [")')" \
+	"section 1 went on with the floor it read before the wait"
+
+run_case "rollback-floor: the override is said at each reading" fail \
+	'./scripts/rollback-floor.sh' \
+	"$(py 'within("install.sh", "rollback_note", "return 0", "true")')" \
+	"does not say once that it goes on under the override"
 
 run_case "rollback-floor: a box with no journal is refused" fail \
 	'./scripts/rollback-floor.sh' \
@@ -4319,7 +4344,7 @@ run_case "rollback-floor: a tag set by hand is written as verified" fail \
 
 run_case "rollback-floor: the tree's journal replaces the box's" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("install.sh", "    mv -f \"$JOURNAL.kept\" \"$JOURNAL\" || die \"could not put $JOURNAL back after the copy\"\n", "    rm -f \"$JOURNAL.kept\"\n")')" \
+	"$(py 'within("install.sh", "tree_copy", "  for f in $STACK_TREE_FILES; do\n", "  cp -a \"$1/.\" \"$2/\"; return\n  for f in $STACK_TREE_FILES; do\n")')" \
 	"the tree's journal replaced the box's"
 
 run_case "rollback-floor: status drops the index" fail \
@@ -8537,6 +8562,263 @@ run_case "teeth-shards-cover-every-case: the shard filter uses one shard too man
 	"$TSC" \
 	"$(py 'edit("scripts/gates-have-teeth.sh", "% shard_n )) -ne", "% (shard_n + 1) )) -ne")')" \
 	"do not cover the whole list"
+
+# invariant 99: a key custody holds is changed with one command that also moves this box's pins, asks every
+# verifier and ends under the witness's signed head, and a run that stops anywhere is finished by `keys resume`.
+run_case "keys-verb: there is no keys command" fail \
+	'KEYS_ONLY="static" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "# keys: begin\n", "# keyz: begin\n")')" \
+	"there is no \`keys\` command"
+
+run_case "keys-verb: the pin is the first key of the set, which is a retired one" fail \
+	'KEYS_ONLY="rotate trailryx-root" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_pins_of", "printf \x27TRAILRYX_KEYRYX_KID=%s\\n\x27 \"$KEYS_NOW\"", "printf \x27TRAILRYX_KEYRYX_KID=%s\\n\x27 \"$(sed -n \x27s/^trailryx-root|\\([^|]*\\)|.*/\\1/p\x27 <<<\"$KEYS_TABLE\" | sed -n 1p)\"")')" \
+	"the record seal's roots were not signed"
+
+run_case "keys-verb: the pin moves before the new key signs" fail \
+	'KEYS_ONLY="never signs" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_finish", "keys_wait_active \"$id\"", "keys_table; KEYS_NOW=\"$(keys_in trailryx-root next 2)\"")')" \
+	"the pin moved to a key that does not sign"
+
+run_case "keys-verb: a change ends without the witness" fail \
+	'KEYS_ONLY="witness is down" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_covered", "[ \"$KEYS_EVENT\" = covered ]", "[ \"$KEYS_EVENT\" != unannounced ]")')" \
+	"the witness is down: ended 0"
+
+run_case "keys-verb: a revocation ends without the witness" fail \
+	'KEYS_ONLY="witness is down" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_verify", "keys_witnessed \"$id\" key_revoked", "true \"$id\" key_revoked")')" \
+	"the witness is down in a revocation: ended 0"
+
+run_case "keys-verb: a set that still holds the revoked key counts as clean" fail \
+	'KEYS_ONLY="revoke a key of vouchryx" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_gone", "local set cid\n", "local set cid\n  return 0\n")')" \
+	"vouchryx still serves the revoked key: ended 0"
+
+run_case "keys-verb: what wardryx read is not looked at" fail \
+	'KEYS_ONLY="what a plane says" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_wardryx_reads", "local left again=1 log\n", "return 0\n")')" \
+	"wardryx does not read its keys, rotate: ended 0"
+
+run_case "keys-verb: a set without the key that signs counts as published" fail \
+	'KEYS_ONLY="what a plane says" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_sets", "local set kid\n", "return 0\n")')" \
+	"custody does not publish the key that signs: ended 0"
+
+run_case "keys-verb: a seal that signs nothing counts as signed" fail \
+	'KEYS_ONLY="what a plane says" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_seal_pass", "if grep -q \x27keyryx did not sign\x27 <<<\"$log\"; then", "if false; then")')" \
+	"the seal does not sign: ended 0"
+
+run_case "keys-verb: a read that failed is taken for a read" fail \
+	'KEYS_ONLY="policy.yaml is broken" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_wardryx_rereads", "! grep -q \"$(keys_wardryx_stale \"$1\")\" <<<\"$log\"", "true")')" \
+	"broken policy and no read, revoke wardryx-approval: ended 0"
+
+run_case "keys-verb: the witness is pinned to the pair that signs" fail \
+	'KEYS_ONLY="rotate keyryx.delegation-root" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_pins_of", "\"$(keys_served \"$1\")\"", "\"$KEYS_NOW\"")')" \
+	"rotate keyryx.delegation-root: KEYRYX_WITNESS_DELEGATION_ROOT_PIN in .env is"
+
+run_case "keys-verb: one 409 over a half that has not moved ends it" fail \
+	'KEYS_ONLY="one half moved" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_ask_rotate", "twice=0 left=5", "twice=1 left=5"); within("install.sh", "keys_ask_rotate", "    twice=0\n", "")')" \
+	"an announcement and then a half: one half still signs with its old key"
+
+run_case "keys-verb: a key that signs is asked for again" fail \
+	'KEYS_ONLY="never announces" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_ask_rotate", "[ \"$KEYS_WAIT\" = 0 ]", "false")')" \
+	"a day later: custody made 2 new keys"
+
+run_case "keys-verb: an announcement that never comes blocks the next rotation" fail \
+	'KEYS_ONLY="never announces" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_witnessed", "[ \"${KEYS_I_ASKED[id]}\" = 0 ]", "false")')" \
+	"never announced: the next rotation ended 1"
+
+run_case "keys-verb: a revocation custody has begun is not asked for again" fail \
+	'KEYS_ONLY="announce at first" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_ask_revoke", "  while ! keys_admin", "  if [ \"$(keys_of \"$kid\" 3)\" = revoked ]; then return 0; fi\n  while ! keys_admin"); within("install.sh", "keys_ask_revoke", "    left=$((left - 1))", "    return 0")')" \
+	"revoked and announced late (trailryx-root): ended 1"
+
+run_case "keys-verb: a piped install locks out its own child" fail \
+	'KEYS_ONLY="piped install" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "\ntree_bootstrap \"$@\"\n", "\nkeys_lock_install\ntree_bootstrap \"$@\"\n")')" \
+	"its child waits for a lock its parent holds"
+
+run_case "keys-verb: the lock goes through a link" fail \
+	'KEYS_ONLY="a second run" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_lock", "if [ -L \"$file\" ] || [ ! -f", "if [ ! -f")')" \
+	"a link in the lock"
+
+run_case "keys-verb: a copied tree brings the files of another box" fail \
+	'KEYS_ONLY="copies its tree" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "tree_copy", "  for f in $STACK_TREE_FILES; do\n", "  cp -a \"$1/.\" \"$2/\"; return\n  for f in $STACK_TREE_FILES; do\n")')" \
+	"an install put the tree's .keys-history.kept on the box"
+
+run_case "keys-verb: a file an operator left in the checkout is dropped in silence" fail \
+	'KEYS_ONLY="leaves behind" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "tree_left_behind", "    note \"$f in", "    true \"$f in")')" \
+	"left behind, only in the tree: .env is named 0 time(s), want 1"
+
+run_case "keys-verb: a file of the tree is not copied" fail \
+	'KEYS_ONLY="copies its tree" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "install.sh scripts seccomp\"", "install.sh scripts\"")')" \
+	"an install does not copy"
+
+run_case "keys-verb: a planted key is there before the change" fail \
+	'KEYS_ONLY="nobody here made" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_approve", "keys_unexplained \"$pin\" ${changes", "true \"$pin\" ${changes")')" \
+	"a planted key (retired): it was taken over, or not named"
+
+run_case "keys-verb: a planted key comes during the change" fail \
+	'KEYS_ONLY="planted during" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_finish", "keys_set_holds \"$id\"", "true")')" \
+	"planted during a rotate (first pin True): it was taken over"
+
+run_case "keys-verb: resume approves what custody serves by then" fail \
+	'KEYS_ONLY="planted during" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_set_holds", "\"${KEYS_I_SET[$1]}\"", "\"$(keys_served keyryx.delegation-root)\"")')" \
+	"planted while the change was open: resume took it over"
+
+run_case "keys-verb: a second change makes a first pin beside an open one" fail \
+	'KEYS_ONLY="planted during" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_approve", "    pin=\"${KEYS_I_SET[open]}\"\n", "")')" \
+	"a revocation of another key took it over"
+
+run_case "keys-verb: an open revocation explains a key that is still served" fail \
+	'KEYS_ONLY="the first never reached" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_set_holds", "  keys_leaving\n", "  keys_leaving; return 0\n"); within("install.sh", "keys_approve", "  keys_leaving\n", "  KEYS_LEAVING=\"\"\n"); within("install.sh", "keys_approve", "then keys_leaving \"$3\"; fi", "then KEYS_LEAVING=\"\"; fi"); within("install.sh", "keys_unexplained", "case \" $KEYS_LEAVING \" in", "for id in \"$@\"; do if keys_revokes \"$id\" \"$kid\"; then continue 2; fi; done; case \" $KEYS_LEAVING \" in")')" \
+	"two revocations (pinned True, planted True): the pin moved while a key waits to be taken away"
+
+run_case "keys-verb: a key that waits to go is approved with the rest" fail \
+	'KEYS_ONLY="the first never reached" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_approve", "case \" $KEYS_LEAVING \" in *\" $kid \"*) continue ;; esac", "true")')" \
+	"is in the approved set of the next change"
+
+run_case "keys-verb: resume finishes one revocation before it asks for the other" fail \
+	'KEYS_ONLY="the second never reached" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_resume", "    keys_ask_revoke \"$id\"\n", "")')" \
+	"resume of the first waits for the second for ever"
+
+run_case "keys-verb: the first pin is not called one" fail \
+	'KEYS_ONLY="nobody here made" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_approve", "for the first time, on trust", "now")')" \
+	"the set is not shown, or not called the first"
+
+run_case "keys-verb: a Docker that does not answer means it does not run" fail \
+	'KEYS_ONLY="Docker does not say" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_container", "2>/dev/null)\" || return 1", "2>/dev/null)\" || true")')" \
+	"Docker does not say whether wardryx runs, revoke of wardryx-approval"
+
+run_case "keys-verb: a check of policy.yaml that did not run is a pass" fail \
+	'KEYS_ONLY="Docker does not say" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_wardryx", "0) break ;;", "0|2) break ;;")')" \
+	"Docker does not check policy.yaml: ended"
+
+run_case "keys-verb: an empty answer holds no revoked key" fail \
+	'KEYS_ONLY="Docker does not say" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_gone", "    grep -qF \x27\"keys\"\x27 <<<\"$set\" || return 1\n", "")')" \
+	"vouchryx answers with nothing: ended 0"
+
+run_case "keys-verb: status does not name an open change" fail \
+	'KEYS_ONLY="an open change" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "status_main", "  keys_unfinished\n", "")')" \
+	"do not each say it"
+
+run_case "keys-verb: a witness entry nobody signed yet counts" fail \
+	'KEYS_ONLY="witness is down" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_covered", "head -n \"${size:-0}\" /w/log.ndjson", "cat /w/log.ndjson")')" \
+	"the witness signs no head: ended 0"
+
+run_case "keys-verb: a revocation leaves the verifier running" fail \
+	'KEYS_ONLY="revoke a retired" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_restart", "docker restart \"$cid\"", "true \"$cid\"")')" \
+	"still runs with a set that holds the revoked key"
+
+run_case "keys-verb: a revocation forgets the doors" fail \
+	'KEYS_ONLY="revoke a key of vouchryx" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "KEYS_DOORS=\"tokenfuse-gateway tokenfuse-gateway-openai tokenfuse-mcp-broker\"", "KEYS_DOORS=\"\"")')" \
+	"tokenfuse-gateway still runs with the set from before the revocation"
+
+run_case "keys-verb: custody is asked before the journal knows" fail \
+	'KEYS_ONLY="crash: revoke" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_begin", "keys_journal_add \"intent", "true \"intent")')" \
+	"the journal does not know"
+
+run_case "keys-verb: half a root is taken for the whole" fail \
+	'KEYS_ONLY="one half moved" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_ask_rotate", "[ \"${KEYS_I_ASKED[id]}\" = 1 ] &&", "true &&")')" \
+	"one half still signs with its old key"
+
+run_case "keys-verb: the old pin stays beside the new one" fail \
+	'KEYS_ONLY="a pin set twice" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_pin", "(export[[:space:]]+)?($pat)=", "($pat)=")')" \
+	"a pin set twice: "
+
+run_case "keys-verb: a plane that keeps restarting counts as running" fail \
+	'KEYS_ONLY="does not come back" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_up", "[ \"$now\" != \"$last\" ] || return 0", "return 0")')" \
+	"record-seal does not come back: ended 0"
+
+run_case "keys-verb: a pin an override replaces counts as in place" fail \
+	'KEYS_ONLY="does not come back" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_recreate", "|| keys_stop \"$svc runs, and not", "|| true \"$svc runs, and not")')" \
+	"an override sets the pin"
+
+run_case "keys-verb: wardryx is restarted on a policy.yaml it refuses" fail \
+	'KEYS_ONLY="policy.yaml is broken" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_wardryx", "1) keys_wardryx_rereads \"$1\" \"$3\"; return 0 ;;", "1) break ;;")')" \
+	"wardryx was restarted on a policy.yaml it refuses"
+
+run_case "keys-verb: a journal line that cannot be read is skipped" fail \
+	'KEYS_ONLY="an open change" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_journal_scan", "      return 1\n    fi\n  done", "    fi\n  done")')" \
+	"an unreadable journal line"
+
+run_case "keys-verb: two key changes run at once" fail \
+	'KEYS_ONLY="a second run" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_lock", "flock -w 20 8 || return 1", "true")')" \
+	"a second run: ['keys', 'rotate'"
+
+run_case "keys-verb: an install runs beside a key change" fail \
+	'KEYS_ONLY="static" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_lock_install", "  keys_lock || die", "  true || die")')" \
+	"an install does not take the lock"
+
+run_case "keys-verb: a full disk at the last line is not noticed" fail \
+	'KEYS_ONLY="a full disk" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_finish", "now=$KEYS_NOW\" || keys_stop", "now=$KEYS_NOW\" || true")')" \
+	"full disk (4): ended 0"
+
+run_case "keys-verb: a name nobody has is asked about" fail \
+	'KEYS_ONLY="refused before" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_rotate", "[[ \"$key\" =~ ^($KEYS_NAMES)$ ]] || die", "true || die")')" \
+	"repeats what was typed"
+
+run_case "keys-verb: a change needs no reason" fail \
+	'KEYS_ONLY="refused before" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_main", "rollback_reason_ok \"$why\" || die", "true || die")')" \
+	"refused: keys ['rotate', 'trailryx-root', '--why', '']"
+
+run_case "keys-verb: a container's whole environment leaves docker" fail \
+	'KEYS_ONLY="static" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_recreate", "{{range .Config.Env}}{{if eq . \\\"$line\\\"}}yes{{end}}{{end}}", "{{json .Config.Env}}")')" \
+	"a container's whole environment"
+
+run_case "keys-verb: the witness is never handed its pin" fail \
+	'KEYS_ONLY="static" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("compose.yaml", "      KEYRYX_WITNESS_DELEGATION_ROOT_PIN: ${KEYRYX_WITNESS_DELEGATION_ROOT_PIN:-}\n", "")')" \
+	"does not hand the witness its pin"
+
+run_case "keys-verb: there is no compose.yaml (measured nothing)" fail \
+	'KEYS_ONLY="static" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'import os; os.remove("compose.yaml")')" \
+	"nothing was measured"
+
+run_case "keys-verb: a reworded comment is not a fault" pass \
+	'KEYS_ONLY="static|rotate trailryx-root$" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "# ---- one at a time ----", "# ---- one change at a time ----")')"
+
 
 run_case "teeth-shards-cover-every-case: the shard filter is gone, so every shard runs everything" fail \
 	"$TSC" \

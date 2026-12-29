@@ -132,7 +132,7 @@ line_of() { grep -n -m1 -E "$1" install.sh | cut -d: -f1; }
 call="$(line_of '^env_guard_check$')"
 distro="$(line_of 'this expects Debian or Ubuntu; found')"
 apt="$(line_of '^[[:space:]]*apt-get (update|install)')"
-copy="$(line_of 'cp -a ')"
+copy="$(line_of '^[[:space:]]*tree_copy "\$HERE"')"
 write="$(line_of 'cat > \.env <<EOF')"
 if [ -z "$call" ] || [ -z "$distro" ] || [ -z "$apt" ] || [ -z "$copy" ] || [ -z "$write" ]; then
 	bad "the order could not be read (call ${call:-?}, distro ${distro:-?}, apt ${apt:-?}, copy ${copy:-?}, .env ${write:-?}); measured nothing"

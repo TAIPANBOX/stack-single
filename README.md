@@ -112,6 +112,17 @@ drift check of what runs against the pins, and changes nothing. Exit 0 is all
 passed, 1 is a failed check or a difference, 2 is could not measure. See
 [docs/status-command.md](docs/status-command.md).
 
+## Changing a key: `./install.sh keys`
+
+```bash
+STACK_DIR=/opt/agent-stack ./install.sh keys list
+STACK_DIR=/opt/agent-stack ./install.sh keys rotate trailryx-root --why 'the yearly change'
+```
+
+`keys rotate` and `keys revoke` change a key Keyryx custody holds, move this box's pins to
+the key that signs now, restart the planes that hold it and check each. A change that stops
+half way is finished by `keys resume`. See [docs/keyryx.md](docs/keyryx.md).
+
 ## Going backwards by mistake: the install journal and the rollback index
 
 Every run is written to a journal on the box, and a tree below the box's rollback

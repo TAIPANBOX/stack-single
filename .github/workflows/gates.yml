@@ -220,6 +220,9 @@ jobs:
       - name: a peer's signed revocations are carried to vouchryx by a keyless carrier (invariant 94)
         run: ./scripts/peer-revocations-are-carried.sh
 
+      - name: a key is changed with one command, and the change is finished wherever it stops (invariant 99)
+        run: ./scripts/keys-verb-is-safe.sh
+
       - name: no installer message prints a key or secret value
         run: ./scripts/no-key-in-a-message.sh
 

@@ -24,8 +24,8 @@
 #            than it does on A1 (the stub stack fails some checks of its own on both).
 #   B. READ. A stub box does not take every branch. So bash itself prints the functions it holds at
 #      the line where status starts (declare -f, which drops comments), and every function reachable
-#      from status_main, or from tool_hold_main (agent-allow, agent-deny and agent-list leave at the
-#      next line), is searched for the name of one install.sh defines only later. It reads names, not
+#      from status_main, from tool_hold_main (agent-allow, agent-deny and agent-list leave at the
+#      next line) or from keys_main (the line after that), is searched for the name of one install.sh defines only later. It reads names, not
 #      calls: a message or a local that spells a later function's name fails too, and is reworded.
 #
 # Not covered: a variable set only later, and a function name built at run time.
@@ -55,6 +55,12 @@ fi
 # shellcheck disable=SC2016  # the line as install.sh spells it, not an expansion
 if ! grep -q '^case "\${1:-}" in agent-allow|agent-deny|agent-list) tool_hold_main "\$@" ;; esac$' install.sh; then
   echo "FAIL: install.sh does not start the agent-* commands on a line of their own, so this gate measured NOTHING about them."
+  exit 1
+fi
+
+# shellcheck disable=SC2016  # the line as install.sh spells it, not an expansion
+if ! grep -qxF 'if [ "${1:-}" = keys ]; then keys_main "$@"; fi' install.sh; then
+  echo "FAIL: install.sh does not start keys on a line of its own, so this gate measured NOTHING about it."
   exit 1
 fi
 
@@ -183,7 +189,7 @@ import sys
 
 parts = open(sys.argv[1]).read().split("\0") if os.path.exists(sys.argv[1]) else []
 held = dict(zip(parts[0::2], parts[1::2]))
-roots = ["status_main", "tool_hold_main"]
+roots = ["status_main", "tool_hold_main", "keys_main"]
 gone = [n for n in roots + ["stack_checks"] if n not in held]
 if gone:
     print(f"FAIL: bash holds no {' and no '.join(gone)} where status starts, so what it calls was not read and this measured NOTHING.")
@@ -210,9 +216,9 @@ if not later:
 bad = 0
 for name in queue:
     for w in sorted(set(word.findall(held[name])) & later):
-        print(f"FAIL: {name}, which status or an agent-* command reaches, names {w}, and install.sh defines {w} only after they have run and exited: move the definition above stack_checks")
+        print(f"FAIL: {name}, which status, keys or an agent-* command reaches, names {w}, and install.sh defines {w} only after they have run and exited: move the definition above stack_checks")
         bad += 1
-print(f"      read {len(queue)} functions status and the agent-* commands reach; {len(later)} are defined after them")
+print(f"      read {len(queue)} functions status, keys and the agent-* commands reach; {len(later)} are defined after them")
 sys.exit(1 if bad else 0)
 PY
 

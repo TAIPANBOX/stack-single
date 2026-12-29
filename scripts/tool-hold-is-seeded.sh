@@ -350,7 +350,8 @@ ask() { # DIR ENV...
 	shift
 	harness "$d" 'tool_hold_resolve; tool_hold_upgrade_check; printf "passed\n"' "$@"
 }
-snapshot() { (cd "$1" && find . -path ./state -prune -o -type f -exec cksum {} + | sort); }
+# An install holds its lock before it stops (invariant 99): an empty .keys-lock is that, with a byte in it a change.
+snapshot() { (cd "$1" && find . -path ./state -prune -o -type f ! \( -path ./.keys-lock -size 0 \) -exec cksum {} + | sort); }
 docker_calls() { if [ -f "$1/state/log" ]; then grep -c '^docker ' "$1/state/log" || true; else printf 0; fi; }
 
 # C1. who is not asked.

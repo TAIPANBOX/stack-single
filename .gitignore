@@ -3,6 +3,9 @@
 # then edited in place by whoever runs it.
 .env
 .install-history
+.keys-history
+.keys-history.kept
+.keys-lock
 .local-images
 policy.yaml
 environments/

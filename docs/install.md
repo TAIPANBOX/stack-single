@@ -26,6 +26,13 @@ not build (vouchryx and keyryx among them) run as published, and the console's b
 from engine images on `ghcr.io`. Each of those is held to its own repository's signature
 first, so this path fetches cosign too.
 
+## Your own files go in the stack's directory
+
+An install from a checkout copies the files of the release to the stack's directory (`/opt/agent-stack`) and
+nothing else. `.env`, `compose.override.yaml`, `environments/`, `guests.txt`, `guest-callbacks.txt` and `policy.yaml` are
+yours: put them in the stack's directory. One that lies in the checkout and differs from the box's, or is missing
+there, is named in a line and is not copied. Up to 1.24.0 it was copied.
+
 ## Compose profiles: what a re-run does to each one
 
 Every profile in `compose.yaml` is one of two kinds, and the installer treats each by its own rule. The
