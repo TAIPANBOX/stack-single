@@ -2923,7 +2923,7 @@ run_case "env-sources-cleanly: backticks in double quotes pass" fail \
 
 run_case "env-sources-cleanly: a line that is no assignment passes" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "{ fault(\"it is not NAME=value\"); next }", "next")')" \
+	"$(py 'edit("install.sh", "{ fault(\"it is not NAME=value\", \"write it so, or remove it\"); next }", "next")')" \
 	"a second line that is a command"
 
 run_case "env-sources-cleanly: a second word after a value passes" fail \
@@ -2948,7 +2948,7 @@ run_case "env-sources-cleanly: a NUL byte is not looked for" fail \
 
 run_case "env-sources-cleanly: the judge prints the line it refuses" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "\" (\" name \")\"), why; bad = 1", "\" (\" name \")\"), why \" in \" $0; bad = 1")')" \
+	"$(py 'edit("install.sh", "(fix == \"\" ? \"put the value between single quotes\" : fix); bad", "$0; bad")')" \
 	"the refusal prints the value"
 
 run_case "env-sources-cleanly: the lines of a value are run together" fail \
@@ -2958,7 +2958,7 @@ run_case "env-sources-cleanly: the lines of a value are run together" fail \
 
 run_case "env-sources-cleanly: a comment after a value is refused" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "!~ /^[ \\t]+(#.*)?$/) fault", "!~ /^[ \\t]+$/) fault")')" \
+	"$(py 'edit("install.sh", "!~ /^[ \\t]+(#.*)?\\r?$/) fault", "!~ /^[ \\t]+\\r?$/) fault")')" \
 	"a comment after a value"
 
 run_case "env-sources-cleanly: the bare value an earlier release wrote is refused" fail \
@@ -3101,8 +3101,78 @@ run_case "env-sources-cleanly: a placeholder endpoint is not marked" fail \
 
 run_case "env-sources-cleanly: an endpoint the operator set is rewritten" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "  grep -qxF -- \"$WG_PLACEHOLDER\" .env || return 0\n", "")')" \
+	"$(py 'edit("install.sh", "  grep -qxF -- \"$WG_PLACEHOLDER\" .env || return 0\n  tmp=", "  tmp=")')" \
 	"an endpoint the operator set to loopback is rewritten"
+
+run_case "env-sources-cleanly: the settings are sourced in the caller's locale" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  local rc=0 LC_ALL=C\n", "  local rc=0\n")')" \
+	"does not source the settings in the C locale"
+
+run_case "env-sources-cleanly: the name is not compared with the open file" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if [ \"$open\" != \"$named\" ]; then", "if false; then")')" \
+	"in place of the one that was opened is read"
+
+run_case "env-sources-cleanly: a file others can write is read" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if [ $((8#$mode & 8#022)) -ne 0 ]; then", "if false; then")')" \
+	"a .env others can write"
+
+run_case "env-sources-cleanly: a file that cannot be read is refused with no reason" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "[ -n \"$ENV_FAULTS\" ] || ENV_FAULTS=", "true || ENV_FAULTS=")')" \
+	"is refused with no reason"
+
+run_case "env-sources-cleanly: the CR of a line end stays in the value" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "        if (c == \"\\r\" && i == n) break\n", "")')" \
+	"lines that end in CR LF"
+
+run_case "env-sources-cleanly: a byte order mark is not taken off" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "      $0 = substr($0, 4)\n", "")')" \
+	"a byte order mark before a comment"
+
+run_case "env-sources-cleanly: a setting behind a byte order mark is read past" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "\\r?$/) { fault(\"a byte", "\\r?$/ && 0) { fault(\"a byte")')" \
+	"a byte order mark stands before the first setting"
+
+run_case "env-sources-cleanly: a check reads a line of .env with its CR" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  v=\"${v%$\x27\\r\x27}\"   # a file with CR LF line ends\n", "")')" \
+	"with its quote or its CR"
+
+run_case "env-sources-cleanly: a refusal names a piece of a password" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", " \" \" v \" \")) ? \"$\" v : \"a $NAME\" }", " \" \" v \" \")) ? \"$\" v : \"$\" v }")')" \
+	"says 'sekret'"
+
+run_case "env-sources-cleanly: a quoted default may hold a quote" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  case \"$value\" in \"\x27\"*", "  : || case \"$value\" in \"\x27\"*")')" \
+	"add_env_default writes a value"
+
+run_case "env-sources-cleanly: the answers are not judged when they are given" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "then env_quotable ALERT_TO", "then : ALERT_TO")')" \
+	"does not judge the notification answers when"
+
+run_case "env-sources-cleanly: typed_set_env takes a quote" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "typed_set_env() { # NAME VALUE: replace or add NAME in .env, single-quoted\n  local tmp\n  case", "typed_set_env() { # NAME VALUE: replace or add NAME in .env, single-quoted\n  local tmp\n  : || case")')" \
+	"typed_set_env writes a value that closes its own quote"
+
+run_case "env-sources-cleanly: the operator's own endpoint is called a placeholder" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "    grep -qxF -- \"$WG_PLACEHOLDER\" .env || return 0\n    note", "    note")')" \
+	"is called a placeholder"
+
+run_case "env-sources-cleanly: the environment's mail settings are not judged first" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "2>/dev/null || env_quotable ALERT_TO", "2>/dev/null || : ALERT_TO")')" \
+	"notification settings in its preflight"
 
 run_case "root-temp-files: a device is issued with loopback as its endpoint" fail \
 	'./scripts/root-temp-files-are-private.sh' \

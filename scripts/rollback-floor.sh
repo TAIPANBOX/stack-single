@@ -37,6 +37,7 @@
 # (teeth cases: scripts/gates-have-teeth.sh, "rollback-floor: ...";
 #  scenarios: features/the-box-does-not-go-backwards-by-accident.feature)
 set -euo pipefail
+umask 022   # a .env its group can write is refused (CLAUDE.md invariant 101)
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 

@@ -34,6 +34,7 @@
 # block, a hostile file that runs nothing, no released form or no check line is
 # reported and fails.
 set -uo pipefail
+umask 022   # a .env its group can write is refused, and some machines make files so
 cd "$(dirname "$0")/.."
 fail=0
 lines=$(grep -nE '^[[:space:]]*add_env_default [A-Z_]+ ' install.sh || true)
@@ -165,17 +166,55 @@ hostile "a lead byte before the closing quote" $'A="\x81"\ntouch ran\n'
 hostile "a name the shell evaluates" $'RANDOM=\'HOME[$(touch ran)]\'\n' C taken
 # In these locales the second byte of a character can be the byte of a backslash, so a shell and a reader of bytes
 # see different text. The value is written out again as bytes between single quotes, whose byte is never one.
-locales=0
+#
+# And a character may be left unfinished: there bash takes the quote that closes a value as its last byte, and
+# reads the next line's value as code. That is about the file env_read writes, so it is sourced in the C locale.
+# A Linux box or runner seldom has such a locale, so this builds its own, in a directory only it reads.
+measured=""
 have="$(locale -a 2>/dev/null)" || have=""
-for loc in zh_CN.GBK zh_CN.gbk zh_CN.GB18030 zh_CN.gb18030 zh_TW.Big5 zh_TW.big5 ja_JP.SJIS ja_JP.sjis; do
+if [ "$(uname -s)" = Linux ]; then
+  mkdir -p "$d/locales"
+  for loc in zh_CN.GB18030 zh_TW.EUC-TW; do
+    # localedef warns about these charsets and ends 1 with the locale made: whether it works is asked below.
+    localedef --no-archive -i "${loc%.*}" -f "${loc#*.}" "$d/locales/$loc" >/dev/null 2>&1 || true
+    if [ -d "$d/locales/$loc" ]; then have="$have"$'\n'"$loc"; fi
+  done
+  export LOCPATH="$d/locales"
+fi
+unfinished() { # BYTES LOCALE
+  local out
+  printf "SMTP_USER='%b'\nSMTP_PASS='; touch ran; '\nSMTP_HOST='%b'\n" "$1" "$1" >"$d/.env"
+  if runs_raw "$2"; then measured="$measured $2"; fi
+  rm -f "$d/ran"
+  LC_ALL="$2" block values SMTP_USER SMTP_PASS SMTP_HOST >"$d/ours"
+  [ ! -e "$d/ran" ] || no "reading .env ran a command: a character left unfinished before the closing quote under $2"
+  printf "SMTP_USER=%b\0SMTP_PASS=; touch ran; \0SMTP_HOST=%b\0" "$1" "$1" >"$d/want"
+  cmp -s "$d/ours" "$d/want" || no "a value that ends in an unfinished character is not read byte for byte under $2"
+}
+for loc in zh_CN.GBK zh_CN.gbk zh_CN.GB18030 zh_CN.gb18030 zh_TW.Big5 zh_TW.big5 ja_JP.SJIS ja_JP.sjis zh_TW.EUC-TW zh_TW.euctw; do
   grep -qxF "$loc" <<<"$have" || continue
+  case "$loc" in
+    *GB18030|*gb18030) unfinished '\0217''0' "$loc" ;;
+    *EUC-TW|*euctw) unfinished '\0216\0241' "$loc" ;;
+  esac
   printf 'A="\x81\x5c$(touch ran)"\n' >"$d/.env"
   runs_raw "$loc" || continue  # this bash does not read that pair as one character here
-  locales=$((locales + 1))
+  measured="$measured $loc"
   rm -f "$d/ran"
   LC_ALL="$loc" block values A >/dev/null
   [ ! -e "$d/ran" ] || no "reading .env ran a command: a character of two bytes under $loc"
 done
+locales="$(tr ' ' '\n' <<<"$measured" | sort -u | grep -c . || true)"
+if [ "$locales" = 0 ] && [ "$(uname -s)" = Linux ]; then
+  no "no locale with characters of more than one byte could be built or used here (localedef with the GB18030 and EUC-TW charmaps, Debian and Ubuntu package locales), so what a shell reads there was not measured"
+fi
+unset LOCPATH
+# Whatever locales there are, the file env_read wrote is sourced in the C locale, and the caller's is back afterwards.
+printf 'WG_IFACE=1\n' >"$d/.env"
+# shellcheck disable=SC2016
+out="$(cd "$d" && { sed '$d' block.sh; printf '%s\n' 'rm() { echo "inside=${LC_ALL:-}"; command rm "$@"; }' 'env_load .env; echo "after=$LC_ALL"'; } >lc.sh && LC_ALL=en_US.UTF-8 bash ./lc.sh 2>/dev/null)"
+grep -qx 'inside=C' <<<"$out" || no "env_load does not source the settings in the C locale: $out"
+grep -qx 'after=en_US.UTF-8' <<<"$out" || no "env_load leaves another locale behind: $out"
 # A NUL ends a line for some readers and is dropped by bash.
 rm -f "$d/ran"
 printf 'A=1 #\000\n\000touch ran\n' >"$d/.env"
@@ -188,6 +227,20 @@ for v in 'A="$NOPE"' 'A="$1"' 'A="$$"' 'A="$_"' 'A="$UID"' 'A=~/x' 'A=x:~/y' 'A=
   out="$(block judge .env)" && no "a line whose value cannot be told from the file is taken: $v"
   grep -q 'line 1' <<<"$out" || no "the refusal of '$v' names no line: $out"
 done
+# A refusal says what to write, and single quotes only where they give the value that was meant.
+says() { # CONTENT WANT [NOT]
+  printf '%s\n' "$1" >"$d/.env"
+  out="$(block judge .env)" && no "'$1' is taken"
+  grep -qF -- "$2" <<<"$out" || no "the refusal of '$1' does not say '$2': $out"
+  if [ -n "${3:-}" ] && grep -qF -- "$3" <<<"$out"; then no "the refusal of '$1' says '$3': $out"; fi
+}
+says 'A=~/x' 'write the full path' 'single quotes'
+says 'A="$HOME/x"' 'uses $HOME, which no line above sets (write the full path or value'
+says 'A="pa$sekretword"' 'uses a $NAME' sekret
+says 'A=a b' 'put the value between single quotes'
+says 'A=1 \' 'put the value between single quotes'
+says $'A="x\\\ny"' 'write it on one line' 'single quotes'
+says 'A' 'write it so, or remove it' 'single quotes'
 
 # ---- 4. what is read is what bash gives ------------------------------------------------------
 names="$(sed -n '/^ENV_SETTINGS="$/,/^"$/p' <<<"$fn" | grep -v '"' | tr ' ' '\n')"
@@ -232,8 +285,54 @@ fine "double quotes with a variable" $'DOMAIN=example.com\nWG_IFACE=1\nALERT_TO=
 fine "a value set twice, and used between" $'WG_IFACE=1\nSMTP_USER="$WG_IFACE"\nWG_IFACE=2\n'
 fine "quotes side by side" $'ALERT_TO=a"b c"\'d e\'f\\\'\n'
 fine "a comment after a value" $'WG_IFACE=1 # home; touch ran\nSMTP_USER=\'x\'   # y\n'
-fine "export, spaces at the end, a carriage return and no last newline" $'export WG_IFACE=1  \nALERT_TO=x\r\n  SMTP_USER=2'
+fine "export, spaces at the end and no last newline" $'export WG_IFACE=1  \nALERT_TO=x\n  SMTP_USER=2'
 fine "bytes above ASCII" $'ALERT_TO="\xd0\x9e\xd0\xbf\xd1\x81 \x81\x5cx"\nSMTP_FROM=\'\xff\xfe\'\n'
+
+# Line ends of CR LF and a byte order mark: bash keeps both. compose drops the mark, and the CR where it is not between
+# quotes, so what is read is what compose reads. The expected values are written here, and asked of compose too where there is one.
+as_compose() { # NAME CONTENT VALUE..., for ALERT_TO SMTP_USER SMTP_FROM
+  local what="$1" n i=0
+  printf '%s' "$2" >"$d/.env"; shift 2
+  : >"$d/want"
+  for n in ALERT_TO SMTP_USER SMTP_FROM; do printf '%s=%s\0' "$n" "$1" >>"$d/want"; shift; done
+  block values ALERT_TO SMTP_USER SMTP_FROM >"$d/ours" || { no "$what: refused: $(tr '\0' ' ' <"$d/ours")"; return; }
+  cmp -s "$d/ours" "$d/want" || no "$what: the values are not the ones compose reads: $(tr '\0' ' ' <"$d/ours" | od -c | head -4)"
+  docker compose version >/dev/null 2>&1 || return 0
+  mkdir -p "$d/compose"; cp "$d/.env" "$d/compose/.env"
+  # shellcheck disable=SC2016
+  printf '%s\n' 'services: {x: {image: x, environment: {ALERT_TO: "${ALERT_TO}", SMTP_USER: "${SMTP_USER}", SMTP_FROM: "${SMTP_FROM}"}}}' >"$d/compose/compose.yaml"
+  if ! ( cd "$d/compose" && env -i PATH="$PATH" HOME="$HOME" docker compose config --format json ) >"$d/compose/out" 2>"$d/compose/err"; then
+    no "$what: compose does not read this file: $(tail -1 "$d/compose/err")"; return
+  fi
+  python3 - "$d/compose/out" "$d/want" <<'PY' || no "$what: compose reads other values than the ones expected here"
+import json, sys
+got = json.load(open(sys.argv[1]))["services"]["x"]["environment"]
+want = dict(p.split("=", 1) for p in open(sys.argv[2], newline="").read().split("\0") if p)
+sys.exit({k: v for k, v in got.items()} != want)
+PY
+  asked=$((asked + 1))
+}
+asked=0
+as_compose "lines that end in CR LF" $'ALERT_TO=x\r\n# a comment\r\n\r\nSMTP_USER=\'a b\'\r\nSMTP_FROM="c d"  # e\r\n' x 'a b' 'c d'
+as_compose "a value over two lines that end in CR LF" $'ALERT_TO=\'one\r\ntwo\'\r\nSMTP_USER=u\r\nSMTP_FROM=f' $'one\r\ntwo' u f
+as_compose "empty values, CR LF" $'ALERT_TO=\'\'\r\nSMTP_USER=\r\nSMTP_FROM=f \r\n' '' '' f
+printf 'TOKENFUSE_MCP_SECRET_SCOPES=a=b|c\r\n' >"$d/.env"
+[ "$(block values TOKENFUSE_MCP_SECRET_SCOPES | tr -d '\0')" = 'TOKENFUSE_MCP_SECRET_SCOPES=a=b|c' ] || no "the bare value of v1.1.9 keeps the CR of its line"
+as_compose "a byte order mark before a comment" $'\xef\xbb\xbf# mine\nALERT_TO=x\nSMTP_USER=u\nSMTP_FROM=f\n' x u f
+as_compose "a byte order mark on an empty line, CR LF" $'\xef\xbb\xbf\r\nALERT_TO=x\r\nSMTP_USER=u\r\nSMTP_FROM=f\r\n' x u f
+says $'\xef\xbb\xbfALERT_TO=x' 'a byte order mark stands before the first setting' 'single quotes'
+# What reads one line of .env by its name reads it without the CR.
+getters=0
+for f in $(grep -oE '^[a-z_]+_env_get\(\)' install.sh | tr -d '()'); do
+  getters=$((getters + 1))
+  printf "A='1'\r\nNAME='a b'\r\n" >"$d/.env"
+  { sed -n "/^$f() {/,/^}/p" install.sh; printf '%s NAME\n' "$f"; } >"$d/get.sh"
+  [ "$(STACK_DIR="$d" bash "$d/get.sh")" = 'a b' ] || no "$f gives a value of a file with CR LF line ends with its quote or its CR"
+done
+[ "$getters" -ge 6 ] || no "only $getters function(s) that read one line of .env were found, so they were not measured"
+n="$(grep -cE 'sed -n .*\.env' install.sh)"
+stripped="$(grep -E -A1 'sed -n .*\.env' install.sh | grep -cF '\r')"
+[ "$stripped" -ge $((n - 2)) ] || no "$((n - stripped)) line(s) of install.sh read a value of .env by its name and keep the CR of a CR LF line (2 read a part in the middle of one)"
 
 # ---- 4b. a line sets a setting, and nothing else in this script -----------------------------------
 printf '%s\n' 'BUSYBOX_IMAGE=evil' 'STACK_DIR=/evil' 'fail=evil' 'IFS=,' 'PATH=/evil' 'BASH_ENV=/evil' 'LD_PRELOAD=/evil' 'ENV_SETTINGS=evil' \
@@ -271,9 +370,24 @@ if out="$(block judge .env)"; then no "a .env that is a link is read"; elif ! gr
 rm -f "$d/.env"; mkfifo "$d/.env"
 if block judge .env >/dev/null; then no "a .env that is a pipe is read"; fi
 rm -f "$d/.env"; cp "$d/real" "$d/.env"
-if out="$( cd "$d" && { sed '$d' block.sh; printf '%s\n' 'stat() { echo 777; }' 'judge .env'; } >owner.sh && bash ./owner.sh 2>&1 )"; then no "a .env of another user is read"
+if out="$( cd "$d" && { sed '$d' block.sh; printf '%s\n' 'stat() { echo 1:2:777:600; }' 'judge .env'; } >owner.sh && bash ./owner.sh 2>&1 )"; then no "a .env of another user is read"
 elif ! grep -q 777 <<<"$out"; then no "a .env of another user is refused without naming the uid: $out"; fi
-block judge .env >/dev/null || no "a plain .env of the user running this is refused"
+# shellcheck disable=SC2016
+if out="$( cd "$d" && { sed '$d' block.sh; printf '%s\n' 'stat() { case "$*" in *fd/9*) echo 1:2:0:600 ;; *) echo 1:3:0:600 ;; esac; }' 'judge .env'; } >swap.sh && bash ./swap.sh 2>&1 )"; then no "a .env that was put in place of the one that was opened is read"
+elif ! grep -q 'changed while' <<<"$out"; then no "a .env changed under the reader is refused without saying so: $out"; fi
+for m in 666 620 602; do
+  chmod "$m" "$d/.env"
+  if out="$(block judge .env)"; then no "a .env others can write (mode $m) is read"; elif ! grep -q 'chmod 600 ' <<<"$out"; then no "a .env others can write is refused without the line that corrects it: $out"; fi
+done
+chmod 000 "$d/.env"
+if [ ! -r "$d/.env" ]; then
+  out="$(block judge .env)" && no "an unreadable .env is taken"
+  grep -q 'could not be opened' <<<"$out" || no "a .env that cannot be read is refused with no reason: $out"
+fi
+for m in 644 600; do
+  chmod "$m" "$d/.env"
+  block judge .env >/dev/null || no "a plain .env of the user running this is refused (mode $m)"
+done
 [ -z "$(find "$d/private" -mindepth 1)" ] || no "reading .env leaves its private copy behind"
 
 # ---- 5. an address is an address ---------------------------------------------------
@@ -315,7 +429,8 @@ if grep -q '^public_address() {' <<<"$fn"; then
   # With no address the loopback written is marked as a placeholder, and the next run that finds one replaces it.
   settle() { ( cd "$d" && { sed '$d' block.sh; printf 'PUBLIC_IP=%s\nwg_endpoint_settle %s\n' "$1" "$2"; } >settle.sh && bash ./settle.sh ) 2>&1; }
   printf 'WG_ENDPOINT_HOST=127.0.0.1\nWG_IFACE=x\n' >"$d/.env"
-  settle 127.0.0.1 0 >/dev/null
+  out="$(settle 127.0.0.1 0)"
+  grep -q 'WG_ENDPOINT_HOST' <<<"$out" || no "with no address found nothing tells the operator to set WG_ENDPOINT_HOST: $out"
   [ "$(grep -c '^# wg-endpoint: placeholder' "$d/.env")" = 1 ] || no "a run that found no address does not say in .env that the endpoint is a placeholder"
   settle 127.0.0.1 1 >/dev/null
   [ "$(grep -c '^# wg-endpoint: placeholder' "$d/.env")" = 1 ] || no "a second run with no address marks the placeholder again"
@@ -324,11 +439,14 @@ if grep -q '^public_address() {' <<<"$fn"; then
   printf 'WG_ENDPOINT_HOST=127.0.0.1\n' >"$d/.env"
   settle 198.51.100.7 1 >/dev/null
   [ "$(cat "$d/.env")" = 'WG_ENDPOINT_HOST=127.0.0.1' ] || no "an endpoint the operator set to loopback is rewritten"
+  for v in 127.0.0.1 vpn.example.com; do
+    printf 'WG_ENDPOINT_HOST=%s\n' "$v" >"$d/.env"
+    [ -z "$(settle 127.0.0.1 1)" ] || no "an endpoint of the operator's own ($v) is called a placeholder"
+  done
   is_ip "offline" 192.168.1.2 "$(find_ip '' 6 '192.168.1.2 10.0.0.1' 0)"
   is_ip "offline, the host's list starts with something else" 10.0.0.1 "$(find_ip '' 6 '$(touch ran) 10.0.0.1' 0)"
   out="$(find_ip '' 6 '' 1)"
   is_ip "offline with no hostname -I" 127.0.0.1 "$out"
-  grep -q 'WG_ENDPOINT_HOST' <<<"$out" || no "with no address found nothing tells the operator to set WG_ENDPOINT_HOST: $out"
   [ ! -e "$d/ran" ] || no "finding the address ran what the service answered"
   grep -q '^public_ip_find$' install.sh || no "install.sh does not call public_ip_find"
 else
@@ -399,7 +517,27 @@ PY
   bash "$d/set.sh" NAME 'a b|c' >/dev/null 2>&1 || no "$f refuses an ordinary value"
   [ "$(cd "$d" && bash -c '. set/.env; printf %s "$NAME"')" = 'a b|c' ] || no "$f does not write an ordinary value back"
 done
-[ "$writers" -ge 4 ] || no "only $writers function(s) that write a quoted value into .env were found, so the writers were not measured"
+# add_env_default with sq_, which puts the quotes on. And the answers of a run, judged before anything is changed.
+{ printf '%s\n' 'set -euo pipefail' 'note() { :; }' 'die() { printf "die: %s\n" "$*"; exit 9; }'
+  sed -n '/^add_env_default() {/,/^}/p; /^sq_() {/p' install.sh
+  # shellcheck disable=SC2016
+  printf '%s\n' 'add_env_default NAME "$(sq_ "$1")"'; } >"$d/set/add.sh"
+for v in "x'; touch ran; '" "it's" $'x\ntouch ran' $'x\r'; do
+  printf 'KEEP=1\n' >"$d/set/.env"
+  if ( cd "$d/set" && bash ./add.sh "$v" ) >/dev/null 2>&1; then no "add_env_default writes a value that closes its own quote or breaks its line, which compose cannot read"; fi
+  [ "$(cat "$d/set/.env")" = 'KEEP=1' ] || no "add_env_default changes .env while refusing a value"
+  if out="$(SMTP_PASS="$v" block env_quotable SMTP_HOST SMTP_PASS)"; then no "an answer with a quote or a line break is taken"; fi
+  grep -q 'SMTP_PASS' <<<"$out" || no "an answer is refused without its name: $out"
+  if grep -qF "it's" <<<"$out"; then no "the refusal of an answer prints it"; fi
+done
+printf 'KEEP=1\n' >"$d/set/.env"
+( cd "$d/set" && bash ./add.sh 'a "b" $c|`d`' ) >/dev/null 2>&1 || no "add_env_default refuses an ordinary value"
+[ "$(cd "$d/set" && bash -c '. ./.env; printf %s "$NAME"')" = 'a "b" $c|`d`' ] || no "add_env_default does not write an ordinary value back"
+SMTP_PASS='a "b" $c' block env_quotable SMTP_PASS SMTP_USER >/dev/null || no "an ordinary answer is refused"
+grep -q 'then env_quotable ALERT_TO SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASS SMTP_TLS; fi$' install.sh || no "install.sh does not judge the notification answers when they are given"
+grep -A3 '^env_preflight$' install.sh | grep -q '|| env_quotable ALERT_TO SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASS SMTP_TLS$' || no "install.sh does not judge the environment's notification settings in its preflight"
+if grep -qF "'\\\\''" install.sh; then no "install.sh still writes an escaped quote into .env, which compose cannot read"; fi
+[ "$writers" -ge 5 ] || no "only $writers function(s) that write a quoted value into .env were found, so the writers were not measured"
 
 # ---- 7. a check names a variable, it does not carry its value --------------------------
 python3 - <<'PY' || fail=1
@@ -441,4 +579,4 @@ PY
 [ "$judged" -ge 20 ] || no "only $judged hostile files were judged"
 rm -rf "$d"
 [ "$fail" = 0 ] || exit 1
-echo "OK: every literal .env default is shell-safe, nothing sources .env, $judged hostile files ran nothing ($locales locale(s) with a backslash inside a character), and $compared files, those of $tags released tags among them, read as bash reads them."
+echo "OK: every literal .env default is shell-safe, nothing sources .env, $judged hostile files ran nothing ($locales locale(s) with a backslash inside a character), and $compared files, those of $tags released tags among them, read as bash reads them (CR LF and a byte order mark as compose does; compose was asked about $asked)."

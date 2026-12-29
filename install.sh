@@ -267,27 +267,28 @@ ENV_BARE=" TOKENFUSE_MCP_SECRET_SCOPES "
 ENV_FAULTS=""
 ENV_TMP=""
 # env_copy FILE COPY: FILE's bytes, read once. It must be a regular file and no link, and belong to root (or to the
-# user running this), and what is copied is the file that was looked at: the name is compared with the open file.
+# user running this) with nobody else allowed to write to it, and what is copied is the file that was looked at: the name is compared with the open file.
 # Nothing here writes FILE: the only thing written is the copy.
 # shellcheck disable=SC2094
 env_copy() { # FILE COPY
-  local open named owner
+  local open named owner mode
   if [ -L "$1" ]; then echo "it is a link, and what a link names can be changed under it: put the file itself there"; return 1; fi
   if [ ! -f "$1" ]; then echo "it is not a regular file"; return 1; fi
   {
-    # GNU stat, then BSD's: device, inode and owner of the open file, and of the name without following it.
-    open="$(stat -L -c %d:%i:%u /dev/fd/9 2>/dev/null || stat -f %d:%i:%u <&9)" || { echo "its owner could not be read"; return 1; }
-    named="$(stat -c %d:%i:%u -- "$1" 2>/dev/null || stat -f %d:%i:%u "$1")" || named=""
+    # GNU stat, then BSD's: device, inode, owner and mode of the open file, and of the name without following it.
+    open="$(stat -L -c %d:%i:%u:%a /dev/fd/9 2>/dev/null || stat -f %d:%i:%u:%Lp <&9)" || { echo "its owner could not be read"; return 1; }
+    named="$(stat -c %d:%i:%u:%a -- "$1" 2>/dev/null || stat -f %d:%i:%u:%Lp "$1")" || named=""
     if [ "$open" != "$named" ]; then echo "it changed while it was being read"; return 1; fi
-    owner="${open##*:}"
-    if [ "$owner" != 0 ] && [ "$owner" != "$EUID" ]; then echo "it belongs to uid $owner, not to root: chown root it once you have read it"; return 1; fi
+    mode="${open##*:}"; owner="${open%:*}"; owner="${owner##*:}"
+    if [ "$owner" != 0 ] && [ "$owner" != "$EUID" ]; then echo "it belongs to uid $owner, not to root: read it, then run chown root:root $STACK_DIR/.env"; return 1; fi
+    if [ $((8#$mode & 8#022)) -ne 0 ]; then echo "its group or every user of this machine can write to it (mode $mode): read it, then run chmod 600 $STACK_DIR/.env"; return 1; fi
     cat <&9 >"$2" || { echo "it could not be read"; return 1; }
   } 9<"$1" || return 1
 }
 # env_read COPY OUT: writes OUT, or prints one line for each place where the value a shell would give is not certain
 # or would run something, and is false. It names the line and the variable, never the value. Read: a plain value, one
 # between single quotes (over several lines too), one between double quotes with $NAME or ${NAME} of a variable set
-# above it, a comment, a blank line, `export`. Refused: the rest, a line joined to the next by a backslash included.
+# above it, a comment, a blank line, `export`, a line that ends in CR LF. Each refusal says what to write. Refused: the rest, a line joined to the next by a backslash included.
 env_read() { # COPY OUT
   local faults
   # tr writes to cmp and to nothing else: both only read the copy.
@@ -295,11 +296,13 @@ env_read() { # COPY OUT
   if ! LC_ALL=C tr -d '\000' <"$1" | cmp -s - "$1"; then echo "line 1: the file holds a NUL byte"; return 1; fi
   : >"$2" || { echo "line 1: no private file could be written"; return 1; }
   faults="$(LC_ALL=C awk -v out="$2" -v known="${ENV_SETTINGS//$'\n'/ }" -v bare="$ENV_BARE" '
-    function fault(why) { printf "line %d%s: %s\n", NR, (name == "" ? "" : " (" name ")"), why; bad = 1; any = 1 }
+    function fault(why, fix) { printf "line %d%s: %s (%s)\n", NR, (name == "" ? "" : " (" name ")"), why, (fix == "" ? "put the value between single quotes" : fix); bad = 1; any = 1 }
+    # Which variable, when that is a name of this machine or a setting; another may be a piece of a password.
+    function which_var(v) { return ((v in ENVIRON) || (v in vals) || index(known, " " v " ")) ? "$" v : "a $NAME" }
     function shell_owned(v) { return v ~ /^(_|RANDOM|SRANDOM|SECONDS|EPOCHSECONDS|EPOCHREALTIME|LINENO|OPTIND|OPTARG|HISTCMD|UID|EUID|PPID|GROUPS|DIRSTACK|FUNCNAME|PIPESTATUS|SHELLOPTS|BASH.*|COMP_.*)$/ }
     function value_of(v) {
-      if (shell_owned(v)) { fault("names a variable the shell sets itself"); return "" }
-      if (!(v in vals)) { fault("names a variable that no line above sets"); return "" }
+      if (shell_owned(v)) { fault("uses " (v ~ /^(RANDOM|SECONDS|UID|EUID|PPID|LINENO)$/ ? "$" v : "a $NAME") ", which the shell sets itself", "write the value itself, or single quotes if a $ is meant"); return "" }
+      if (!(v in vals)) { fault("uses " which_var(v) ", which no line above sets", "write the full path or value, or single quotes if a $ is meant"); return "" }
       return vals[v]
     }
     function keep(v,   out_v, k) {
@@ -311,16 +314,23 @@ env_read() { # COPY OUT
         lines[++kept] = pre name "=\047" out_v v "\047"
       }
     }
+    # As compose reads the file: CR LF ends a line (between quotes the CR is part of the value), and a byte order mark may open the file. The checks that
+    # look a setting up by its name read lines, so a mark right before a setting is refused, not read past.
+    NR == 1 && substr($0, 1, 3) == "\357\273\277" {
+      $0 = substr($0, 4)
+      if ($0 !~ /^[ \t]*(#.*)?\r?$/) { fault("a byte order mark stands before the first setting", "put an empty line above it, or save the file as UTF-8 with no mark"); next }
+    }
     { rest = $0; bad = 0 }
     q == "" {
       name = ""; val = ""; pre = ""
-      if (rest ~ /^[ \t]*(#.*)?$/) next
+      if (rest ~ /^[ \t]*(#.*)?\r?$/) next
       sub(/^[ \t]+/, "", rest)
       if (sub(/^export[ \t]+/, "", rest)) pre = "export "
-      if (rest !~ /^[A-Za-z_][A-Za-z0-9_]*=/) { fault("it is not NAME=value"); next }
+      if (rest !~ /^[A-Za-z_][A-Za-z0-9_]*=/) { fault("it is not NAME=value", "write it so, or remove it"); next }
       name = substr(rest, 1, index(rest, "=") - 1)
       rest = substr(rest, length(name) + 2)
       first = substr(rest, 1, 1)
+      if (index(bare, " " name " ")) sub(/\r$/, "", rest)
       if (index(bare, " " name " ") && first != "\047" && first != "\"" && rest ~ /[|]/ && rest !~ /[&;<>()`$ \t\\\047"]/) { keep(rest); next }
     }
     {
@@ -331,7 +341,7 @@ env_read() { # COPY OUT
         if (q == "d") {
           if (c == "\"") q = ""
           else if (c == "\\") {
-            if (two == "") { fault("a line joined to the next one by a backslash"); break }
+            if (two == "") { fault("a line joined to the next one by a backslash", "write it on one line"); break }
             if (index("$`\"\\", two)) { val = val two; i++ } else val = val c
           }
           else if (c == "`") { fault("a command between backticks"); break }
@@ -349,15 +359,16 @@ env_read() { # COPY OUT
           else val = val c
           continue
         }
+        if (c == "\r" && i == n) break
         if (c == "\047") q = "s"
         else if (c == "\"") q = "d"
         else if (c == " " || c == "\t") {
-          if (substr(rest, i) !~ /^[ \t]+(#.*)?$/) fault("more than one word, outside quotes")
+          if (substr(rest, i) !~ /^[ \t]+(#.*)?\r?$/) fault("more than one word, outside quotes")
           break
         }
         else if (c == "\\" && two == "\047") { val = val two; i++ }
         else if (index("|&;<>()`$\\", c)) { fault("a character the shell acts on, outside quotes"); break }
-        else if (c == "~" && (i == 1 || substr(rest, i - 1, 1) == ":")) { fault("a ~ the shell would turn into a directory, outside quotes"); break }
+        else if (c == "~" && (i == 1 || substr(rest, i - 1, 1) == ":")) { fault("a ~ the shell would turn into a directory, outside quotes", "write the full path"); break }
         else val = val c
       }
       # A faulty line is judged once, and the next is read as a line of its own.
@@ -367,7 +378,7 @@ env_read() { # COPY OUT
       keep(val)
     }
     END {
-      if (q != "") { printf "line %d (%s): a quote that is never closed\n", open, name; any = 1 }
+      if (q != "") { printf "line %d (%s): a quote that is never closed (close it)\n", open, name; any = 1 }
       if (!any) for (i = 1; i <= kept; i++) print lines[i] >out
     }
   ' "$1")" || { echo "line 1: the file could not be read"; return 1; }
@@ -378,13 +389,16 @@ env_read() { # COPY OUT
 # env_load FILE: sets this shell's settings from FILE, or is false with the reason in ENV_FAULTS on one line and
 # nothing set. What it sources is the file env_read wrote, in a directory only this user can enter.
 env_load() { # FILE
-  local rc=0
+  # The settings are sourced in the C locale. In a locale of more than one byte to a character, bash can take the
+  # quote that closes a value as the end of a character the value left unfinished, and read on past it.
+  local rc=0 LC_ALL=C
   ENV_TMP="$(mktemp -d)" || { ENV_FAULTS="no temporary directory could be made"; return 1; }
   ENV_FAULTS="$(env_copy "$1" "$ENV_TMP/copy" && env_read "$ENV_TMP/copy" "$ENV_TMP/settings")" || rc=1
   if [ "$rc" = 0 ]; then
     # shellcheck disable=SC1091  # written by env_read just above
     . "$ENV_TMP/settings"
   fi
+  [ "$rc" = 0 ] || [ -n "$ENV_FAULTS" ] || ENV_FAULTS="it could not be opened or read by this user"
   rm -rf "$ENV_TMP"
   ENV_TMP=""
   ENV_FAULTS="${ENV_FAULTS//$'\n'/; }"
@@ -396,7 +410,7 @@ env_preflight() {
   [ -e "$STACK_DIR/.env" ] || [ -L "$STACK_DIR/.env" ] || return 0
   ( trap 'rm -rf ${ENV_TMP:+"$ENV_TMP"}' EXIT
     env_load "$STACK_DIR/.env" \
-      || die "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there (a value goes between single quotes) and run this again. Nothing was changed."
+      || die "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there and run this again. Nothing was changed."
     env_addresses "Nothing was changed." ) || { EXPLAINED=1; exit 1; }
 }
 env_addresses() { # WHAT WAS CHANGED
@@ -404,6 +418,16 @@ env_addresses() { # WHAT WAS CHANGED
     || die "GATEWAY_BIND in $STACK_DIR/.env is not an address. Correct it there and run this again. $1"
   [ -z "${WG_ENDPOINT_HOST:-}" ] || host_or_address "$WG_ENDPOINT_HOST" \
     || die "WG_ENDPOINT_HOST in $STACK_DIR/.env is neither an address nor a host name, and it goes into the config of every device this box issues. Correct it there and run this again. $1"
+}
+# env_quotable NAME...: a value this run was given goes into .env between single quotes, so it holds none, and no
+# line break. compose reads no escaped quote there.
+env_quotable() {
+  local n
+  for n in "$@"; do
+    case "${!n:-}" in
+      *\'*|*$'\n'*|*$'\r'*) die "$n holds a single quote or a line break, which cannot be written to .env for both of its readers. Leave $n empty here and write that line into $STACK_DIR/.env yourself afterwards, between double quotes. Nothing was written to .env." ;;
+    esac
+  done
 }
 public_address() { # VALUE: whether it is exactly one IPv4 or IPv6 address, and nothing else
   local o='(0|[1-9][0123456789]?|1[0123456789][0123456789]|2[01234][0123456789]|25[012345])' h='[0123456789abcdefABCDEF]{1,4}' v="$1" left right n
@@ -439,7 +463,7 @@ outside_address() { # ADDRESS, one public_address takes
   esac
 }
 # Sets PUBLIC_IP: the address an outside service sees this box at, when its answer is one address the internet can
-# see; else the first address this host lists; else loopback, with a word about it. The answer crosses the internet
+# see; else the first address this host lists; else loopback. The answer crosses the internet
 # and ends in .env.
 public_ip_find() {
   local seen one
@@ -452,9 +476,7 @@ public_ip_find() {
     if loopback_host "$one"; then continue; fi
     if public_address "$one"; then PUBLIC_IP="$one"; return 0; fi
   done <<<"$(tr -s ' \t' '\n' <<<"$seen")"
-  PUBLIC_IP=127.0.0.1
-  note "no address of this box was found, so WG_ENDPOINT_HOST is a placeholder and no device is issued: run this again"
-  note "  when the box has an address, or set WG_ENDPOINT_HOST in .env to the address or name a phone dials"
+  PUBLIC_IP=127.0.0.1   # wg_endpoint_settle says so where .env then holds no endpoint of the operator's
 }
 # Whether an endpoint names the machine that reads it, which no other device can dial.
 loopback_host() { # HOST
@@ -468,6 +490,9 @@ wg_endpoint_settle() { # HAD: 1 when .env held WG_ENDPOINT_HOST before this run
   local tmp
   if loopback_host "$PUBLIC_IP"; then
     [ "$1" = 1 ] || printf '%s\n' "$WG_PLACEHOLDER" >>.env
+    grep -qxF -- "$WG_PLACEHOLDER" .env || return 0
+    note "no address of this box was found, so WG_ENDPOINT_HOST is a placeholder and no device is issued: run this again"
+    note "  when the box has an address, or set WG_ENDPOINT_HOST in .env to the address or name a phone dials"
     return 0
   fi
   grep -qxF -- "$WG_PLACEHOLDER" .env || return 0
@@ -684,6 +709,7 @@ identity_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
   v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
+  v="${v%$'\r'}"   # a file with CR LF line ends
   v="${v#\'}"
   v="${v%\'}"
   printf '%s' "$v"
@@ -710,6 +736,7 @@ vx_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
   v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
+  v="${v%$'\r'}"   # a file with CR LF line ends
   v="${v#\'}"
   v="${v%\'}"
   printf '%s' "$v"
@@ -2551,6 +2578,7 @@ tool_hold_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
   v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
+  v="${v%$'\r'}"   # a file with CR LF line ends
   v="${v#\'}"
   v="${v%\'}"
   printf '%s' "$v"
@@ -3155,7 +3183,7 @@ status_main() {
   [ -r "$STACK_DIR/.env" ] || cannot_measure "$STACK_DIR/.env is not readable by this user: it holds the box's keys, mode 0600. Run status as root. Nothing was changed."
   cd "$STACK_DIR"
   env_load .env \
-    || cannot_measure "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there (a value goes between single quotes). Nothing was changed."
+    || cannot_measure "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there. Nothing was changed."
   gateway_probe_resolve
   [ -n "${GATEWAY_CLIENT_KEYS:-}" ] \
     || cannot_measure "$STACK_DIR/.env holds no client keys: this box was installed before the gateway required them, and compose will not start it without them. Run ./install.sh once to mint them. Nothing was changed."
@@ -3185,6 +3213,8 @@ case "${1:-}" in agent-allow|agent-deny|agent-list) tool_hold_main "$@" ;; esac
 # ---- 0. preflight -----------------------------------------------------------
 [ "$(id -u)" = "0" ] || die "run as root: this installs packages and a firewall rule."
 env_preflight
+# What the environment gives for the notifications is judged here, and what a person types where it is asked.
+grep -q '^ALERT_TO=' "$STACK_DIR/.env" 2>/dev/null || env_quotable ALERT_TO SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASS SMTP_TLS
 [ -r /etc/os-release ] || die "no /etc/os-release: this expects Debian or Ubuntu."
 # shellcheck disable=SC1091  # lives on the target machine, not in this repo
 . /etc/os-release
@@ -3585,6 +3615,7 @@ typed_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
   v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
+  v="${v%$'\r'}"   # a file with CR LF line ends
   v="${v#\'}"
   v="${v%\'}"
   printf '%s' "$v"
@@ -3598,15 +3629,16 @@ typed_file_ok() {
 
 typed_url_ok() {
   local re='^https?://[^[:space:]/?#@]+(/[^[:space:]?#@]*)?/v1$'
+  case "$1" in *\'*) return 1 ;; esac   # it is written to .env between single quotes
   [[ "$1" =~ $re ]]
 }
 
 typed_set_env() { # NAME VALUE: replace or add NAME in .env, single-quoted
-  local tmp val
-  val="$(printf '%s' "$2" | sed "s/'/'\\\\''/g")"
+  local tmp
+  case "$2" in *\'*|*$'\n'*|*$'\r'*) die "the value for $1 holds a quote or a line break, so it was not written to .env" ;; esac
   tmp="$(mktemp)" || die "could not make a temporary file to update .env"
   { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf "%s='%s'\n" "$1" "$val" >>"$tmp"
+  printf "%s='%s'\n" "$1" "$2" >>"$tmp"
   cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
   rm -f "$tmp"
 }
@@ -3755,7 +3787,7 @@ typed_resolve() {
       [ -n "$TYPED_NAME" ] \
         || die "TYPED_MODE=own-model needs TYPED_MODEL_NAME, the model the server should run (qwen2.5:7b for an Ollama). Nothing was installed."
       case "$TYPED_NAME" in
-        *[[:space:]]*) die "TYPED_MODEL_NAME must not contain whitespace. Nothing was installed." ;;
+        *[[:space:]]*|*\'*) die "TYPED_MODEL_NAME must not contain whitespace or a single quote. Nothing was installed." ;;
       esac
       if [ -n "${TYPED_MODEL_KEY_FILE:-}" ]; then
         typed_file_ok "$TYPED_MODEL_KEY_FILE" \
@@ -3879,6 +3911,7 @@ slo_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
   v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
+  v="${v%$'\r'}"   # a file with CR LF line ends
   v="${v#\'}"
   v="${v%\'}"
   printf '%s' "$v"
@@ -4021,6 +4054,7 @@ ceiling_resolve() {
   fi
   if [ -f "$STACK_DIR/.env" ]; then
     saved="$(sed -n "/^RUN_BUDGET_CEILING_USD=/{s///p;q;}" "$STACK_DIR/.env")"
+    saved="${saved%$'\r'}"
     saved="${saved#\'}"
     saved="${saved%\'}"
   fi
@@ -4074,7 +4108,7 @@ key_limits_resolve() {
       key_limit_valid "$kind" "$v" || die "$name is not a value tokenfuse reads (KEY_RPS: calls a second above 0 and at most 1000000, at most three decimals; KEY_BURST: 1 to 1000000; KEY_CONCURRENCY: a whole number 1 to 1000000). Its value is not printed. Nothing was installed."
       KEY_LIMITS_SET="$KEY_LIMITS_SET$name=$v"$'\n'
     elif [ -f "$STACK_DIR/.env" ]; then
-      saved="$(sed -n "/^$name=/{s///p;q;}" "$STACK_DIR/.env")"; saved="${saved#\'}"; saved="${saved%\'}"
+      saved="$(sed -n "/^$name=/{s///p;q;}" "$STACK_DIR/.env")"; saved="${saved%$'\r'}"; saved="${saved#\'}"; saved="${saved%\'}"
       [ -z "$saved" ] || key_limit_valid "$kind" "$saved" \
         || die ".env holds a $name the gateway would refuse to start on. Fix or remove that line. Nothing was changed."
     fi
@@ -4123,6 +4157,7 @@ costcrew_ceiling_resolve() { # before anything is installed: the value, given or
   fi
   if [ -f "$STACK_DIR/.env" ]; then
     saved="$(sed -n "/^COSTCREW_CEILING=/{s///p;q;}" "$STACK_DIR/.env")"
+    saved="${saved%$'\r'}"
     saved="${saved#\'}"
     saved="${saved%\'}"
   fi
@@ -4182,6 +4217,7 @@ firewall_resolve() {
   fi
   if [ -f "$STACK_DIR/.env" ]; then
     saved="$(sed -n "/^TOKENFUSE_FIREWALL=/{s///p;q;}" "$STACK_DIR/.env")"
+    saved="${saved%$'\r'}"
     saved="${saved#\'}"
     saved="${saved%\'}"
   fi
@@ -4238,6 +4274,7 @@ pii_resolve() {
   fi
   if [ -f "$STACK_DIR/.env" ]; then
     saved="$(sed -n "/^TOKENFUSE_DLP_PII=/{s///p;q;}" "$STACK_DIR/.env")"
+    saved="${saved%$'\r'}"
     saved="${saved#\'}"
     saved="${saved%\'}"
   fi
@@ -4757,7 +4794,7 @@ mint_budgets_resolve() {
     [ -z "$why" ] || die "UNIT_BUDGETS $why. It is unit=usd,... (for example agents=100,drills=10), each unit once; unset it to keep the budgets in force. Its value is not printed. Nothing was installed."
     KEY_LIMITS_SET="${KEY_LIMITS_SET:-}UNIT_BUDGETS=$UNIT_BUDGETS"$'\n'
   elif [ -f "$STACK_DIR/.env" ]; then
-    saved="$(sed -n "/^UNIT_BUDGETS=/{s///p;q;}" "$STACK_DIR/.env")"; saved="${saved#\'}"; saved="${saved%\'}"
+    saved="$(sed -n "/^UNIT_BUDGETS=/{s///p;q;}" "$STACK_DIR/.env")"; saved="${saved%$'\r'}"; saved="${saved#\'}"; saved="${saved%\'}"
     [ -z "$saved" ] || [ -z "$(unit_budgets_why "$saved")" ] \
       || die ".env holds a UNIT_BUDGETS that is not unit=usd,... over the minted units. Fix or remove that line. Nothing was changed."
   fi
@@ -6373,6 +6410,7 @@ door_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
   v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
+  v="${v%$'\r'}"   # a file with CR LF line ends
   v="${v#\'}"
   v="${v%\'}"
   printf '%s' "$v"
@@ -6835,6 +6873,7 @@ else
   note "no terminal to ask on: no notifications. Set ALERT_TO and SMTP_HOST in the"
   note "environment and re-run, or edit .env afterwards, to add them."
 fi
+if [ "$ALERT_CONFIGURED_NOW" = 1 ]; then env_quotable ALERT_TO SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASS SMTP_TLS; fi
 
 # ---- 1c. typed answers, asked BEFORE anything long -----------------------------
 # Asked only when nothing has answered it: no TYPED_MODE or TYPED_* in the
@@ -7036,6 +7075,7 @@ local_images_settle() {
     want="stack.invalid/$name:dev"
     # The last line, which is the one compose takes, without its quotes.
     cur="$(sed -n "s/^$var=//p" "$STACK_DIR/.env" | tail -1)"
+    cur="${cur%$'\r'}"
     cur="${cur#[\'\"]}"
     cur="${cur%[\'\"]}"
     case "$cur" in
@@ -7288,8 +7328,8 @@ fi
 wardryx_gateway_role() {
   [ -s .env ] || return 0
   local gw keys new tmp
-  gw="$(sed -n 's/^WARDRYX_GATEWAY=//p' .env | head -n 1 | tr -d "'\"")"
-  keys="$(sed -n 's/^WARDRYX_KEYS=//p' .env | head -n 1 | tr -d "'\"")"
+  gw="$(sed -n 's/^WARDRYX_GATEWAY=//p' .env | head -n 1 | tr -d "'\"\r")"
+  keys="$(sed -n 's/^WARDRYX_KEYS=//p' .env | head -n 1 | tr -d "'\"\r")"
   [ -n "$gw" ] && [ -n "$keys" ] || return 0
   new="$(printf '%s' "$keys" | awk -v gw="$gw" -F, '
     {
@@ -7331,6 +7371,8 @@ wardryx_gateway_role
 add_env_default() {
   local name="$1" value="$2"
   grep -q "^${name}=" .env 2>/dev/null && return 0
+  # sq_ put a quote at each end; a third one, or a line break, would end the value early for a reader.
+  case "$value" in "'"*"'"*"'"|*$'\n'*|*$'\r'*) die "the value for $name holds a quote or a line break, so it was not written to .env" ;; esac
   printf '%s=%s\n' "$name" "$value" >>.env
   note "added $name to .env (new in this release)"
 }
@@ -7375,12 +7417,14 @@ add_env_default GATEWAY_DECLASSIFY_KEY "$(gen 40)"
 # quote or a backtick. Unquoted, `SMTP_PASS=a b` is a value and a command to a
 # shell, so env_load refuses it, and a backtick is refused too. Single quotes are the one form both readers treat
 # literally: compose does not interpolate inside them, and the shell does not
-# either. An embedded quote is closed, escaped and reopened, the standard way.
+# either. A quote inside them has no form both read (compose stops at '\''), so
+# add_env_default refuses one, and the answers are judged when they are given
+# (env_quotable).
 #
 # An EMPTY ALERT_TO is written on purpose. It records that the question was
 # asked and answered, so the next run does not ask again (invariant 2: a second
 # run changes nothing).
-sq_() { printf "'%s'" "$(printf '%s' "${1:-}" | sed "s/'/'\\\\''/g")"; }
+sq_() { printf "'%s'" "${1:-}"; }
 add_env_default ALERT_TO   "$(sq_ "$ALERT_TO")"
 add_env_default SMTP_HOST  "$(sq_ "$SMTP_HOST")"
 add_env_default SMTP_FROM  "$(sq_ "$SMTP_FROM")"
@@ -7419,7 +7463,7 @@ add_env_default SCOPYX_KEYS "$(gen 40)=agent://local.invalid/default-agent"
 # would fail every decision as unauthenticated, and it would fail CLOSED, so the
 # symptom would be "nothing can fetch" with a reason pointing at the policy
 # plane. Invariant 2 of this repo, works twice untouched, is exactly this.
-WARDRYX_GATEWAY_SECRET="${WARDRYX_GATEWAY_SECRET:-$(sed -n 's/^WARDRYX_GATEWAY=//p' .env 2>/dev/null | head -1)}"
+WARDRYX_GATEWAY_SECRET="${WARDRYX_GATEWAY_SECRET:-$(sed -n 's/^WARDRYX_GATEWAY=//p' .env 2>/dev/null | head -1 | tr -d "'\r")}"
 [ -n "$WARDRYX_GATEWAY_SECRET" ] || die "could not find WARDRYX_GATEWAY in .env, so scopyx would be given an empty credential for the policy plane"
 add_env_default SCOPYX_WARDRYX_KEY "$(sq_ "$WARDRYX_GATEWAY_SECRET")"
 # Finite, and lower than scopyx's own default of 500. This is a real box
@@ -7537,7 +7581,7 @@ SMTP_PASS=""
 # it, and add_env_default never rewrites a line that exists, so without this a
 # box that installed one of those releases could not re-run any later one.
 # env_load reads that value as the text it is, and the file stays as it was.
-env_load .env || die "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there (a value goes between single quotes) and run this again. The stack that is up was not touched."
+env_load .env || die "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there and run this again. The stack that is up was not touched."
 # The bind is now the one this box has, which may not be the one this run was
 # given (see gateway_probe_resolve at the top).
 gateway_probe_resolve
@@ -7720,6 +7764,7 @@ console_revoke_key_prepare() {
   key="$rdir/revoke.key"
   # Read here rather than through typed_env_get, so the block stands on its own (a gate lifts this section).
   want="$(sed -n "/^CONSOLE_REVOKE_KEY=/{s///p;q;}" "$STACK_DIR/.env")"
+  want="${want%$'\r'}"
   want="${want#\'}"
   want="${want%\'}"
   [ -n "$want" ] || die "no CONSOLE_REVOKE_KEY in .env, so the console's revoke button would have no key. Run ./install.sh again; it mints one."
@@ -8194,7 +8239,7 @@ mkdir -p closure || die "could not create ./closure"
 if [ "${WITH_CLOSURE:-}" = "1" ]; then
   add_env_default CLOSURE_SECRET "$(gen 48)"
   add_env_default CLOSURE_SECRET_FILE /run/closure/secret
-  closure_secret="$(sed -n 's/^CLOSURE_SECRET=//p' .env | tail -n 1)"
+  closure_secret="$(sed -n 's/^CLOSURE_SECRET=//p' .env | tail -n 1 | tr -d '\r')"
   [ "${#closure_secret}" -ge 32 ] \
     || die "CLOSURE_SECRET in .env is shorter than 32 characters; remove that line and re-run with WITH_CLOSURE=1"
   ( umask 077; printf '%s' "$closure_secret" >closure/secret.tmp ) \
@@ -8570,7 +8615,7 @@ trailryx_pin_apply() { # writes TRAILRYX_KEYRYX_KID into .env once; a box with t
     keyryx_up || die "could not start keyryx."
     return 0
   fi
-  kid="$(grep -E '^TRAILRYX_KEYRYX_KID=.' "$STACK_DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2- || true)"
+  kid="$(grep -E '^TRAILRYX_KEYRYX_KID=.' "$STACK_DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true)"
   if [ -n "$kid" ]; then
     note "record seal: keeps the pinned trailryx-root kid in .env (a rotation is done on purpose, see the README)"
     keyryx_up || die "could not start keyryx, which holds trailryx-root for the record seal."

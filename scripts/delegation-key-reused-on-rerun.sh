@@ -46,6 +46,7 @@
 # true), or install.sh has no `# gateway-probe:` block or no `# gen:` block to
 # run the slice with: each is reported and fails.
 set -uo pipefail
+umask 022   # a .env its group can write is refused (CLAUDE.md invariant 101)
 cd "$(dirname "$0")/.." || exit 1
 
 start=$(grep -n 'add_env_default VOUCHRYX_REVOKE_KEYS' install.sh | head -1 | cut -d: -f1)
@@ -158,7 +159,7 @@ image_verify() { [ -z "${STUB_VERIFY_FAILS:-}" ] || die "no signature"; }
 # unbounded tr never exits on macOS when SIGPIPE is ignored, as under git's
 # pre-push hook).
 . "$3"
-sq_() { printf "'%s'" "$(printf '%s' "${1:-}" | sed "s/'/'\\\\''/g")"; }
+sq_() { printf "'%s'" "${1:-}"; }
 add_env_default() {
   grep -q "^${1}=" .env 2>/dev/null && return 0
   printf '%s=%s\n' "$1" "$2" >>.env
