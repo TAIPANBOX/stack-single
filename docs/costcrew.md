@@ -14,7 +14,7 @@ cd /opt/agent-stack
 docker compose --profile finops up -d costcrew
 ```
 
-That pulls one image, `ghcr.io/taipanbox/costcrew:v0.12.1`, and starts it beside
+That pulls one image, `ghcr.io/taipanbox/costcrew:v0.13.0`, and starts it beside
 a small one-shot that prepares its volume. It is the FinOps console: cloud and
 AI spend, a crew of agents that triages it, and a person who reviews what the
 crew wrote.
@@ -71,6 +71,8 @@ the AI pages, and one that has not still shows the demo data. The console runs a
 folders through their "other" bits (0755, files 0644); it can change nothing in
 them.
 
+**Cost per outcome needs a success label.** The console divides what every run with an outcome cost by the runs that succeeded. Nothing this launcher starts sets one (the crew's runner sends no `x-fuse-outcome`), so on real spend the figure is refused, with the reason, until your own agents send `x-fuse-outcome: case_resolved`, or you list the labels they do send under **Outcomes that count as a successful run** on the TokenFuse FOCUS export connector.
+
 **What it does not do.** The console cannot spend: no gateway is wired to it, and
 it makes no model call of its own. The crew's model calls belong to the runner,
 described next. The notifier does not read its passports, so an alert about one of
@@ -105,9 +107,9 @@ then turn cadence on there. Each step is yours. A box given its own client keys 
 carries the crew's key there as a `<secret>:costcrew` line, and the installer puts that id on
 the gateway's static list.
 
-**Moving to a newer console.** The pin is `ghcr.io/taipanbox/costcrew:v0.12.1`.
+**Moving to a newer console.** The pin is `ghcr.io/taipanbox/costcrew:v0.13.0`.
 On a box that already ran an earlier pin, the same `up -d costcrew` picks it
-up. From v0.8.0 every analyst's id is `agent://<host>/costcrew/<name>`. This launcher
+up. From v0.13.0 cost per outcome counts successful runs instead of tagged calls, so it reads differently on the same data, and the store gains a few columns at start. From v0.8.0 every analyst's id is `agent://<host>/costcrew/<name>`. This launcher
 binds no analyst id to a gateway key, an identity map or a policy, so nothing here
 needs rebinding. From v0.9.0 the stack events file is mode 0640, readable by its
 group, which the launcher's own layout already gives it. From v0.5.0, the release adds two nullable columns to `drivers` at start (rows
