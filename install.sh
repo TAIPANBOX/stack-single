@@ -2439,8 +2439,15 @@ rollback_reason_ok() { # REASON
     *[[:cntrl:]]*|*\"*|*\\*) return 1 ;;
   esac
 }
-# In the preflight, before a package, a file or a container changes. Reads and refuses; the
+# In the preflight, before a package, a file or a container changes, and again each time the lock is taken: the
+# wait for it can be the time another install raises the floor in, and the last answer counts. Reads and refuses; the
 # first line of this run is written by journal_begin, after every refusal.
+rollback_said=""
+rollback_note() { # the check runs again under the lock, and what it says is said once
+  case "$rollback_said" in *"[$1]"*) return 0 ;; esac
+  rollback_said="$rollback_said[$1]"
+  note "$1"
+}
 rollback_floor_check() {
   local why
   rollback_reason=""
@@ -2455,7 +2462,7 @@ rollback_floor_check() {
    Going below it can run images with known defects, or data a newer release changed.
    If you mean it:"
   else
-    [ "${ALLOW_ROLLBACK:-}" != 1 ] || note "ALLOW_ROLLBACK=1 is set and this run does not need it, so nothing is recorded as an override"
+    [ "${ALLOW_ROLLBACK:-}" != 1 ] || rollback_note "ALLOW_ROLLBACK=1 is set and this run does not need it, so nothing is recorded as an override"
     return 0
   fi
   if [ "${ALLOW_ROLLBACK:-}" != 1 ]; then
@@ -2467,7 +2474,7 @@ rollback_floor_check() {
   rollback_reason_ok "${ROLLBACK_REASON:-}" \
     || die "ALLOW_ROLLBACK=1 needs ROLLBACK_REASON: a written reason, one line of at most 300 characters with no quote or backslash, which goes in the journal. Nothing was changed."
   rollback_reason="$ROLLBACK_REASON"
-  note "going on under ALLOW_ROLLBACK=1; the reason goes in $JOURNAL, and the floor of this box does not move"
+  rollback_note "going on under ALLOW_ROLLBACK=1; the reason goes in $JOURNAL, and the floor of this box does not move"
 }
 # Two requests fetch a piped install, so the compose file may be another commit's.
 stack_version_check() { # FILE: the compose file this run is about to use
@@ -3180,7 +3187,7 @@ KEYS_JOURNAL="$STACK_DIR/.keys-history"
 KEYS_KID='(mldsa65:)?[A-Za-z0-9_-]{43}'
 KEYS_NAMES='wardryx-approval|trailryx-root|keyryx\.delegation-root'
 KEYS_TIME='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
-KEYS_INTENT="^($KEYS_TIME) intent id=([1-9][0-9]{0,8}) op=(rotate|revoke) key=($KEYS_NAMES|vouchryx) kid=($KEYS_KID|-) before=($KEYS_KID(,$KEYS_KID)?|-) why=\"([^\"]*)\"\$"
+KEYS_INTENT="^($KEYS_TIME) intent id=([1-9][0-9]{0,8}) op=(rotate|revoke) key=($KEYS_NAMES|vouchryx) kid=($KEYS_KID|-) before=($KEYS_KID(,$KEYS_KID)?|-) set=($KEYS_KID(,$KEYS_KID)*|-) why=\"([^\"]*)\"\$"
 KEYS_AFTER="^$KEYS_TIME (asked|good|unannounced|refused) id=([1-9][0-9]{0,8})( now=($KEYS_KID(,$KEYS_KID)?|-))?\$"
 KEYS_DOORS="tokenfuse-gateway tokenfuse-gateway-openai tokenfuse-mcp-broker"
 
@@ -3211,8 +3218,6 @@ keys_lock() { # false, with KEYS_LOCK_WHY, when another run holds it or the file
   KEYS_LOCK_WHY="another install.sh is changing this box. Wait for it to end and run this again."
   flock -w 20 8 || return 1
   KEYS_LOCK_HELD=1
-  # An install that was cut off while it copied its tree left the journal beside. Nobody has written it since.
-  [ ! -e "$STACK_DIR/.keys-history.kept" ] || keys_journal_back
 }
 keys_lock_install() { # every Debian and Ubuntu has flock; a machine without it has no `keys` command to run beside
   command -v flock >/dev/null 2>&1 || return 0
@@ -3236,17 +3241,6 @@ keys_replace() { # FILE: puts stdin in FILE's place in one step, with FILE's own
   rm -f "$tmp"
   return 1
 }
-# A tree copied from a box carries that box's journal, and an install copies its tree over the stack's directory. This
-# box's own is put beside for that time, an empty file when it has none. An install that is cut off in between leaves
-# it there, and the next run that takes the lock puts it back.
-keys_journal_keep() {
-  if [ -e "$KEYS_JOURNAL" ]; then cp -p "$KEYS_JOURNAL" "$KEYS_JOURNAL.keys.keepit" || return 1
-  else : >"$KEYS_JOURNAL.keys.keepit" || return 1; fi
-  mv -f "$KEYS_JOURNAL.keys.keepit" "$KEYS_JOURNAL.kept"
-}
-keys_journal_back() {
-  if [ -s "$KEYS_JOURNAL.kept" ]; then mv -f "$KEYS_JOURNAL.kept" "$KEYS_JOURNAL"; else rm -f "$KEYS_JOURNAL" "$KEYS_JOURNAL.kept"; fi
-}
 keys_journal_add() { # LINE
   local before=""
   if [ -e "$KEYS_JOURNAL" ]; then before="$(cat "$KEYS_JOURNAL")" || return 1; fi
@@ -3259,7 +3253,7 @@ keys_journal_scan() {
   # Byte by byte: a reason in any alphabet reads back the same whatever the locale of the run that reads it.
   local n=0 line id LC_ALL=C
   KEYS_OPEN=() KEYS_LAST=0 KEYS_JOURNAL_BAD=""
-  KEYS_I_WHEN=() KEYS_I_OP=() KEYS_I_KEY=() KEYS_I_KID=() KEYS_I_BEFORE=() KEYS_I_ASKED=()
+  KEYS_I_WHEN=() KEYS_I_OP=() KEYS_I_KEY=() KEYS_I_KID=() KEYS_I_BEFORE=() KEYS_I_SET=() KEYS_I_ASKED=() KEYS_I_END=()
   [ -e "$KEYS_JOURNAL" ] || return 0
   if [ ! -f "$KEYS_JOURNAL" ] || [ ! -r "$KEYS_JOURNAL" ]; then
     KEYS_JOURNAL_BAD="$KEYS_JOURNAL is not a file this user can read, so an unfinished key change would not be seen."
@@ -3272,10 +3266,10 @@ keys_journal_scan() {
       KEYS_LAST="$id"
       KEYS_OPEN+=("$id")
       KEYS_I_WHEN[id]="${BASH_REMATCH[1]}" KEYS_I_OP[id]="${BASH_REMATCH[3]}" KEYS_I_KEY[id]="${BASH_REMATCH[4]}"
-      KEYS_I_KID[id]="${BASH_REMATCH[5]}" KEYS_I_BEFORE[id]="${BASH_REMATCH[7]}" KEYS_I_ASKED[id]=0
+      KEYS_I_KID[id]="${BASH_REMATCH[5]}" KEYS_I_BEFORE[id]="${BASH_REMATCH[7]}" KEYS_I_SET[id]="${BASH_REMATCH[11]}" KEYS_I_ASKED[id]=0 KEYS_I_END[id]=""
     elif [[ "$line" =~ $KEYS_AFTER ]] && [ -n "${KEYS_I_OP[${BASH_REMATCH[2]}]:-}" ]; then
       id="${BASH_REMATCH[2]}"
-      if [ "${BASH_REMATCH[1]}" = asked ]; then KEYS_I_ASKED[id]=1; else keys_close "$id"; fi
+      if [ "${BASH_REMATCH[1]}" = asked ]; then KEYS_I_ASKED[id]=1; else KEYS_I_END[id]="${BASH_REMATCH[1]}"; keys_close "$id"; fi
     else
       # Named and never skipped: the line can be the one that says a change is unfinished.
       KEYS_JOURNAL_BAD="line $n of $KEYS_JOURNAL cannot be read, so an unfinished key change could be missed. Correct or remove that line by hand."
@@ -3350,6 +3344,99 @@ keys_served() { # KEY
   for half in $(keys_halves "$1"); do
     awk -F'|' -v n="$half" '$1 == n && ($3 == "active" || $3 == "next" || $3 == "retired") { print $2 }' <<<"$KEYS_TABLE"
   done | LC_ALL=C sort | paste -sd, -
+}
+# The witness is pinned to that set, so a key somebody put in custody would be pinned with the rest at the next change.
+# So the set is one this box approved, plus and minus what its own changes explain: a rotation adds one key to each
+# half, a revocation takes its key and, when that one signed, adds one to its half. The key that is added is the one
+# that signs, or the next one while a rotation is open. A set that is anything else is named and not pinned.
+keys_adds() { # ID HALF STATE: true when that change can have put a key in that state there
+  [ "${KEYS_I_KEY[$1]}" = keyryx.delegation-root ] || return 1
+  if [ "${KEYS_I_OP[$1]}" = rotate ]; then [ "$3" != retired ]; return; fi
+  if [ "$3" != active ] || [ "$(keys_of "${KEYS_I_KID[$1]}" 1)" != "$2" ]; then return 1; fi
+  case ",${KEYS_I_BEFORE[$1]}," in *",${KEYS_I_KID[$1]},"*) ;; *) return 1 ;; esac
+}
+keys_revokes() { # ID KID
+  [ "${KEYS_I_OP[$1]}" = revoke ] && [ "${KEYS_I_KID[$1]}" = "$2" ]
+}
+keys_unexplained() { # SET ID...: sets KEYS_STRANGE, served and in no way explained, and KEYS_MISSING, gone in the same way
+  local base="$1" served half state kid id told
+  shift
+  served="$(keys_served keyryx.delegation-root)"
+  KEYS_STRANGE="" KEYS_MISSING=""
+  for half in $(keys_halves keyryx.delegation-root); do
+    # One key a half and no more, and the one that signs first.
+    told=0
+    for state in active next retired; do
+      for kid in $(keys_in "$half" "$state" 2); do
+        case ",$base," in *",$kid,"*) continue ;; esac
+        for id in "$@"; do
+          if keys_revokes "$id" "$kid"; then continue 2; fi
+        done
+        for id in "$@"; do
+          if [ "$told" = 0 ] && keys_adds "$id" "$half" "$state"; then told=1; continue 2; fi
+        done
+        KEYS_STRANGE="${KEYS_STRANGE:+$KEYS_STRANGE }$kid"
+      done
+    done
+  done
+  for kid in ${base//,/ }; do
+    case ",$served," in *",$kid,"*) continue ;; esac
+    for id in "$@"; do
+      if keys_revokes "$id" "$kid"; then continue 2; fi
+    done
+    KEYS_MISSING="${KEYS_MISSING:+$KEYS_MISSING }$kid"
+  done
+  [ -z "$KEYS_STRANGE$KEYS_MISSING" ]
+}
+keys_difference() { printf '%s%s' "${KEYS_STRANGE:+ Served and not approved: $KEYS_STRANGE.}" "${KEYS_MISSING:+ Approved and no longer served: $KEYS_MISSING.}"; }
+# Before custody is asked: sets KEYS_SET, the set this change starts from, for the journal.
+keys_approve() { # OP KEY KID
+  local pin kid open id=$((KEYS_LAST + 1))
+  local -a changes=(${KEYS_OPEN[@]+"${KEYS_OPEN[@]}"})
+  KEYS_SET=-
+  [ "$2" = keyryx.delegation-root ] || return 0
+  pin="$(tool_hold_env_get KEYRYX_WITNESS_DELEGATION_ROOT_PIN)"
+  # With no pin, an open change of the root still has the set it was approved with, so this one is not the first.
+  for open in ${changes[@]+"${changes[@]}"}; do
+    if [ -n "$pin" ] || [ "${KEYS_I_SET[open]}" = - ]; then continue; fi
+    pin="${KEYS_I_SET[open]}"
+    keys_since "$open"
+    changes=("${KEYS_SINCE[@]}")
+  done
+  if [ -n "$pin" ]; then
+    [[ "$pin" =~ ^$KEYS_KID(,$KEYS_KID)*$ ]] || die "KEYRYX_WITNESS_DELEGATION_ROOT_PIN in $STACK_DIR/.env is not a list of kids. Nothing was changed.$KEYS_BY_HAND"
+    # The revocation that is about to start explains its own key, and what custody put in its place when it was
+    # taken away by hand already.
+    KEYS_I_OP[id]="$1" KEYS_I_KEY[id]="$2" KEYS_I_KID[id]="$3" KEYS_I_BEFORE[id]=-
+    if [ "$1" = revoke ]; then
+      [ "$(keys_of "$3" 3)" != revoked ] || KEYS_I_BEFORE[id]="$3"
+      changes+=("$id")
+    fi
+    keys_unexplained "$pin" ${changes[@]+"${changes[@]}"} || die "custody does not serve the set of the delegation root this box approved.$(keys_difference)
+   A key nobody here made can be one that somebody planted, and it would be pinned with the rest. To take one away:
+     ./install.sh keys revoke <kid> --why '...'
+   If you made this change yourself, with keyryx's own command, take the line KEYRYX_WITNESS_DELEGATION_ROOT_PIN out
+   of $STACK_DIR/.env: the next change shows the whole set and pins it as the first one. Nothing was changed.$KEYS_BY_HAND"
+  else
+    note "the witness has no pin of the delegation root yet. This change pins it for the first time, on trust: every key"
+    note "custody serves for it now is taken as yours. If one of these is not, revoke it with ./install.sh keys revoke:"
+    for kid in $(keys_served "$2" | tr ',' ' '); do note "  $kid ($(keys_of "$kid" 3))"; done
+  fi
+  KEYS_SET="$(keys_served "$2")"
+}
+keys_since() { # ID: sets KEYS_SINCE, that change, every one after it and any that is open
+  local id
+  KEYS_SINCE=()
+  for id in "${!KEYS_I_OP[@]}"; do
+    [ "${KEYS_I_END[id]}" != refused ] || continue
+    if [ "$id" -ge "$1" ] || [ -z "${KEYS_I_END[id]}" ]; then KEYS_SINCE+=("$id"); fi
+  done
+}
+# After it, and again in each resume: the set in the journal, and what the changes since then explain.
+keys_set_holds() { # ID
+  keys_since "$1"
+  keys_unexplained "${KEYS_I_SET[$1]}" "${KEYS_SINCE[@]}" || keys_stop "custody serves a set of the delegation root that its changes do not explain, so no pin moves.$(keys_difference)
+   A key nobody here made can be one that somebody planted. To take it away: ./install.sh keys revoke <kid> --why '...'"
 }
 # How many halves of KEY have a key custody did not have in BEFORE, active already or waiting to be, and how many
 # wait.
@@ -3467,7 +3554,7 @@ keys_pins_of() { # KEY: the lines of .env that pin it, for the keys in KEYS_NOW
       # Under the file signer vouchryx has no pin, and the installer takes that line out.
       [ "$(tool_hold_env_get VOUCHRYX_SIGNER)" = file ] || printf "VOUCHRYX_KEYRYX_ROOT_PIN='%s'\n" "$KEYS_NOW"
       # The witness holds the whole served set to its pin, for equality (keyryx's checkRoot): the pair that signs
-      # alone would be a finding from the first retired key on.
+      # alone would be a finding from the first retired key on. keys_set_holds has looked at this very list.
       printf "KEYRYX_WITNESS_DELEGATION_ROOT_PIN='%s'\n" "$(keys_served "$1")"
       ;;
   esac
@@ -3492,10 +3579,35 @@ keys_pins_apply() { # KEY
 }
 
 # ---- the planes that hold a key ----
-keys_container() { # SERVICE: its running container, or nothing
-  docker ps -q --filter label=com.docker.compose.project=agent-stack --filter "label=com.docker.compose.service=$1" 2>/dev/null | sed -n 1p
+# Three answers and not two: it runs, it does not, and Docker did not say. The third is never taken for the second,
+# because a plane that is there can hold the key that was just taken away.
+keys_container() { # SERVICE: its running container, or nothing; false when Docker did not say
+  local out
+  out="$(docker ps -q --filter label=com.docker.compose.project=agent-stack --filter "label=com.docker.compose.service=$1" 2>/dev/null)" || return 1
+  sed -n 1p <<<"$out"
 }
-keys_look() { docker inspect -f "$2" "$(keys_container "$1")" 2>/dev/null; } # SERVICE TEMPLATE
+keys_find() { # SERVICE: sets KEYS_CID, empty when it does not run; waits for Docker, and stops when it does not say
+  local left=12
+  while ! KEYS_CID="$(keys_container "$1")"; do
+    left=$((left - 1))
+    [ "$left" -gt 0 ] || keys_stop "Docker did not say whether $1 runs, so it can still hold what this change took away. Look at: systemctl status docker"
+    sleep 5
+  done
+}
+keys_look() { # SERVICE TEMPLATE: false when it does not run or Docker did not say
+  local cid
+  cid="$(keys_container "$1")" || return 1
+  [ -n "$cid" ] || return 1
+  docker inspect -f "$2" "$cid" 2>/dev/null
+}
+keys_see() { # SERVICE TEMPLATE, of one that runs: sets KEYS_SEEN; waits, and stops when it stays unknown
+  local left=12
+  while ! KEYS_SEEN="$(keys_look "$1" "$2")"; do
+    left=$((left - 1))
+    [ "$left" -gt 0 ] || keys_stop "Docker did not show the container of $1, or it has stopped. Look at: docker ps -a, and docker logs agent-stack-$1-1"
+    sleep 5
+  done
+}
 # Running, healthy where it has a health check, and the same start five seconds apart: a plane that cannot start
 # is restarted by Docker, and is running each time somebody looks.
 keys_up() { # SERVICE
@@ -3513,7 +3625,8 @@ keys_recreate() { # SERVICE PROFILE NAME...: recreated by compose when it does n
   local svc="$1" profile="$2" name line
   local -a up
   shift 2
-  if [ -z "$(keys_container "$svc")" ]; then
+  keys_find "$svc"
+  if [ -z "$KEYS_CID" ]; then
     # A container that is stopped keeps the environment it was made with, whoever starts it.
     note "$svc is not running on this box. Started by ./install.sh or by compose up it gets the new pin; docker start would bring it back with the old one"
     return 0
@@ -3527,29 +3640,31 @@ keys_recreate() { # SERVICE PROFILE NAME...: recreated by compose when it does n
   for name in "$@"; do
     line="$name=$(tool_hold_env_get "$name")"
     # The template answers yes or nothing: a container's environment holds other values, and they stay in docker.
-    [ "$(keys_look "$svc" "{{range .Config.Env}}{{if eq . \"$line\"}}yes{{end}}{{end}}")" = yes ] \
+    keys_see "$svc" "{{range .Config.Env}}{{if eq . \"$line\"}}yes{{end}}{{end}}"
+    [ "$KEYS_SEEN" = yes ] \
       || keys_stop "$svc runs, and not with the $name that .env holds. Does a compose override of yours set it?"
   done
   note "$svc runs with the new pin"
 }
-# Without wardryx every agent call is refused, and it does not start on a policy.yaml it cannot read. False when
-# the wardryx that runs here refuses the file; a Docker that cannot ask it is no verdict on the file.
+# Without wardryx every agent call is refused, and it does not start on a policy.yaml it cannot read. Asked of the
+# image that runs here: 0 it loads, 1 it refuses the file, 2 Docker did not say, which is no verdict on the file.
 keys_policy_loads() {
-  local rc=0
-  policy_ask_image "$STACK_DIR/policy.yaml" "$(keys_look wardryx '{{.Config.Image}}')" || rc=$?
-  [ "$rc" != 1 ]
+  local rc=0 image
+  image="$(keys_look wardryx '{{.Config.Image}}')" || return 2
+  policy_ask_image "$STACK_DIR/policy.yaml" "$image" || rc=$?
+  return "$rc"
 }
 keys_iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -u -r "$1" +%Y-%m-%dT%H:%M:%S; } # EPOCH
 keys_started_since() { # SERVICE SINCE
-  local started
-  started="$(keys_look "$1" '{{.State.StartedAt}}')" || return 1
-  [[ "${started%%.*}" > "$(keys_iso "$2")" ]]
+  keys_see "$1" '{{.State.StartedAt}}'
+  [[ "${KEYS_SEEN%%.*}" > "$(keys_iso "$2")" ]]
 }
 # A key set is held in memory. Restarted, a plane holds the set custody serves now; one that has started since the
 # change holds it already.
 keys_restart() { # SERVICE SINCE: SINCE is when custody made the change
   local svc="$1" cid
-  cid="$(keys_container "$svc")"
+  keys_find "$svc"
+  cid="$KEYS_CID"
   if [ -z "$cid" ]; then note "$svc is not running on this box"; return 0; fi
   if ! keys_started_since "$svc" "$2"; then
     docker restart "$cid" >/dev/null 2>&1 || keys_stop "$svc could not be restarted. Look at: docker logs agent-stack-$svc-1"
@@ -3559,7 +3674,7 @@ keys_restart() { # SERVICE SINCE: SINCE is when custody made the change
 }
 keys_logs() { # SERVICE: what it has said since it started
   local cid started
-  cid="$(keys_container "$1")"
+  cid="$(keys_container "$1")" || return 1
   started="$(keys_look "$1" '{{.State.StartedAt}}')" || return 1
   docker logs --since "$started" "$cid" 2>&1
 }
@@ -3567,13 +3682,15 @@ keys_logs() { # SERVICE: what it has said since it started
 # with it signs nothing and says so; the roots wait in its queue and are signed on the pass after that is put right.
 keys_seal_pass() {
   local left=120 again=1 log
-  [ -n "$(keys_container record-seal)" ] || return 0
+  keys_find record-seal
+  [ -n "$KEYS_CID" ] || return 0
   while [ "$left" -gt 0 ]; do
     log="$(keys_logs record-seal)" || log=""
     if grep -q 'keyryx did not sign' <<<"$log"; then
       [ "$again" = 1 ] || keys_stop "the record seal's roots were not signed. They wait in its queue. Look at: ${COMPOSE[*]} logs record-seal"
       again=0
-      docker restart "$(keys_container record-seal)" >/dev/null 2>&1 || keys_stop "record-seal could not be restarted."
+      keys_find record-seal
+      docker restart "$KEYS_CID" >/dev/null 2>&1 || keys_stop "record-seal could not be restarted."
       keys_up record-seal
     elif grep -qE "check it with somebody else's code|nothing sealed here to pack yet|no event files in|refusing before importing" <<<"$log"; then
       if grep -q '^keyryx signed ' <<<"$log"; then
@@ -3593,29 +3710,38 @@ keys_wardryx_stale() { # KEY
   if [ "$1" = vouchryx ]; then echo 'agent-token sources not refreshed'; else echo 'approval key set from Keyryx not refreshed'; fi
 }
 keys_wardryx() { # KEY SINCE KID
-  if [ -n "$(keys_container wardryx)" ] && ! keys_started_since wardryx "$2" && ! keys_policy_loads; then
-    keys_wardryx_rereads "$1" "$3"
-  else
-    keys_restart wardryx "$2"
-    keys_wardryx_reads "$1"
+  local rc left=12
+  keys_find wardryx
+  if [ -n "$KEYS_CID" ] && ! keys_started_since wardryx "$2"; then
+    while :; do
+      rc=0
+      keys_policy_loads || rc=$?
+      case "$rc" in 0) break ;; 1) keys_wardryx_rereads "$1" "$3"; return 0 ;; esac
+      left=$((left - 1))
+      [ "$left" -gt 0 ] || keys_stop "Docker did not run wardryx's check of policy.yaml, so wardryx was not restarted and can still hold the key set from before. Look at: systemctl status docker"
+      sleep 5
+    done
   fi
+  keys_restart wardryx "$2"
+  keys_wardryx_reads "$1"
 }
 keys_wardryx_reads() { # KEY
   local left again=1 log
-  [ -n "$(keys_container wardryx)" ] || return 0
+  keys_find wardryx
+  [ -n "$KEYS_CID" ] || return 0
   while :; do
     left=12
-    while ! probe http://wardryx:8090/readyz 2>/dev/null; do
+    until probe http://wardryx:8090/readyz 2>/dev/null && log="$(keys_logs wardryx)"; do
       left=$((left - 1))
-      [ "$left" -gt 0 ] || keys_stop "wardryx is not ready. Look at: ${COMPOSE[*]} logs wardryx"
+      [ "$left" -gt 0 ] || keys_stop "wardryx is not ready, or Docker did not give its log, so what it read is not known. Look at: ${COMPOSE[*]} logs wardryx"
       sleep 5
     done
-    log="$(keys_logs wardryx)" || keys_stop "Docker did not give wardryx's log, so what it read is not known."
     grep -q "$(keys_wardryx_stale "$1")" <<<"$log" || return 0
     # It keeps the set it has when it cannot read a newer one, which can be a set with the old key in it.
     [ "$again" = 1 ] || keys_stop "wardryx could not read its key set again. Look at: ${COMPOSE[*]} logs wardryx"
     again=0
-    docker restart "$(keys_container wardryx)" >/dev/null 2>&1 || keys_stop "wardryx could not be restarted."
+    keys_find wardryx
+    docker restart "$KEYS_CID" >/dev/null 2>&1 || keys_stop "wardryx could not be restarted."
     keys_up wardryx
   done
 }
@@ -3623,19 +3749,22 @@ keys_wardryx_reads() { # KEY
 # call is refused. It reads its key sets again every minute, each read ends within 10 seconds, and it says so when
 # one fails. So it is given 80 seconds, and 75 with no word of a failed read hold a whole read after the change.
 keys_wardryx_rereads() { # KEY KID
-  local why="${POLICY_WHY%%$'\n'*}" left=16 was log
+  local why="${POLICY_WHY%%$'\n'*}" left=16 was now cid log
   note "wardryx does not load policy.yaml, so it is left running; it reads its keys again every minute, and that is waited for"
-  was="$(keys_look wardryx '{{.State.StartedAt}}')" || was=""
+  keys_see wardryx '{{.State.StartedAt}}'
+  was="$KEYS_SEEN"
   sleep 80
   while [ "$left" -gt 0 ]; do
-    # Stopped or restarted by somebody meanwhile: it holds no set from before the change.
-    if [ -z "$(keys_container wardryx)" ]; then note "wardryx is not running on this box"; return 0; fi
-    if [ "$(keys_look wardryx '{{.State.StartedAt}}')" != "$was" ]; then
-      keys_up wardryx
-      keys_wardryx_reads "$1"
-      return 0
+    # Stopped or restarted by somebody meanwhile: it holds no set from before the change. No answer is neither.
+    if cid="$(keys_container wardryx)"; then
+      if [ -z "$cid" ]; then note "wardryx is not running on this box"; return 0; fi
+      if now="$(keys_look wardryx '{{.State.StartedAt}}')" && [ "$now" != "$was" ]; then
+        keys_up wardryx
+        keys_wardryx_reads "$1"
+        return 0
+      fi
     fi
-    if log="$(docker logs --since 75s "$(keys_container wardryx)" 2>&1)" && ! grep -q "$(keys_wardryx_stale "$1")" <<<"$log" && probe http://wardryx:8090/readyz 2>/dev/null; then
+    if [ -n "$cid" ] && log="$(docker logs --since 75s "$cid" 2>&1)" && ! grep -q "$(keys_wardryx_stale "$1")" <<<"$log" && probe http://wardryx:8090/readyz 2>/dev/null; then
       if [ "$2" = - ]; then note "wardryx has read its keys again"; else note "wardryx has read its keys again and no longer accepts $2"; fi
       note "policy.yaml still has to be put right before wardryx is next restarted. It said: $why"
       return 0
@@ -3649,7 +3778,8 @@ keys_wardryx_rereads() { # KEY KID
      docker stop agent-stack-wardryx-1"
 }
 keys_vouchryx_signs() {
-  [ -n "$(keys_container vouchryx)" ] || return 0
+  keys_find vouchryx
+  [ -n "$KEYS_CID" ] || return 0
   note "waiting for vouchryx to hold a certified key (about 2 minutes; tokens already issued keep working)"
   vouchryx_can_sign 2>/dev/null || keys_stop "vouchryx has no key certified under the root it pins, so it issues no token. Look at: ${COMPOSE[*]} logs vouchryx"
 }
@@ -3679,12 +3809,16 @@ keys_sets() { # KEY: false until custody publishes each kid of KEYS_NOW
   for kid in ${KEYS_NOW//,/ }; do [ "$kid" = - ] || grep -qF "\"$kid\"" <<<"$set" || return 1; done
 }
 # shellcheck disable=SC2329,SC2317  # invoked indirectly: handed to keys_until
-keys_gone() { # KEY KID: false while any set on this box still holds KID
-  local set
+keys_gone() { # KEY KID: false while any set on this box still holds KID, or cannot be read
+  local set cid
   set="$(keys_fetch "http://keyryx:4340/v1/jwks/$1")" || return 1
+  # An answer that is no key set holds no kid either, and says nothing.
+  grep -qF '"keys"' <<<"$set" || return 1
   ! grep -qF "\"$2\"" <<<"$set" || return 1
-  if [ -n "$(keys_container vouchryx)" ]; then
+  cid="$(keys_container vouchryx)" || return 1
+  if [ -n "$cid" ]; then
     set="$(keys_fetch http://vouchryx:4310/.well-known/jwks.json)" || return 1
+    grep -qF '"keys"' <<<"$set" || return 1
     ! grep -qF "\"$2\"" <<<"$set" || return 1
   fi
 }
@@ -3765,6 +3899,7 @@ keys_finish() { # ID: every step of one change, each of which looks first
     [ "$key" = vouchryx ] || keys_state "$key" || keys_stop "custody shows no one key that signs for $key."
     since="$(keys_of "${KEYS_I_KID[id]}" 7)"
   fi
+  [ "$key" != keyryx.delegation-root ] || keys_set_holds "$id"
   keys_pins_apply "$key"
   keys_consumers "$key" "$since" "${KEYS_I_KID[id]}"
   [ -z "$KEYS_OWED" ] || keys_stop "$KEYS_OWED"
@@ -3775,30 +3910,36 @@ keys_finish() { # ID: every step of one change, each of which looks first
   if [ "$key" = vouchryx ]; then return 0; fi
   note "signs now: ${KEYS_NOW//,/ and }"
 }
-keys_begin() { # OP KEY KID BEFORE WHY: sets KEYS_LAST to the new id
+keys_begin() { # OP KEY KID BEFORE WHY, after keys_approve: sets KEYS_LAST to the new id
   local id=$((KEYS_LAST + 1))
   # As much room as the change needs, asked for while there is nothing to finish.
   keys_replace "$STACK_DIR/.keys-room" <"$STACK_DIR/.env" \
     || { rm -f "$STACK_DIR/.keys-room"; die "$STACK_DIR has no room for a new copy of .env, and a change that starts must be able to end. Nothing was changed.$KEYS_BY_HAND"; }
   rm -f "$STACK_DIR/.keys-room"
-  keys_journal_add "intent id=$id op=$1 key=$2 kid=$3 before=$4 why=\"$5\"" \
+  keys_journal_add "intent id=$id op=$1 key=$2 kid=$3 before=$4 set=$KEYS_SET why=\"$5\"" \
     || die "$KEYS_JOURNAL cannot be written. Nothing was changed.$KEYS_BY_HAND"
   KEYS_LAST="$id"
   KEYS_OPEN+=("$id")
-  KEYS_I_WHEN[id]=now KEYS_I_OP[id]="$1" KEYS_I_KEY[id]="$2" KEYS_I_KID[id]="$3" KEYS_I_BEFORE[id]="$4" KEYS_I_ASKED[id]=0
+  KEYS_I_WHEN[id]=now KEYS_I_OP[id]="$1" KEYS_I_KEY[id]="$2" KEYS_I_KID[id]="$3" KEYS_I_BEFORE[id]="$4" KEYS_I_SET[id]="$KEYS_SET" KEYS_I_ASKED[id]=0 KEYS_I_END[id]=""
 }
 keys_rotate() { # NAME WHY
-  local key="$1"
+  local key="$1" cid rc=0
   [ "$key" != vouchryx ] || die "vouchryx's own keys are not rotated by hand: it asks custody for a new one every 36 hours and at each start. If one is in the wrong hands, revoke it: ./install.sh keys revoke <kid>. Nothing was changed."
   [[ "$key" =~ ^($KEYS_NAMES)$ ]] || die "keys rotate takes one of wardryx-approval, trailryx-root and keyryx.delegation-root. Nothing was changed."
   keys_journal_read
   [ "${#KEYS_OPEN[@]}" = 0 ] || die "$(keys_said "${KEYS_OPEN[0]}"), started ${KEYS_I_WHEN[${KEYS_OPEN[0]}]}, is not finished. Finish it first: ./install.sh keys resume. Nothing was changed."
   keys_state "$key" || die "custody shows no one key that signs for $key. Nothing was changed. Look at: ${COMPOSE[*]} logs keyryx"
-  if [ "$key" = wardryx-approval ] && [ -n "$(keys_container wardryx)" ]; then
-    keys_policy_loads \
-      || die "wardryx is restarted at the end of this and would not start: it does not load policy.yaml. It said: ${POLICY_WHY%%$'\n'*}. Nothing was changed."
+  if [ "$key" = wardryx-approval ]; then
+    cid="$(keys_container wardryx)" || die "Docker did not say whether wardryx runs. Nothing was changed. Look at: systemctl status docker"
+    if [ -n "$cid" ]; then
+      keys_policy_loads || rc=$?
+      [ "$rc" != 1 ] \
+        || die "wardryx is restarted at the end of this and would not start: it does not load policy.yaml. It said: ${POLICY_WHY%%$'\n'*}. Nothing was changed."
+      [ "$rc" = 0 ] || die "wardryx is restarted at the end of this, and Docker did not run its check of policy.yaml first. Nothing was changed. Look at: systemctl status docker"
+    fi
   fi
   say "rotating $key"
+  keys_approve rotate "$key" -
   keys_begin rotate "$key" - "$KEYS_NOW" "$2"
   keys_finish "$KEYS_LAST"
 }
@@ -3826,6 +3967,7 @@ keys_revoke() { # KID WHY
     before="$KEYS_NOW"
   fi
   say "revoking a key of $name"
+  keys_approve revoke "$name" "$kid"
   keys_begin revoke "$name" "$kid" "$before" "$2"
   keys_finish "$KEYS_LAST"
   if [ "$name" = keyryx.delegation-root ]; then
@@ -3874,7 +4016,7 @@ keys_list() {
     done
   done
   printf '\n   last changes custody announced\n'
-  at="$(docker run --rm --network none -v agent-stack_events:/e:ro "$BUSYBOX_IMAGE" tail -n 5 /e/keyryx-custody.ndjson 2>/dev/null)" || at=""
+  at="$(docker run --rm --network none -v agent-stack_events:/e:ro "$BUSYBOX_IMAGE" sh -c 'if [ -e /e/keyryx-custody.ndjson ]; then tail -n 5 /e/keyryx-custody.ndjson; fi' 2>/dev/null)" || at="custody's stream could not be read"
   # Printable characters only: this is a file another uid writes, and it goes to root's terminal.
   if [ -n "$at" ]; then printf '%s\n' "$at" | LC_ALL=C tr -cd '\12\40-\176' | sed 's/^/   /'; else printf '   none\n'; fi
   keys_journal_read
@@ -3925,7 +4067,8 @@ keys_main() { # keys COMMAND ...
   if docker compose version >/dev/null 2>&1; then COMPOSE=(docker compose)
   elif command -v docker-compose >/dev/null 2>&1; then COMPOSE=(docker-compose)
   else die "no docker compose on this machine. Nothing was changed."; fi
-  [ -n "$(keys_container keyryx)" ] || die "keyryx custody is not running on this box. Start the stack with ./install.sh and run this again. Nothing was changed."
+  KEYS_CID="$(keys_container keyryx)" || die "Docker did not say whether keyryx custody runs. Nothing was changed. Look at: systemctl status docker"
+  [ -n "$KEYS_CID" ] || die "keyryx custody is not running on this box. Start the stack with ./install.sh and run this again. Nothing was changed."
   keys_table || die "keyryx custody did not answer with the list of its keys. Look at: ${COMPOSE[*]} logs keyryx. Nothing was changed."
   if [ "$cmd" = list ]; then keys_list; exit 0; fi
   # A box an older installer left: a custody with no such command, or a witness that would never be given its pin.
@@ -4342,6 +4485,7 @@ tree_bootstrap "$@"
 # Taken here and not above: a piped install runs the tree's own install.sh as a child, which is the run that
 # writes, and which would wait for a lock its parent holds. Nothing above this line writes or keeps what .env says.
 keys_lock_install
+rollback_floor_check
 keys_unfinished
 
 # ---- 0b. typed answers: where does the data go? ------------------------------
@@ -7558,21 +7702,30 @@ BROWSER_SECCOMP=seccomp/chromium-v1.json
 # operator happens to stand in is not a tree (with `$0` as the fallback, a compose.yaml in the current directory
 # was taken for one). A piped install never reaches here: tree_bootstrap above has already run the verified
 # tree's own install.sh, which has its tree beside it (invariant 84).
+# What a tree is, by name (scripts/keys-verb-is-safe.sh holds this to git's own list). A tree copied from a box also
+# holds that box's .env, journals, locks, keys and policy, and none of it is copied: what is not named here is the
+# box's own, whether this box has one or not.
+STACK_TREE_FILES=".git .githooks .github .gitignore .secretscan-allow CLAUDE.md LICENSE README.md SECURITY.md apparmor assets components.json compose.yaml docs drill-scenarios evidence examples features guest-door/Caddyfile hardening-exceptions.json install.sh scripts seccomp"
+tree_copy() { # FROM TO
+  local f to
+  for f in $STACK_TREE_FILES; do
+    if [ ! -e "$1/$f" ] && [ ! -L "$1/$f" ]; then continue; fi
+    to="$2"
+    case "$f" in */*) to="$2/${f%/*}"; mkdir -p "$to" || return 1 ;; esac
+    cp -a "$1/$f" "$to/" || return 1
+  done
+}
 HERE=""
 if tree_is_beside; then HERE="$(cd "$(dirname "$SELF")" && pwd)"; fi
 mkdir -p "$STACK_DIR"
 # A first install had no directory to lock until now.
 keys_lock_install
+rollback_floor_check
 if [ -n "$HERE" ]; then
   stack_version_check "$HERE/compose.yaml"
   journal_begin "$HERE"
   if [ "$HERE" != "$STACK_DIR" ]; then
-    # A tree copied from a box carries that box's journal, and cp would put its floor here.
-    cp -p "$JOURNAL" "$JOURNAL.kept" || die "could not keep $JOURNAL through the copy"
-    keys_journal_keep || die "could not keep $KEYS_JOURNAL through the copy"
-    cp -a "$HERE/." "$STACK_DIR/"
-    keys_journal_back || die "could not put $KEYS_JOURNAL back after the copy"
-    mv -f "$JOURNAL.kept" "$JOURNAL" || die "could not put $JOURNAL back after the copy"
+    tree_copy "$HERE" "$STACK_DIR" || die "could not copy the tree to $STACK_DIR. Is the disk full? Run this again when that is put right."
   fi
 else
   die "no tree beside this script, and no verified tree was fetched for it. Nothing was changed."

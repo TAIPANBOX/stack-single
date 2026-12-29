@@ -426,7 +426,7 @@ status_line "status with a line it cannot read"
 says "line 3" "status does not name the line it cannot read"
 
 # ---- section 1, lifted: a clone and a piped install ------------------------------
-# The real lines, so what happens around `cp -a` and the download is what ships.
+# The real lines, so what happens around the copy of the tree and the download is what ships.
 cat >"$SANDBOX/section1.head" <<'HARNESS'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -451,7 +451,7 @@ version_line="$(grep -E '^x-stack-version: ' compose.yaml)"
 # Section 1 asks tree_is_beside (invariant 84) whether a tree is beside the script, so the harness carries it.
 TREE_BESIDE="$(sed -n '/^tree_tmp_valid() {/,/^}/p; /^tree_is_beside() {/,/^}/p' install.sh)"
 [ -n "$TREE_BESIDE" ] || { echo "FAIL: install.sh has no tree_is_beside(); section 1 cannot be lifted"; exit 1; }
-# It takes the lock a key change holds, and keeps .keys-history through the copy (invariant 99).
+# It takes the lock a key change holds, so the harness carries that block (invariant 99).
 KEYS_BLOCK="$(sed -n '/^# keys: begin$/,/^# keys: end$/p' install.sh)"
 [ -n "$KEYS_BLOCK" ] || { echo "FAIL: install.sh has no '# keys:' block; section 1 cannot be lifted"; exit 1; }
 tree_case() { # NAME DIR: runs section 1 as DIR/install-slice.sh
@@ -576,6 +576,44 @@ real_run "the real install.sh at the floor"
 says "docker did not start" "$case_name: a tree at the floor did not get past the preflight"
 if ! grep -q '^apt-get ' "$TOOL_LOG"; then report "$case_name: it never reached the package step"; fi
 
+# Another install raised the floor while this one waited for the lock. What was read before the wait is an old
+# answer, so the floor is read again under the lock, in both places that take it. The stub is that other install.
+flock_raises() { # DIR
+	cat >"$1/flock" <<STUB
+#!/usr/bin/env bash
+printf '%s good version=9.9.9 index=$((index + 1)) commit=abc1234\n' "$STAMP" >>"$BOX/.install-history"
+STUB
+	chmod +x "$1/flock"
+}
+flock_raises "$SANDBOX/bin2"
+fresh
+floor "$index"
+real_run "the floor goes up while an install waits for the lock"
+if [ "$rc" -ne 1 ]; then report "$case_name: it was not refused (exit $rc)"; fi
+says "This box has run index $((index + 1))" "$case_name: the run went on with the floor it read before the wait"
+if grep -q '^apt-get ' "$TOOL_LOG"; then report "$case_name: a package was installed before the refusal"; fi
+fresh
+floor "$((index + 1))"
+ALLOW_ROLLBACK=1 ROLLBACK_REASON="a drill" real_run "below the floor before the wait and after it, with an override"
+if [ "$(grep -c 'going on under ALLOW_ROLLBACK=1' "$OUT")" -ne 1 ]; then report "$case_name: the run does not say once that it goes on under the override"; fi
+flock_raises "$SANDBOX/bin1"
+fresh
+floor "$index"
+tree "$SANDBOX/tree"
+tree_case "the floor goes up before section 1 has the lock" "$SANDBOX/tree"
+if [ "$rc" -ne 1 ]; then report "$case_name: it was not refused (exit $rc)"; fi
+says "This box has run index $((index + 1))" "$case_name: section 1 went on with the floor it read before the wait"
+if [ -e "$BOX/compose.yaml" ]; then report "$case_name: the tree was copied over the box"; fi
+rm -f "$SANDBOX/bin1/flock"
+# The reason is the second reading's too: it goes in the journal of the run that goes below the floor.
+flock_raises "$SANDBOX/bin1"
+fresh
+floor "$index"
+ALLOW_ROLLBACK=1 ROLLBACK_REASON="a drill" tree_case "the floor goes up, and section 1 has an override" "$SANDBOX/tree"
+if [ "$rc" -ne 0 ]; then report "$case_name: section 1 stopped with exit $rc"; sed 's/^/        /' "$OUT" | head -6; fi
+journal_has ' rollback .* reason="a drill"' "$case_name: the override is not in the journal"
+rm -f "$SANDBOX/bin1/flock"
+
 # ---- the order in install.sh -----------------------------------------------------
 python3 - <<'PY' || problems=$((problems + 1))
 import re
@@ -590,17 +628,23 @@ check = first(r"^rollback_floor_check$")
 distro = first(r'die "this expects Debian or Ubuntu')
 apt = first(r"^\s*apt-get\s")
 begin = first(r"^\s*journal_begin\s")
-copy = first(r'cp -a "\$HERE/\." "\$STACK_DIR/"')
+copy = first(r'tree_copy "\$HERE" "\$STACK_DIR"')
+guard = first(r"^env_guard_check$")
 stack = first(r"^stack_checks\s")
 end = first(r"^journal_end$")
 last = max(i for i, l in enumerate(lines, 1) if l.startswith("exit "))
 bad = []
 if check is None or distro is None or not (distro < check):
     bad.append("the floor check does not stand right after the distro check")
+for i, l in enumerate(lines):
+    if l == "keys_lock_install" and lines[i + 1] != "rollback_floor_check":
+        bad.append("the floor is not read again right after the lock is taken (line %d)" % (i + 1))
+if check is not None and guard is not None and check > guard:
+    bad.append("the floor check does not refuse early, before anything is asked of the box")
 if check is not None and apt is not None and check > apt:
     bad.append("the floor check comes after the first apt-get")
 if check is not None and copy is not None and check > copy:
-    bad.append("the floor check comes after cp -a, which replaces install.sh and compose.yaml")
+    bad.append("the floor check comes after the tree is copied, which replaces install.sh and compose.yaml")
 if begin is None or copy is None or begin > copy:
     bad.append("the journal's first line is written after the tree is copied over the box")
 if end is None or stack is None or end < stack:

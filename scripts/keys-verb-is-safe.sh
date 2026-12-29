@@ -20,6 +20,9 @@
 #                  is owed is counted by the announcements in its outbox, not by the keys it made
 #        stops     the witness down, a plane that does not come back, a policy.yaml wardryx refuses, a full
 #                  disk, a second run: no `good`, the box is whole, and `resume` finishes
+#        Docker    does not say whether a plane runs, once or for good: that is no "it does not run"
+#        planted   a key of the root nobody here made, before a change, during it and while it is open
+#        install   copies the files of its tree by name, so nothing of another box comes with it
 #        lock      a piped install, whose parent and child both reach the lock; a link in the lock's place
 #        crash     the run is killed before and after EVERY call it makes to docker, one run for each, and
 #                  `resume` ends in the same place each time
@@ -66,6 +69,15 @@ def out(text, code=0):
     sys.stdout.write(text)
     sys.stdout.flush()
     sys.exit(code)
+
+# FLAKY: {"ps:wardryx": [after, times]}: Docker does not answer that question so many times, after so many answers.
+def flaky(what):
+    f = S["flaky"].get(what)
+    if f and f[0] > 0:
+        f[0] -= 1
+    elif f and f[1] > 0:
+        f[1] -= 1
+        err("Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n")
 
 def err(text, code=1):
     save()
@@ -177,6 +189,9 @@ def refuse(op, code):
 # keyryx v0.2.3, internal/api/api.go: rotate, rotateRoot and revoke.
 def admin(op, arg):
     S["asked"].append([op, arg])
+    if S["plant"]:  # somebody puts a key of their own beside the ones this change makes
+        key(S["plant"], "retired", retired=now)
+        S["plant"] = ""
     if S["refuse"]:
         refuse(op, 500)
     def turn(h):
@@ -250,6 +265,8 @@ def fetch(url):
         ready = box["vouchryx"].get("ready")
         if url.endswith("/healthz"):
             out("", 0 if ready and now >= ready else 1)
+        if S["empty"]:  # an answer that ended before its first byte
+            out("")
         # STALE: it still answers with the set from before, whatever its registry says.
         out(jwks(published(["vouchryx"]) + ([k["kid"] for k in S["keys"] if k["name"] == "vouchryx" and k["state"] == "revoked"] if S["stale"] else [])))
     if url == "http://wardryx:8090/readyz":
@@ -286,6 +303,7 @@ if a[0] == "compose":
     err("stub: compose %r\n" % a)
 if a[0] == "ps":
     svc = next(x for x in a if "service=" in x).split("service=")[1]
+    flaky("ps:" + svc)
     c = S["box"].get(svc)
     out(c["id"] + "\n" if c else "")
 if a[0] == "restart":
@@ -301,6 +319,7 @@ if a[0] == "inspect":
     svc = by_id(a[3])
     if not svc:
         err("no such object\n")
+    flaky("inspect:" + svc)
     c, t = S["box"][svc], a[2]
     if ".Config.Env" in t:
         want = re.search(r'eq \. "([^"]*)"', t).group(1)
@@ -321,6 +340,9 @@ if a[0] == "run":
     if "check" in a:
         if "wardryx-that-runs:v1" not in a:
             err("stub: the wrong wardryx was asked\n", 125)
+        if S["flaky"].get("check", [0, 0])[1]:
+            S["flaky"]["check"][1] -= 1
+            err("docker: Cannot connect to the Docker daemon.\n", 125)
         if S["policy_bad"]:
             err("policy.yaml: line 3: cannot parse\n")
         out("")
@@ -442,7 +464,7 @@ class Box:
             box[s]["id"] = f"c{i}-0"
         open(self.dir + "/now", "w").write(str(t))
         state = dict(serial=n, calls=0, keys=keys, outbox=[], witness=True, head_at=0, late=False, stuck=False, refuse=False, half=0, lost=False, mute=False,
-                     old=False, override=False, policy_bad=False, mute_bus=0, unpublished=False, stale=False, unread=False, seal_off=False, said=[], replaced={}, box=box, starts=[], asked=[], refused=[])
+                     old=False, override=False, policy_bad=False, mute_bus=0, unpublished=False, stale=False, unread=False, seal_off=False, flaky={}, plant="", empty=False, said=[], replaced={}, box=box, starts=[], asked=[], refused=[])
         off = flags.pop("off", [])
         for s in off:
             del box[s]
@@ -468,6 +490,15 @@ class Box:
         return self.served(PINS[pin]) if pin == "KEYRYX_WITNESS_DELEGATION_ROOT_PIN" else self.active(PINS[pin])
     def made(self, name):  # how many keys custody has made for it since the start
         return sum(1 for k in self.get()["keys"] if k["name"] == name and k["created"] >= 1_800_000_000)
+    def plant(self, name="keyryx.delegation-root.es384", state="retired"):  # a key nobody on this box asked for
+        s = self.get()
+        s["serial"] += 1
+        kid = f"K{s['serial']:02d}_".ljust(43, "x")
+        s["keys"].append(dict(name=name, alg="ES384", kid=kid, mode="held", state=state, created=1, retired=2))
+        self.put(s)
+        return kid
+    def custody(self, *args):  # custody's own command, typed by hand
+        subprocess.run([f"{W}/bin/docker", "compose", "exec", "-T", "keyryx", "keyryx", "admin", *args], env=dict(os.environ, WORLD=self.dir), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
     def later(self, seconds):
         t = int(open(self.dir + "/now").read())
         open(self.dir + "/now", "w").write(str(t + seconds))
@@ -518,14 +549,17 @@ class Box:
         ends = re.findall(r" (?:good|refused|unannounced) id=(\d+)", self.journal())
         if not ids or sorted(ids) != sorted(ends):
             fail(f"{what}: the journal opened {ids} and closed {ends}")
-        left = [f for f in os.listdir(self.stack) if ".keys." in f or "keys-room" in f or f.endswith(".kept")]
+        left = [f for f in os.listdir(self.stack) if ".keys." in f or "keys-room" in f or ".kept" in f]
         if left:
             fail(f"{what}: a copy is left behind: {left}")
 
-def _probe_calls():  # the docker calls of one whole rotation, to find the ask among them
+def _probe_calls(name="trailryx-root"):  # the docker calls of one whole rotation, to find the ask among them
     b = Box()
-    rotate(b, "trailryx-root")
+    rotate(b, name)
     return b.dir + "/calls"
+
+def hash_even(text):
+    return sum(text.encode()) % 2 == 0
 
 def tail(out):
     return " / ".join(l.strip() for l in out.strip().splitlines()[-6:])
@@ -1037,28 +1071,218 @@ def _():
         fail(f"keys through a pipe: ended {r.returncode} with {b.events()}: {tail(r.stdout)}")
     b.settled("keys through a pipe", "trailryx-root")
 
-@part("an install keeps the journal of this box")
+@part("Docker does not say")
 def _():
-    m = re.search(r'^    keys_journal_keep \|\| die.*?^    keys_journal_back \|\| die[^\n]*$', src, re.M | re.S)
-    if not m or 'cp -a "$HERE/." "$STACK_DIR/"' not in m.group(0):
-        return fail("an install copies its tree over the stack's directory without keeping .keys-history")
-    for own in ("", "own\n"):
-        for cut_off in (False, True):
+    # No answer is not "it does not run": the plane can be there, with the key that was taken away.
+    cases = [("wardryx-approval", ["wardryx"]), ("vouchryx", ["vouchryx", "tokenfuse-gateway", "wardryx"]), ("trailryx-root", ["record-seal"]), ("keyryx.delegation-root", ["vouchryx", "keyryx-witness"])]
+    for name, planes in cases:
+        for svc in planes:
+            what = f"Docker does not say whether {svc} runs, revoke of {name}"
+            b = Box(flaky={"ps:" + svc: [0, 9999]})
+            stops(what, b, lambda: revoke(b, b.active(name).split(",")[0]), "Docker did not", lambda: b.set(flaky={}))
+            if svc not in b.get()["starts"]:
+                fail(f"{what}: {svc} was never started again")
+            b = Box(flaky={"ps:" + svc: [0, 3], "inspect:" + svc: [1, 2]})
+            rc, out = revoke(b, b.active(name).split(",")[0])
+            if rc != 0 or svc not in b.get()["starts"] or f"{svc} is not running" in out:
+                fail(f"{what}, three times: ended {rc}, started {b.get()['starts']}: {tail(out)}")
+    # The same in the middle: each question about wardryx after the first ones.
+    for policy_bad in (False, True):
+        for after in range(1, 9):
+            for q in ("ps:wardryx", "inspect:wardryx"):
+                b = Box(policy_bad=policy_bad, flaky={q: [after, 9999]})
+                rc, out = revoke(b, b.active("wardryx-approval"))
+                if "not running" in out or (policy_bad and "wardryx" in b.get()["starts"]):
+                    fail(f"Docker stops saying ({q} after {after}, policy broken {policy_bad}): ended {rc}: {tail(out)}")
+                if rc != 0 and "good" in b.events():
+                    fail(f"Docker stops saying ({q} after {after}): ended {rc} with {b.events()}")
+    b = Box(policy_bad=True, flaky={"ps:wardryx": [4, 9999]})
+    rc, out = revoke(b, b.active("wardryx-approval"))
+    if rc == 0 or "good" in b.events() or "no longer accepts" in out:
+        fail(f"Docker stops saying while wardryx reads again: ended {rc} with {b.events()}: {tail(out)}")
+    # The question put to the image is no verdict either: a wardryx that would not come back is not restarted on it.
+    b = Box(policy_bad=True, flaky={"check": [0, 9999]})
+    rc, out = revoke(b, b.active("wardryx-approval"))
+    if rc == 0 or b.get()["starts"] or "Docker did not" not in out:
+        fail(f"Docker does not check policy.yaml: ended {rc}, started {b.get()['starts']}: {tail(out)}")
+    for q in ({"ps:wardryx": [0, 9999]}, {"check": [0, 9999]}, {"ps:keyryx": [0, 9999]}):
+        b = Box(flaky=q)
+        was = b.look()
+        rc, out = rotate(b, "wardryx-approval")
+        if rc == 0 or "Docker did not" not in out or "Nothing was changed" not in out or b.look() != was:
+            fail(f"Docker does not say before a rotation ({q}): ended {rc}: {tail(out)}")
+    b = Box(empty=True)
+    stops("vouchryx answers with nothing", b, lambda: revoke(b, b.active("vouchryx")), "still holds", lambda: b.set(empty=False))
+
+ROOT_NAME, ES = "keyryx.delegation-root", "keyryx.delegation-root.es384"
+WITNESS = "KEYRYX_WITNESS_DELEGATION_ROOT_PIN"
+
+@part("a key of the root nobody here made")
+def _():
+    def pinned():
+        b = Box()
+        rc, out = rotate(b, ROOT_NAME)
+        if rc != 0:
+            fail(f"a planted key: the first rotation ended {rc}: {tail(out)}")
+        return b, out
+    b, out = pinned()
+    if "first time" not in out or any(k not in out for k in b.served(ROOT_NAME).split(",") if k not in b.active(ROOT_NAME)):
+        fail(f"the first pin of the witness: the set is not shown, or not called the first: {tail(out)}")
+    if "first time" in rotate(b, ROOT_NAME)[1]:
+        fail("the second pin of the witness is called the first")
+    for state in ("retired", "next"):
+        b, _ = pinned()
+        kid = b.plant(state=state)
+        if state == "next":
+            s = b.get(); s["keys"][-1]["activate_at"] = 9_999_999_999; b.put(s)
+        was = b.look()
+        for act in (lambda: rotate(b, ROOT_NAME), lambda: revoke(b, b.active(ROOT_NAME).split(",")[0])):
+            rc, out = act()
+            if rc == 0 or kid not in out or "Nothing was changed" not in out or b.look() != was:
+                fail(f"a planted key ({state}): it was taken over, or not named: ended {rc}: {tail(out)}")
+        # It is taken away with the same command, and then the box goes on.
+        rc, out = revoke(b, kid)
+        if rc != 0:
+            fail(f"a planted key ({state}): its own revocation ended {rc}: {tail(out)}")
+        b.settled(f"a planted key ({state}), revoked", ROOT_NAME)
+        rc, out = rotate(b, ROOT_NAME)
+        if rc != 0:
+            fail(f"a planted key ({state}), revoked: the next rotation ended {rc}: {tail(out)}")
+    # One that is gone, by custody's own command.
+    b, _ = pinned()
+    old = next(k["kid"] for k in b.get()["keys"] if k["name"] == ES and k["state"] == "retired")
+    b.custody("revoke", old)
+    was = b.look()
+    rc, out = rotate(b, ROOT_NAME)
+    if rc == 0 or old not in out or "Nothing was changed" not in out or b.look() != was:
+        fail(f"a key of the root that is gone: not named: ended {rc}: {tail(out)}")
+    # What the refusal of a revocation tells: custody's own command first, and this one after it.
+    b, _ = pinned()
+    kid = b.active(ROOT_NAME).split(",")[0]
+    b.custody("revoke", kid)
+    rc, out = revoke(b, kid)
+    if rc != 0:
+        fail(f"a revocation begun by hand: ended {rc}: {tail(out)}")
+    b.settled("a revocation begun by hand", ROOT_NAME)
+    b, _ = pinned()
+    open(b.stack + "/.env", "a").write("")
+    env = re.sub(rf"^{WITNESS}=.*$", f"{WITNESS}='{SECRET_KID[1:]}'", b.env(), flags=re.M)
+    open(b.stack + "/.env", "w").write(env)
+    rc, out = rotate(b, ROOT_NAME)
+    if rc == 0 or SECRET_KID[1:] in out or "Nothing was changed" not in out:
+        fail(f"a witness pin that is no list of kids: ended {rc}, or it is repeated: {tail(out)}")
+
+@part("a key planted during a change")
+def _():
+    for first in (True, False):
+        for op in ("rotate", "revoke"):
+            what = f"planted during a {op} (first pin {first})"
             b = Box()
-            here = b.dir + "/tree"
-            os.makedirs(here)
-            open(here + "/.keys-history", "w").write("another box\n")
-            if own:
-                open(b.stack + "/.keys-history", "w").write(own)
-            lines = m.group(0)
-            if cut_off:
-                lines = lines.split("    keys_journal_back")[0] + "\n    exit 0"
-            script = "\n".join(["set -euo pipefail", f'STACK_DIR="{b.stack}" HERE="{here}"', 'die() { echo "$*"; exit 1; }', block, lines])
-            r = subprocess.run(["bash", "-c", script], env=dict(PATH=f"{W}/bin:/usr/bin:/bin", WORLD=b.dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            if cut_off:
-                subprocess.run(["bash", "-c", "\n".join([f'STACK_DIR="{b.stack}"', 'die() { echo "$*"; exit 1; }', block, "keys_lock"])], env=dict(PATH=f"{W}/bin:/usr/bin:/bin", WORLD=b.dir), check=True)
-            if r.returncode or b.journal() != own or os.path.exists(b.stack + "/.keys-history.kept"):
-                fail(f"an install over a box (own journal {own!r}, cut off {cut_off}): the journal reads {b.journal()!r}: {r.stdout}")
+            if not first:
+                rotate(b, ROOT_NAME)
+            pin = b.pin(WITNESS)
+            b.set(plant=ES)
+            rc, out = rotate(b, ROOT_NAME) if op == "rotate" else revoke(b, b.active(ROOT_NAME).split(",")[0])
+            mine = [k["kid"] for k in b.get()["keys"] if k["name"] == ES and k["state"] == "retired" and k["kid"] not in b.journal()]
+            if rc == 0 or b.events()[-1] == "good" or b.pin(WITNESS) != pin or not mine or not all(k in out for k in mine):
+                fail(f"{what}: it was taken over, or not named: ended {rc} with {b.events()}: {tail(out)}")
+                continue
+            rc, out = b.run("keys", "resume")
+            if rc == 0 or b.pin(WITNESS) != pin:
+                fail(f"{what}: resume took it over: ended {rc}: {tail(out)}")
+            rc, out = revoke(b, mine[0])
+            if rc != 0:
+                fail(f"{what}: its own revocation ended {rc}: {tail(out)}")
+            rc, out = b.run("keys", "resume")
+            if rc != 0:
+                fail(f"{what}: resume after that ended {rc}: {tail(out)}")
+            b.settled(what, ROOT_NAME)
+    # Planted while the change was open: what was approved is in the journal, and not what custody serves by then.
+    b = Box(witness=False)
+    calls = [i + 1 for i, l in enumerate(open(_probe_calls(ROOT_NAME)).read().splitlines()) if '"rotate"' in l]
+    rotate(b, ROOT_NAME, CRASH_AT=f"{calls[0]}:after")
+    kid = b.plant()
+    rc, out = b.run("keys", "resume")
+    if rc == 0 or kid not in out or b.pin(WITNESS) != []:
+        fail(f"planted while the change was open: resume took it over: ended {rc}: {tail(out)}")
+    # Nor does another change make a first pin of it: there is no pin yet, and there is an approved set.
+    other = b.active(ROOT_NAME).split(",")[0]
+    was = b.look()
+    rc, out = revoke(b, other)
+    if rc == 0 or kid not in out or "first time" in out or b.look() != was:
+        fail(f"planted while the change was open: a revocation of another key took it over: ended {rc}: {tail(out)}")
+    b.set(witness=True)
+    for args in (("keys", "revoke", kid, "--why", "x"), ("keys", "resume"), ("keys", "revoke", other, "--why", "x")):
+        rc, out = b.run(*args)
+        if rc != 0:
+            fail(f"planted while the change was open: {args[1]} after that ended {rc}: {tail(out)}")
+    b.settled("planted while the change was open", ROOT_NAME)
+
+@part("a rotation and a revocation of the root that overlap")
+def _():
+    calls = [i + 1 for i, l in enumerate(open(_probe_calls(ROOT_NAME)).read().splitlines()) if '"rotate"' in l]
+    for at in (f"{calls[0]}:before", f"{calls[0]}:after", None):
+        for pinned in (False, True):
+            for which in ("old", "now"):
+                what = f"overlap (cut at {at}, pinned {pinned}, revoke {which})"
+                b = Box()
+                if pinned:
+                    rotate(b, ROOT_NAME)
+                    calls2 = b.get()["calls"]
+                old = b.active(ROOT_NAME).split(",")[0]
+                if at:
+                    n, side = at.split(":")
+                    rotate(b, ROOT_NAME, CRASH_AT=f"{int(n) + (calls2 if pinned else 0)}:{side}")
+                else:
+                    b.set(witness=False)
+                    rotate(b, ROOT_NAME)
+                    b.set(witness=True)
+                if b.events()[-1] == "good":
+                    fail(f"{what}: the rotation was not cut off, so nothing overlapped")
+                rc, out = revoke(b, old if which == "old" else b.active(ROOT_NAME).split(",")[0])
+                if rc != 0:
+                    fail(f"{what}: the revocation ended {rc}: {tail(out)}")
+                rc, out = b.run("keys", "resume")
+                if rc != 0:
+                    fail(f"{what}: resume ended {rc}: {tail(out)}")
+                b.settled(what, ROOT_NAME)
+
+@part("an install copies its tree and nothing of a box")
+def _():
+    want = subprocess.run(["git", "ls-files"], stdout=subprocess.PIPE, text=True, check=True).stdout.split()
+    m = re.search(r'^STACK_TREE_FILES="([^"]*)"$', src, re.M)
+    fn = re.search(r"^tree_copy\(\) \{.*?^\}$", src, re.M | re.S)
+    if not m or not fn or len(re.findall(r'^ *tree_copy "\$HERE" "\$STACK_DIR" \|\| die ', src, re.M)) != 1 or re.search(r'cp -a "\$HERE', src):
+        return fail("an install copies whatever lies in its tree over the stack's directory, the files of another box with it")
+    names = m.group(1).split()
+    missing = [f for f in want if not any(f == n or f.startswith(n + "/") for n in names)]
+    if missing or len(want) < 100:
+        fail(f"an install does not copy {missing[:5]} of its own tree")
+    b = Box()
+    here = b.dir + "/tree"
+    theirs = [".keys-history", ".keys-history.kept", ".keys-lock", ".keys-history.keys.AbCdEf", ".install-history", ".install-history.kept", ".local-images", ".env", ".env.keys.AbCdEf", "policy.yaml",
+              "guests.txt", "guest-callbacks.txt", "compose.override.yaml", "console-password", "guest-door/callback/Caddyfile", "keyryx/root.key", "keyryx/record-seal.key", "approver/approver.pem", "preview/k",
+              "closure/secret", "delegation/x", "delegation-public/x", "environments/single.json", "identity/map", "typed/x", "broker/x", "upstream/anthropic/key", "drills/broker.key", "src/x"]
+    ignored = [l.strip().rstrip("/") for l in open(".gitignore") if l.strip() and not l.startswith("#") and "*" not in l and l.strip() != ".DS_Store"]
+    theirs += [i for i in ignored if not any(t == i or t.startswith(i + "/") for t in theirs)]
+    kept = [t for t in theirs if hash_even(t)]  # the box has these already, and has none of the others
+    for f in ["compose.yaml", "install.sh", "docs/a.md", "guest-door/Caddyfile", ".github/x", *theirs]:
+        os.makedirs(os.path.dirname(f"{here}/{f}"), exist_ok=True)
+        open(f"{here}/{f}", "w").write("the tree's\n")
+    shutil.rmtree(b.stack); os.makedirs(b.stack)
+    for f in kept:
+        os.makedirs(os.path.dirname(f"{b.stack}/{f}"), exist_ok=True)
+        open(f"{b.stack}/{f}", "w").write("the box's\n")
+    r = subprocess.run(["bash", "-c", "\n".join(["set -euo pipefail", m.group(0), fn.group(0), f'tree_copy "{here}" "{b.stack}"'])], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode:
+        fail(f"an install copies its tree: ended {r.returncode}: {r.stdout}")
+    for f in theirs:
+        got = open(f"{b.stack}/{f}").read() if os.path.exists(f"{b.stack}/{f}") else None
+        if got != ("the box's\n" if f in kept else None):
+            fail(f"an install put the tree's {f} on the box: {got!r}")
+    for f in ["compose.yaml", "install.sh", "docs/a.md", "guest-door/Caddyfile", ".github/x"]:
+        if not os.path.exists(f"{b.stack}/{f}"):
+            fail(f"an install did not copy {f}")
 
 @part("an open change")
 def _():

@@ -128,6 +128,14 @@ wardryx is left running, because it would not come back, and reads its keys agai
 waits for that read and then says that the key is no longer accepted, or, when the reads fail, that it still is
 and how to stop wardryx.
 
+**If custody serves a key of the root nobody here made**, the command names it and moves no pin. It compares what
+custody serves with the witness's pin before a change, and with what the change explains after it. Take the key away with
+`./install.sh keys revoke <kid>`, then resume. The first change of the root has no pin to compare with: it
+shows the set and pins it on trust, so read that list. If you changed the root yourself with keyryx's own command, take the line
+`KEYRYX_WITNESS_DELEGATION_ROOT_PIN` out of `.env`, and the next change starts from a first pin again.
+
+**If Docker does not answer**, nothing is taken as done. The command waits, then stops with the change open.
+
 **By hand.** keyryx (pin `v0.2.3`) rotates and revokes only on its admin socket, inside custody's data
 directory, for root and custody's own uid. There is no network admin key: keyryx refuses to
 start if `KEYRYX_ADMIN_KEYS` holds anything, and this launcher never sets it (CLAUDE.md
@@ -141,7 +149,7 @@ sudo docker compose exec keyryx keyryx admin revoke <kid>
 
 This changes the key and nothing else on the box. Afterwards `keys revoke` with the same kid does
 the rest of a revocation; `keys rotate` finishes a rotation whose new key does not sign yet, and starts another
-one after that. After either, `keys list` shows which pins differ.
+one after that. The root is the exception: its set is approved first, as said above. After either, `keys list` shows which pins differ.
 
 Each change is announced on the bus, in custody's own stream `keyryx-custody.ndjson`:
 `key_rotated` (info) and `key_revoked` (high). heraldyx reads it, so a revocation is mailed

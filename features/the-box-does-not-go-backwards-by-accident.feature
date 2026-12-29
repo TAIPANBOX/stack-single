@@ -17,6 +17,14 @@ Feature: the box does not go backwards by accident
     Then it stops in the preflight, no tool runs, and no file of the box changes
     # -> gates-have-teeth.sh "rollback-floor: a tree below the floor passes"
     # -> gates-have-teeth.sh "rollback-floor: the check stands after the package step"
+
+  Scenario: another install raises the floor while this one waits
+    Given this install passed the check, and then waited for the lock of another one
+    When it has the lock
+    Then it reads the floor again, and that answer counts
+    # -> gates-have-teeth.sh "rollback-floor: the floor is not read again under the lock"
+    # -> gates-have-teeth.sh "rollback-floor: a first install does not read the floor under the lock"
+    # -> gates-have-teeth.sh "rollback-floor: the override is said at each reading"
     # -> gates-have-teeth.sh "rollback-floor: the journal is written before the refusal"
 
   Scenario: the refusal says the exact way through

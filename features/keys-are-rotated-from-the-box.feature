@@ -36,6 +36,24 @@ Feature: A key is rotated or revoked from the box with one command
     Then the pin is that whole set, retired keys included
     # -> gates-have-teeth.sh "keys-verb: the witness is pinned to the pair that signs"
 
+  Scenario: somebody put a key of their own in custody
+    Given custody serves a key of the root that no change of this box made, or no longer serves one it approved
+    When the root is rotated or one of its keys is revoked
+    Then that key is named and no pin moves, and it can be taken away with the same command
+    # -> gates-have-teeth.sh "keys-verb: a planted key is there before the change"
+    # -> gates-have-teeth.sh "keys-verb: a planted key comes during the change"
+    # -> gates-have-teeth.sh "keys-verb: resume approves what custody serves by then"
+    # -> gates-have-teeth.sh "keys-verb: a second change makes a first pin beside an open one"
+    # -> gates-have-teeth.sh "keys-verb: the first pin is not called one"
+
+  Scenario: Docker does not answer
+    Given Docker does not say whether a plane runs
+    When a key that plane can hold is taken away
+    Then the command waits, and then stops with the change open
+    # -> gates-have-teeth.sh "keys-verb: a Docker that does not answer means it does not run"
+    # -> gates-have-teeth.sh "keys-verb: a check of policy.yaml that did not run is a pass"
+    # -> gates-have-teeth.sh "keys-verb: an empty answer holds no revoked key"
+
   Scenario: custody says no over a change it made
     Given custody made a new key, and did not write its announcement or did not rotate the other half
     When the change goes on
@@ -87,10 +105,11 @@ Feature: A key is rotated or revoked from the box with one command
     # -> gates-have-teeth.sh "keys-verb: a piped install locks out its own child"
 
   Scenario: an install over a box with a key change that is open
-    Given the tree it copies can hold the journal of another box
+    Given the tree it copies can hold the journal, the keys and the policy of another box
     When the install runs, or the owner asks for the status
     Then the journal is this box's own and the open change is named
-    # -> gates-have-teeth.sh "keys-verb: a copied tree brings the journal of another box"
+    # -> gates-have-teeth.sh "keys-verb: a copied tree brings the files of another box"
+    # -> gates-have-teeth.sh "keys-verb: a file of the tree is not copied"
     # -> gates-have-teeth.sh "keys-verb: status does not name an open change"
 
   Scenario: what was typed is wrong
