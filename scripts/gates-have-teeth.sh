@@ -6310,7 +6310,7 @@ run_case "images-are-verified: the signer refuses the release workflow" fail \
 
 run_case "images-are-verified: a refused fetch of cosign names no host" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "\x22$dest.download\x22 \x22$url\x22 2>&1)\x22", "\x22$dest.download\x22 \x22$url\x22 2>/dev/null)\x22")')" \
+	"$(py 'edit("install.sh", "\x22$dest.download\x22 \x22$url\x22 -L 2>&1)\x22", "\x22$dest.download\x22 \x22$url\x22 -L 2>/dev/null)\x22")')" \
 	"does not name the host that failed"
 
 run_case "images-are-verified: an unreachable Sigstore trust root is not named" fail \
