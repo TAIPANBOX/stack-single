@@ -41,7 +41,7 @@ For every container of the stack it compares what Docker runs with the pin in
    FAIL  console                   running      sha256:5d8392de11aa  pin sha256:f018407dba47  compose  (not the image the pin names)
    ok    init-volumes              exited 0     sha256:73aaf090f3d8  pin sha256:73aaf090f3d8  compose
    skip  scopyx                                 not started, profile egress is off
-   note  tokenfuse-gateway         running      stack/tokenfuse:dev  built on this box, nothing to compare  .env override
+   note  tokenfuse-gateway         running      stack.invalid/tokenfuse:dev  built on this box, nothing to compare  .env override
    FAIL  wardryx-old               running      unknown container on agent-stack_core
    drift check: 21 on their pin, 2 failed, 7 skipped, 2 noted
    this is a drift check: it compares what Docker on this box says with what compose.yaml on this box says, and a person with root on this box can change either side.

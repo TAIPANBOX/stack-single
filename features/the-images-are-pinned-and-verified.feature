@@ -91,6 +91,23 @@ Feature: Images are pinned by digest, and ours are verified before anything star
     Then the install stops before the stack starts
     # -> gates-have-teeth.sh "images-are-verified: another registry's image is waved through"
     # -> gates-have-teeth.sh "images-are-verified: any busybox passes as the pinned one"
+    # -> gates-have-teeth.sh "images-are-verified: a build from source takes any image name"
+    # -> gates-have-teeth.sh "images-are-verified: a made-up local name passes for a build"
+
+  Scenario: The name of an image built on the box is never pulled from a registry
+    Given a build from source that did not build the browser
+    When a person starts the browser's profile later
+    Then docker has no registry to ask for that name and pulls nothing
+    # -> gates-have-teeth.sh "images-are-verified: a local build keeps its Docker Hub name in .env"
+    # -> gates-have-teeth.sh "images-are-verified: an image name goes into .env beside the settling"
+
+  Scenario: A box that goes back to published images runs the published pin
+    Given a line in .env that names a build which is not on the box
+    When the installer runs without BUILD_FROM_SOURCE
+    Then the line leaves .env and the published image is checked and used
+    # -> gates-have-teeth.sh "images-are-verified: a missing local build keeps its line in .env"
+    # -> gates-have-teeth.sh "images-are-verified: the local names are never settled"
+    # -> gates-have-teeth.sh "images-are-verified: a line the installer never wrote is rewritten"
 
   Scenario: A signer from another workflow file is refused
     Given a keyless signature made by a ci.yml workflow of a TAIPANBOX repository on a version tag

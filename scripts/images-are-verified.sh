@@ -53,6 +53,10 @@
 #      repository stops the run before its pull, in the core, in the drills and in
 #      a profile this run does not start; and an image from another registry stops
 #      it unless it is already on the box.
+#   L. THE LOCAL NAMES. `stack/wardryx:dev`, the tag of a build on the box, is also a name
+#      on Docker Hub, and docker pulls it when the image is gone. The block that settles
+#      them is run on .env files of earlier versions: no line it leaves names anything
+#      docker could pull, on the build path and on the way back to published images.
 #
 # WHAT IT DOES NOT CHECK
 #
@@ -276,7 +280,8 @@ cat > "$scratch/bin/docker" <<'SH'
 #!/usr/bin/env bash
 case "$1" in
   pull) echo "pull $3" >> "$STUB_LOG" ;;
-  image) [ -n "${STUB_LOCAL:-}" ] && [ "${*: -1}" = "$STUB_LOCAL" ] || exit 1 ;;
+  image) grep -qxF -- "${*: -1}" <<<"${STUB_LOCAL:-}" || { [ -n "${STUB_IMAGES:-}" ] && grep -qxF -- "${*: -1}" "$STUB_IMAGES"; } || exit 1 ;;
+  tag) grep -qxF -- "$2" "$STUB_IMAGES" && echo "$3" >> "$STUB_IMAGES" ;;
   compose)
     case "$*" in
       *"config --images mockryx-drill") cat "$STUB_COMPOSE/drill" ;;
@@ -284,7 +289,6 @@ case "$1" in
       *"config --images") cat "$STUB_COMPOSE/core" ;;
     esac ;;
 esac
-exit 0
 SH
 
 # The identity in each image's own certificate, read from ghcr.io with cosign v3.1.3 on
@@ -534,6 +538,7 @@ PY
 # ---- H: section 3c itself, lifted and run --------------------------------------
 {
   sed -n '/^# profile-table: begin/,/^# profile-table: end/p' install.sh
+  sed -n '/^# local-images: begin/,/^# local-images: end/p' install.sh
   awk '/^# ---- 3c\. the images, pulled/{f=1} /^# ---- 3c\. policy\.yaml/{f=0} f{print}' install.sh
 } > "$scratch/pull.sh"
 if ! grep -q 'config --images' "$scratch/pull.sh" || ! grep -q '^PROFILES_OPERATOR=' "$scratch/pull.sh"; then
@@ -549,7 +554,7 @@ STACK_DIR="$SCRATCH/stack"
 export PATH="$SCRATCH/bin:$PATH"
 . "$SCRATCH/block.sh"
 cosign_install() { :; }
-BUILD_FROM_SOURCE="" RECORD_ON=0 TYPED_PLANE=off TYPED_RISK_ON=0 PEER_SYNC_ON=0 SLO_SIGNAL_ON=0 DOOR_ON=0
+BUILD_FROM_SOURCE="${STUB_BUILD:-}" RECORD_ON=0 TYPED_PLANE=off TYPED_RISK_ON=0 PEER_SYNC_ON=0 SLO_SIGNAL_ON=0 DOOR_ON=0
 COMPOSE=(docker compose)
 . "$SCRATCH/pull.sh"
 echo REACHED-THE-END
@@ -618,10 +623,101 @@ stopped "a drill image from another registry" "registry.example/mockryx:v1"
 compose_names "" "registry.example/costcrew:v1" ""
 section optional-elsewhere STUB_LOCAL=
 stopped "an optional profile's image from another registry" "registry.example/costcrew:v1"
-compose_names "" "stack/scopyx-browser:dev" ""
-section optional-unbuilt STUB_LOCAL=
-[ "$rc" -eq 0 ] || fail "a local build tag of a profile this run does not start stopped the install: $(tail -1 <<<"$out")"
-grep -qF 'stack/scopyx-browser:dev is not on this box' <<<"$out" || fail "a local build tag that was never built is passed over in silence"
+for ref in "stack/scopyx-browser:dev" "stack/x:dev" "stack.invalid/x:dev"; do
+  compose_names "" "$ref" ""
+  section optional-unbuilt STUB_LOCAL=
+  stopped "$ref, a local name of an optional profile that is not on the box," "$ref"
+done
+
+# The build path pulls and checks no published image, but a name from outside is no more welcome there.
+compose_names "stack.invalid/tokenfuse:dev" "stack.invalid/scopyx-browser:dev" "registry.example/mockryx:v1"
+section build STUB_BUILD=1 STUB_LOCAL="stack.invalid/tokenfuse:dev"
+[ "$rc" -ne 0 ] || fail "a build from source ran with a drill image from another registry"
+compose_names "stack.invalid/tokenfuse:dev" "stack.invalid/scopyx-browser:dev" ""
+section build STUB_BUILD=1 STUB_LOCAL="stack.invalid/tokenfuse:dev"
+[ "$rc" -eq 0 ] || fail "a build from source without the browser stopped: $(tail -1 <<<"$out")"
+[ ! -s "$STUB_LOG" ] || fail "a build from source went to cosign or pulled an image: $(head -1 "$STUB_LOG")"
+for ref in "stack/x:dev" "stack.invalid/x:dev" "stack/scopyx-browser:dev"; do
+  compose_names "stack.invalid/tokenfuse:dev" "$ref" ""
+  section build-made-up STUB_BUILD=1 STUB_LOCAL="stack.invalid/tokenfuse:dev"
+  stopped "$ref, on a build from source," "$ref"
+done
+
+# ---- L: the names of images built on the box -----------------------------------
+# Every name the installer builds, read from its own `docker build -t` lines and its loop.
+sed -n '/^# local-images: begin/,/^# local-images: end/p' install.sh > "$scratch/local.sh"
+sed -n '/^typed_set_env() {/,/^}/p; /^typed_forget_env() {/,/^}/p' install.sh >> "$scratch/local.sh"
+cat > "$scratch/settle.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+die() { printf '!! %s\n' "$*" >&2; exit 1; }
+note() { printf '   %s\n' "$*"; }
+export PATH="$SCRATCH/bin:$PATH"
+STACK_DIR="$SCRATCH/box"
+cd "$STACK_DIR"
+BUILD_FROM_SOURCE="${STUB_BUILD:-}"
+. "$SCRATCH/local.sh"
+local_images_settle
+SH
+mkdir -p "$scratch/box"
+export STUB_IMAGES="$scratch/images"
+settle() { # BUILD, IMAGES, ENV
+  printf '%s\n' "$2" > "$STUB_IMAGES"
+  printf '%s\n' "$3" > "$scratch/box/.env"
+  out="$(STUB_BUILD="$1" bash "$scratch/settle.sh" 2>&1)"
+  rc=$?
+  [ "$rc" -eq 0 ] || fail "the local names could not be settled: $(tail -1 <<<"$out")"
+  if grep -qE "=['\"]?stack/" "$scratch/box/.env" && [ -z "${4:-}" ]; then
+    fail "$5: .env still names an image docker would pull from Docker Hub: $(grep -E "=['\"]?stack/" "$scratch/box/.env" | head -1)"
+  fi
+}
+env_is() { grep -qxE "$1='?$2'?" "$scratch/box/.env"; }
+built="$(grep -oE -- '-t "?stack/[a-z-]+:dev' install.sh | sed 's/.*stack/stack/' | sort -u)
+$(sed -nE 's/^  for pair in (.*); do$/\1/p' install.sh | tr ' ' '\n' | sed -nE 's#^([a-z]+):[a-z]+$#stack/\1:dev#p')"
+[ "$(grep -c . <<<"$built")" -ge 10 ] || fail "fewer than 10 built images were read from install.sh, so the local names measured NOTHING"
+for ref in $built; do
+  n="${ref#stack/}"; n="${n%:dev}"
+  grep -qE "^[A-Z_]+_IMAGE $n\$" "$scratch/local.sh" || fail "install.sh builds $ref and the table of local names has no row for it"
+done
+if grep -nE '^[^#]*add_env_default +[A-Z_]+_IMAGE +' install.sh; then fail "install.sh writes an image name into .env beside the one place that settles them"; fi
+
+settle 1 "$(grep -v browser <<<"$built")" "OTHER=kept" "" "a first build from source"
+for v in WARDRYX:wardryx IDRYX:idryx HERALDYX:heraldyx SCOPYX:scopyx TOKENFUSE:tokenfuse TOKENFUSE_CLOUD:tokenfuse CONSOLE:genaryx TRAILRYX:trailryx CADDY:caddy WG:wg; do
+  env_is "${v%%:*}_IMAGE" "stack.invalid/${v##*:}:dev" || fail "a build from source does not run its own ${v##*:}: ${v%%:*}_IMAGE is $(grep "^${v%%:*}_IMAGE=" "$scratch/box/.env" || echo unset)"
+done
+env_is SCOPYX_BROWSER_IMAGE stack.invalid/scopyx-browser:dev || fail "a browser nobody built is not held to a name docker cannot pull"
+env_is OTHER kept || fail "settling the local names lost another line of .env"
+grep -qF 'WITH_BROWSER=1' <<<"$out" || fail "a browser that was not built is passed over in silence"
+cp "$scratch/box/.env" "$scratch/env.1"
+STUB_BUILD=1 bash "$scratch/settle.sh" >/dev/null 2>&1
+cmp -s "$scratch/env.1" "$scratch/box/.env" || fail "a second run rewrote the local names in .env"
+
+old="SCOPYX_BROWSER_IMAGE=stack/scopyx-browser:dev
+WARDRYX_IMAGE=stack/wardryx:dev
+CONSOLE_IMAGE=stack/genaryx-console:dev
+IDRYX_IMAGE='stack/idryx:dev'
+HERALDYX_IMAGE=\"stack.invalid/heraldyx:dev\""
+settle "" "stack/wardryx:dev
+stack/genaryx-console:dev" "$old" "" "the way back to published images"
+env_is WARDRYX_IMAGE stack.invalid/wardryx:dev || fail "an image built on the box is lost on the way back to published images"
+env_is CONSOLE_IMAGE stack.invalid/genaryx:dev || fail "the console built before 1.15.0 is lost on the way back to published images"
+for v in SCOPYX_BROWSER IDRYX HERALDYX; do
+  if grep -q "^${v}_IMAGE=" "$scratch/box/.env"; then fail "${v}_IMAGE names a build that is not on the box, and was not put back to the published pin"; fi
+done
+grep -qF 'SCOPYX_BROWSER_IMAGE' <<<"$out" || fail "a line of .env is put back in silence"
+
+settle "" "" "WARDRYX_IMAGE=registry.example/w:v1
+WARDRYX_IMAGE=stack/wardryx:dev" "" "the last of two lines, the one compose takes,"
+own="WARDRYX_IMAGE=registry.example/w:v1
+SCOPYX_IMAGE=stack/x:dev
+IDRYX_IMAGE=stack/wardryx:dev"
+settle "" "" "$own" keep
+[ "$(cat "$scratch/box/.env")" = "$own" ] || fail "a line the installer never writes was changed: $(tr '\n' ' ' < "$scratch/box/.env")"
+settle "" "" "OTHER=kept" "" "a stock box"
+[ "$(cat "$scratch/box/.env")" = "OTHER=kept" ] || fail "a box that never built from source had its .env changed"
+if ! awk '/^local_images_settle$/{a=NR} /^# ---- 3b\. delegation/{b=NR} END{exit !(a&&b&&a<b)}' install.sh; then
+  fail "install.sh does not settle the local names before the first image of this run is used"
+fi
 
 if [ "$problems" -gt 0 ]; then
   echo
@@ -630,4 +726,5 @@ if [ "$problems" -gt 0 ]; then
 fi
 echo "OK: the cosign binary runs only when its SHA-256 matches the pin, each TAIPANBOX image is held to its own"
 echo "    repository's release workflow before its pull, optional profiles included, and one with no signer, a"
-echo "    sibling's signature or another registry stops the install before that image is pulled."
+echo "    sibling's signature or another registry stops the install before that image is pulled. A name of"
+echo "    an image built on the box is one no registry can answer for."

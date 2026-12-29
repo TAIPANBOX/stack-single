@@ -1021,7 +1021,7 @@ run_case "delegation-key-reused-on-rerun: the signing key is minted on every run
 
 run_case "delegation-key-reused-on-rerun: a refused signature still mints a key" fail \
 	'./scripts/delegation-key-reused-on-rerun.sh' \
-	"$(py 'edit("install.sh", "ghcr.io/*) cosign_install; image_verify \"$1\" ;;", "ghcr.io/*) cosign_install ;;")')" \
+	"$(py 'edit("install.sh", "{ cosign_install; image_verify \"$1\"; }", "cosign_install")')" \
 	"a key was minted by an image whose signature was refused"
 
 # The origin the delegation plane is told to check a hand-off proof against has
@@ -5801,6 +5801,46 @@ run_case "images-are-verified: another registry's image is waved through" fail \
 	'./scripts/images-are-verified.sh' \
 	"$(py 'edit("install.sh", "  docker image inspect \"$1\" >/dev/null 2>&1 \\\n    || die \"$1 is not one of ours", "  true \\\n    || die \"$1 is not one of ours")')" \
 	"which is not ours and not on the box, did not stop the install"
+
+run_case "images-are-verified: a local build keeps its Docker Hub name in .env" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    want=\"stack.invalid/$name:dev\"", "    want=\"stack/$name:dev\"")')" \
+	"still names an image docker would pull from Docker Hub"
+
+run_case "images-are-verified: a missing local build keeps its line in .env" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      typed_forget_env \"$var\"\n      note", "      note")')" \
+	"was not put back to the published pin"
+
+run_case "images-are-verified: the local names are never settled" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "\nlocal_images_settle\n", "\n")')" \
+	"does not settle the local names"
+
+run_case "images-are-verified: a line the installer never wrote is rewritten" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      \"$src\"|\"$want\") ;;", "      \"$src\"|\"$want\"|stack/*:dev) ;;")')" \
+	"a line the installer never writes was changed"
+
+run_case "images-are-verified: an image name goes into .env beside the settling" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "\nlocal_images_settle\n", "\nlocal_images_settle\nadd_env_default MOCKRYX_IMAGE stack/mockryx:dev\n")')" \
+	"beside the one place that settles them"
+
+run_case "images-are-verified: a built image has no row in the table of local names" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "SCOPYX_BROWSER_IMAGE scopyx-browser\n", "")')" \
+	"builds stack/scopyx-browser:dev and the table of local names has no row for it"
+
+run_case "images-are-verified: a build from source takes any image name" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      *) image_is_local \"$img\" || image_outside \"$img\" ;;", "      *) ;;")')" \
+	"on a build from source, did not stop the install"
+
+run_case "images-are-verified: a made-up local name passes for a build" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    [ \"$1\" != \"stack.invalid/$name:dev\" ] || return 0", "    [[ \"$1\" != stack.invalid/*:dev ]] || return 0")')" \
+	"stack.invalid/x:dev, on a build from source, did not stop the install"
 
 run_case "images-are-verified: any busybox passes as the pinned one" fail \
 	'./scripts/images-are-verified.sh' \
