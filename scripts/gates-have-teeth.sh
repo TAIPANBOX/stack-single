@@ -2872,6 +2872,10 @@ run_case "delegation-dirs-are-split: a comment in the gateway block changes" pas
 	'./scripts/delegation-dirs-are-split.sh' \
 	"$(py 'edit("compose.yaml", "# ./delegation, which holds vouchryx", "# ./delegation, the directory that holds vouchryx")')"
 
+run_case "env-sources-cleanly: the first .env is open while the secrets are written" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  \x7b ( umask 077; : >>.env ) && chmod 0600 .env; \x7d || die \"could not create a private .env\"\n", "")')" \
+	"while the secrets are written into it"
 run_case "env-sources-cleanly: a default goes back to an unquoted pipe" fail \
 	'./scripts/env-sources-cleanly.sh' \
 	"$(py 'edit("install.sh", "add_env_default TOKENFUSE_MCP_SECRET_SCOPES \"$(sq_ \x27typryx_key=tools:ask|ask_freeform|list_questions\x27)\"", "add_env_default TOKENFUSE_MCP_SECRET_SCOPES \"typryx_key=tools:ask|ask_freeform|list_questions\"")')" \
