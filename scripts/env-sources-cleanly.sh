@@ -592,9 +592,9 @@ for had in none empty; do
   chmod +x "$d/first/bin/cat"
   seen="$(cd "$d/first" && PATH="$d/first/bin:$PATH" bash -c '
     umask 022
-    gen() { printf "x%.0s" 1 2 3 4; }; note() { :; }; say() { :; }; die() { exit 1; }
+    eval "$2"; note() { :; }; say() { :; }; die() { exit 1; }
     eval "$1
-fi"' _ "$first" >/dev/null 2>&1; /bin/cat mode 2>/dev/null)"
+fi"' _ "$first" "$(sed -n '/^gen() {$/,/^}$/p' install.sh)" >/dev/null 2>&1; /bin/cat mode 2>/dev/null)"
   [ "$seen" = "-rw-------" ] || no "the first .env (there before: $had) is ${seen:-of an unknown mode} while the secrets are written into it, not -rw-------"
 done
 [ "$judged" -ge 20 ] || no "only $judged hostile files were judged"
