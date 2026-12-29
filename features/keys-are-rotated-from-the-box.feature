@@ -118,6 +118,7 @@ Feature: A key is rotated or revoked from the box with one command
     Then the journal is this box's own and the open change is named
     # -> gates-have-teeth.sh "keys-verb: a copied tree brings the files of another box"
     # -> gates-have-teeth.sh "keys-verb: a file of the tree is not copied"
+    # -> gates-have-teeth.sh "keys-verb: a file an operator left in the checkout is dropped in silence"
     # -> gates-have-teeth.sh "keys-verb: status does not name an open change"
 
   Scenario: what was typed is wrong

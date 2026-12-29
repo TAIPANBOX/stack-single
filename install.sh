@@ -2445,7 +2445,7 @@ rollback_reason_ok() { # REASON
 rollback_said=""
 rollback_note() { # the check runs again under the lock, and what it says is said once
   case "$rollback_said" in *"[$1]"*) return 0 ;; esac
-  rollback_said="$rollback_said[$1]"
+  rollback_said="${rollback_said}[$1]"
   note "$1"
 }
 rollback_floor_check() {
@@ -7744,6 +7744,16 @@ tree_copy() { # FROM TO
     cp -a "$1/$f" "$to/" || return 1
   done
 }
+# What an operator writes for a box. An older installer copied these from a checkout with the rest, so one that
+# lies there and is not what the box has is named, and its content is not.
+STACK_OPERATOR_FILES=".env compose.override.yaml environments guest-callbacks.txt guests.txt policy.yaml"
+tree_left_behind() { # FROM TO
+  local f
+  for f in $STACK_OPERATOR_FILES; do
+    if [ ! -e "$1/$f" ] || diff -rq "$1/$f" "$2/$f" >/dev/null 2>&1; then continue; fi
+    note "$f in $1 is not copied. If it is for this box, put it in $2 and run this again"
+  done
+}
 HERE=""
 if tree_is_beside; then HERE="$(cd "$(dirname "$SELF")" && pwd)"; fi
 mkdir -p "$STACK_DIR"
@@ -7755,6 +7765,7 @@ if [ -n "$HERE" ]; then
   journal_begin "$HERE"
   if [ "$HERE" != "$STACK_DIR" ]; then
     tree_copy "$HERE" "$STACK_DIR" || die "could not copy the tree to $STACK_DIR. Is the disk full? Run this again when that is put right."
+    tree_left_behind "$HERE" "$STACK_DIR"
   fi
 else
   die "no tree beside this script, and no verified tree was fetched for it. Nothing was changed."

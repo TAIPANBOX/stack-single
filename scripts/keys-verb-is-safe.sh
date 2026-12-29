@@ -1347,6 +1347,42 @@ def _():
         if not os.path.exists(f"{b.stack}/{f}"):
             fail(f"an install did not copy {f}")
 
+@part("an install names what it leaves behind")
+def _():
+    files = re.search(r'^STACK_OPERATOR_FILES="([^"]*)"$', src, re.M)
+    fn = re.search(r"^tree_left_behind\(\) \{.*?^\}$", src, re.M | re.S)
+    if not files or not fn or not re.search(r'^    tree_copy "\$HERE" "\$STACK_DIR" [^\n]*\n    tree_left_behind "\$HERE" "\$STACK_DIR"$', src, re.M):
+        return fail("an install does not say which of the operator's files in its tree it leaves behind")
+    names = files.group(1).split()
+    # Every name git ignores is the operator's, and named here, or is what the box itself writes.
+    own = {".install-history", ".keys-history", ".keys-history.kept", ".keys-lock", ".local-images", "src", "identity", "identity.check.*", "guest-door/callback", ".DS_Store"}
+    lost = [i for i in (l.strip().rstrip("/") for l in open(".gitignore")) if i and not i.startswith("#") and i not in own and i not in names]
+    if lost or "compose.override.yaml" not in names:
+        fail(f"an install leaves {lost or 'compose.override.yaml'} behind and never says so")
+    b = Box()
+    here = b.dir + "/tree"
+    def put(where, name, text):
+        path = f"{where}/{name}" + ("/a.json" if name == "environments" else "")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").write(text)
+    def said():
+        return subprocess.run(["bash", "-c", "\n".join(["set -euo pipefail", "note() { printf '%s\\n' \"$*\"; }", files.group(0), fn.group(0), f'tree_left_behind "{here}" "{b.stack}"'])], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout.splitlines()
+    os.makedirs(here); shutil.rmtree(b.stack); os.makedirs(b.stack)
+    if said():
+        fail("an install names a file its tree does not have")
+    for state, text, want in (("only in the tree", None, 1), ("different on the box", "other\n", 1), ("the same on the box", SECRET + "\n", 0)):
+        for name in names:
+            put(here, name, SECRET + "\n")
+            if text:
+                put(b.stack, name, text)
+        out = said()
+        for name in names:
+            got = [l for l in out if l.startswith(f"{name} in {here} is not copied") and b.stack in l]
+            if len(got) != want:
+                fail(f"left behind, {state}: {name} is named {len(got)} time(s), want {want}")
+        if len(out) != want * len(names) or SECRET in "".join(out):
+            fail(f"left behind, {state}: says more than the names: {out}")
+
 @part("an open change")
 def _():
     b = Box(witness=False)

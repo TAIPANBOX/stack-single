@@ -8655,6 +8655,11 @@ run_case "keys-verb: a copied tree brings the files of another box" fail \
 	"$(py 'within("install.sh", "tree_copy", "  for f in $STACK_TREE_FILES; do\n", "  cp -a \"$1/.\" \"$2/\"; return\n  for f in $STACK_TREE_FILES; do\n")')" \
 	"an install put the tree's .keys-history.kept on the box"
 
+run_case "keys-verb: a file an operator left in the checkout is dropped in silence" fail \
+	'KEYS_ONLY="leaves behind" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "tree_left_behind", "    note \"$f in", "    true \"$f in")')" \
+	"left behind, only in the tree: .env is named 0 time(s), want 1"
+
 run_case "keys-verb: a file of the tree is not copied" fail \
 	'KEYS_ONLY="copies its tree" ./scripts/keys-verb-is-safe.sh' \
 	"$(py 'edit("install.sh", "install.sh scripts seccomp\"", "install.sh scripts\"")')" \
