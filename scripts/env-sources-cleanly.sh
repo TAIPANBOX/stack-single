@@ -219,7 +219,10 @@ grep -qx 'after=en_US.UTF-8' <<<"$out" || no "env_load leaves another locale beh
 rm -f "$d/ran"
 printf 'A=1 #\000\n\000touch ran\n' >"$d/.env"
 judged=$((judged + 1))
-if block judge .env >/dev/null; then no "a .env that holds a NUL byte is taken"; fi
+# By name: one awk refuses the second line for another reason, and another does not see it.
+grep -q 'line 1: the file holds a NUL byte' <<<"$(block judge .env)" || no "a .env that holds a NUL byte is taken, or is refused for something else"
+printf 'A=1 #\000\nB=2\n' >"$d/.env"
+grep -q 'line 1: the file holds a NUL byte' <<<"$(block judge .env)" || no "a comment that holds a NUL byte is taken, or is refused for something else"
 [ ! -e "$d/ran" ] || no "reading .env ran a command: a NUL byte"
 # What bash would give is not certain from the text alone: refused, not guessed.
 for v in 'A="$NOPE"' 'A="$1"' 'A="$$"' 'A="$_"' 'A="$UID"' 'A=~/x' 'A=x:~/y' 'A="open' 'A+=1' 'A=a b' 'A=x|y'; do

@@ -260,7 +260,7 @@ run_case() {
 # both gateways (the OpenAI door, CLAUDE.md invariant 32, runs the same image and
 # command). door: the first occurrence inside the OpenAI door's own block, for a
 # fault on the door alone where the gateway carries the same line.
-py() { printf 'def edit(p, a, b):\n    s = open(p).read()\n    assert a in s, "pattern not found in " + p\n    open(p, "w").write(s.replace(a, b, 1))\ndef edit_all(p, a, b):\n    s = open(p).read()\n    assert a in s, "pattern not found in " + p\n    open(p, "w").write(s.replace(a, b))\ndef door(a, b):\n    s = open("compose.yaml").read()\n    i = s.index("  tokenfuse-gateway-openai:\\n")\n    assert a in s[i:], "pattern not found in the OpenAI door"\n    open("compose.yaml", "w").write(s[:i] + s[i:].replace(a, b, 1))\n%s\n' "$1"; }
+py() { printf 'def edit(p, a, b):\n    s = open(p).read()\n    assert a in s, "pattern not found in " + p\n    open(p, "w").write(s.replace(a, b, 1))\ndef within(p, f, a, b):\n    s = open(p).read()\n    i = s.index("\\n" + f + "() {")\n    j = s.index("\\n}\\n", i)\n    assert s[i:j].count(a) == 1, "not once in " + f\n    open(p, "w").write(s[:i] + s[i:j].replace(a, b) + s[j:])\ndef edit_all(p, a, b):\n    s = open(p).read()\n    assert a in s, "pattern not found in " + p\n    open(p, "w").write(s.replace(a, b))\ndef door(a, b):\n    s = open("compose.yaml").read()\n    i = s.index("  tokenfuse-gateway-openai:\\n")\n    assert a in s[i:], "pattern not found in the OpenAI door"\n    open("compose.yaml", "w").write(s[:i] + s[i:].replace(a, b, 1))\n%s\n' "$1"; }
 
 echo "=== faults each gate must catch ==="
 
@@ -1575,12 +1575,12 @@ run_case "identity-files: a client key the map does not bind is accepted" fail \
 
 run_case "identity-files: the keys are written into .env unquoted" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'edit("install.sh", "printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\" >>\"$tmp\"", "printf \"%s=%s\\n\" \"$1\" \"$2\" >>\"$tmp\"")')" \
+	"$(py 'within("install.sh", "identity_env_set", "printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\" >>\"$tmp\"", "printf \"%s=%s\\n\" \"$1\" \"$2\" >>\"$tmp\"")')" \
 	"has to be quoted"
 
 run_case "identity-files: a new file adds a second line instead of replacing" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'edit("install.sh", "  { grep -v \"^$1=\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"", "  cat \"$STACK_DIR/.env\" >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"")')" \
+	"$(py 'within("install.sh", "identity_env_set", "  { grep -v \"^$1=\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"", "  cat \"$STACK_DIR/.env\" >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"")')" \
 	"did not REPLACE"
 
 run_case "identity-files: a re-run that names no file loses the kept keys" fail \
