@@ -303,21 +303,21 @@ SH
 # 2026-12-29 for every image compose.yaml pins.
 cat > "$scratch/identities" <<'TXT'
 agent-conform https://github.com/TAIPANBOX/agent-stack-go/.github/workflows/release.yml@refs/tags/v2.1.0
-costcrew https://github.com/TAIPANBOX/costcrew/.github/workflows/release.yml@refs/tags/v0.12.1
-genaryx https://github.com/TAIPANBOX/genaryx/.github/workflows/release.yml@refs/tags/v0.1.0
+costcrew https://github.com/TAIPANBOX/costcrew/.github/workflows/release.yml@refs/tags/v0.13.0
+genaryx https://github.com/TAIPANBOX/genaryx/.github/workflows/release.yml@refs/tags/v0.2.0
 heraldyx https://github.com/TAIPANBOX/heraldyx/.github/workflows/release.yml@refs/tags/v0.10.1
-idryx https://github.com/TAIPANBOX/idryx/.github/workflows/release.yml@refs/tags/v1.4.2
+idryx https://github.com/TAIPANBOX/idryx/.github/workflows/release.yml@refs/tags/v1.4.3
 keyryx https://github.com/TAIPANBOX/keyryx/.github/workflows/release.yml@refs/tags/v0.2.3
 mockryx https://github.com/TAIPANBOX/mockryx/.github/workflows/release.yml@refs/tags/v0.6.0
 scopyx https://github.com/TAIPANBOX/scopyx/.github/workflows/release.yml@refs/tags/v1.3.2
 stack-caddy https://github.com/TAIPANBOX/stack-k8s/.github/workflows/tunnel-images.yml@refs/tags/v1.8.1
 stack-wg https://github.com/TAIPANBOX/stack-k8s/.github/workflows/tunnel-images.yml@refs/tags/v1.8.1
-tokenfuse https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.37.0
-tokenfuse-control-plane https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.37.0
+tokenfuse https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.38.0
+tokenfuse-control-plane https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.38.0
 trailryx-node https://github.com/TAIPANBOX/trailryx/.github/workflows/release.yml@refs/tags/v1.9.0
 typryx https://github.com/TAIPANBOX/typryx/.github/workflows/release.yml@refs/tags/v0.7.2
 vouchryx https://github.com/TAIPANBOX/vouchryx/.github/workflows/release.yml@refs/tags/v1.0.2
-wardryx https://github.com/TAIPANBOX/wardryx/.github/workflows/release.yml@refs/tags/v2.10.1
+wardryx https://github.com/TAIPANBOX/wardryx/.github/workflows/release.yml@refs/tags/v2.11.0
 TXT
 
 # cosign: logs each verify to STUB_LOG and refuses the ref named in STUB_FAIL_REF. Like the
@@ -356,8 +356,8 @@ chmod +x "$scratch/bin"/* "$scratch/cosign-stub"
 
 cat > "$scratch/refs.sh" <<'SH'
 refs=(
-  "ghcr.io/taipanbox/tokenfuse:v1.37.0@sha256:ce2f92c6f630f5673921a3bec2f4cd52615429cdb8ead29e10b5cce949d1978e"
-  "ghcr.io/taipanbox/wardryx:v2.10.1@sha256:74d1eb337b97991b967e3eaaa2f479470b7e42059ce9e6f2507421c2239ef8c7"
+  "ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd"
+  "ghcr.io/taipanbox/wardryx:v2.11.0@sha256:5d15ceb8013e400eaffd20178295d70747fac4d6cee19c0af0dc63cafc9a79c5"
   "ghcr.io/taipanbox/vouchryx:v0.8.0@sha256:2e1848151118de3dd69d2d68918fd50eee29859fdc47fb6fd3092914fe73022a"
 )
 SH
@@ -416,7 +416,7 @@ else
   if [ "$n_verify" -ne 3 ] || [ "$n_pull" -ne 3 ]; then
     fail "the run verified $n_verify and pulled $n_pull of the 3 TAIPANBOX images"
   fi
-  for ref in "tokenfuse:v1.37.0" "wardryx:v2.10.1" "vouchryx:v0.8.0"; do
+  for ref in "tokenfuse:v1.38.0" "wardryx:v2.11.0" "vouchryx:v0.8.0"; do
     v=$(grep -n "^verify .*taipanbox/$ref" "$scratch/log" | head -1 | cut -d: -f1)
     p=$(grep -n "^pull .*taipanbox/$ref" "$scratch/log" | head -1 | cut -d: -f1)
     if [ -z "$v" ] || [ -z "$p" ] || [ "$v" -ge "$p" ]; then
@@ -428,7 +428,7 @@ fi
 # C. a refused signature stops the run before that image is pulled, and nothing after it.
 : > "$scratch/log"
 STUB_LOG="$scratch/log" \
-  STUB_FAIL_REF="ghcr.io/taipanbox/wardryx:v2.10.1@sha256:74d1eb337b97991b967e3eaaa2f479470b7e42059ce9e6f2507421c2239ef8c7" \
+  STUB_FAIL_REF="ghcr.io/taipanbox/wardryx:v2.11.0@sha256:5d15ceb8013e400eaffd20178295d70747fac4d6cee19c0af0dc63cafc9a79c5" \
   bash "$scratch/driver.sh" >/dev/null 2>&1
 rc=$?
 if [ "$rc" -eq 0 ]; then
@@ -491,8 +491,8 @@ none = {
     "ghcr.io/taipanbox/x/wardryx:v1.0.0" + d: "a deeper path that ends in a known name",
     "ghcr.io/otherorg/wardryx:v1.0.0" + d: "another organisation's image",
     "docker.io/taipanbox/wardryx:v1.0.0" + d: "another registry's image",
-    "ghcr.io/taipanbox/wardryx:v2.10.1": "a tag with no digest",
-    "ghcr.io/taipanbox/wardryx:v2.10.1@sha256:abcd": "a digest cut short",
+    "ghcr.io/taipanbox/wardryx:v2.11.0": "a tag with no digest",
+    "ghcr.io/taipanbox/wardryx:v2.11.0@sha256:abcd": "a digest cut short",
     "ghcr.io/taipanbox/*:v1" + d: "a glob",
     "ghcr.io/taipanbox/.*:v1" + d: "a pattern",
 }
@@ -620,9 +620,9 @@ for ref in "ghcr.io/taipanbox/x/wardryx:v1@sha256:$hex" "ghcr.io/taipanbox/Wardr
   stopped "$ref, a name no image of ours has," "$ref"
   grep -qF 'no signer is known for' <<<"$out" || fail "$ref is refused for another reason than its name: $(grep '!!' <<<"$out" | head -1)"
 done
-compose_names "ghcr.io/taipanbox/wardryx:v2.10.1" "" ""
+compose_names "ghcr.io/taipanbox/wardryx:v2.11.0" "" ""
 section undigested STUB_LOCAL=
-stopped "an image of ours named by tag alone" "ghcr.io/taipanbox/wardryx:v2.10.1"
+stopped "an image of ours named by tag alone" "ghcr.io/taipanbox/wardryx:v2.11.0"
 grep -qF 'names no digest' <<<"$out" || fail "a reference with no digest is not reported as one: $(grep '!!' <<<"$out" | head -1)"
 
 for ref in "registry.example/gateway:v1@sha256:$hex" "GHCR.IO/taipanbox/tokenfuse:v1@sha256:$hex" "stack/x:dev" "registry.example/stack/tokenfuse:dev" "evil/busybox:1.36@sha256:$hex" "busybox:latest"; do

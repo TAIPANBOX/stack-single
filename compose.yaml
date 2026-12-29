@@ -26,7 +26,7 @@ name: agent-stack
 # The release this file belongs to, the same number as STACK_VERSION in install.sh: a piped
 # install fetches the two in separate requests, and refuses a pair that are not one tree.
 # A top-level x- key is no part of any service, so it recreates no container.
-x-stack-version: "1.23.0"
+x-stack-version: "1.24.0"
 
 x-restart: &restart
   restart: unless-stopped
@@ -505,7 +505,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 512
     mem_limit: 512m
-    image: ${WARDRYX_IMAGE:-ghcr.io/taipanbox/wardryx:v2.10.1@sha256:74d1eb337b97991b967e3eaaa2f479470b7e42059ce9e6f2507421c2239ef8c7}
+    image: ${WARDRYX_IMAGE:-ghcr.io/taipanbox/wardryx:v2.11.0@sha256:5d15ceb8013e400eaffd20178295d70747fac4d6cee19c0af0dc63cafc9a79c5}
     # Its own uid (CLAUDE.md invariant 41): wardryx.ndjson is its stream, and
     # no other plane's uid can write it. The GID stays the bus group, so it
     # reads the other streams. group_add 20001 is for the Keyryx socket
@@ -611,7 +611,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 256
     mem_limit: 1g
-    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.2@sha256:65f718bb062b557841945426943ccb9c20287f9fbe907e771b0faf9d8f3f450a}
+    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.3@sha256:e72ef066c167f5419fffc56ed370cdbfadcf5198bd6a291d98e19eea5c9442c8}
     networks:
       - core
     user: "65532:10001"
@@ -1085,7 +1085,7 @@ services:
     pids_limit: 1024
     mem_limit: 512m
     profiles: ["typed", "egress", "egress-browser"]
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.37.0@sha256:ce2f92c6f630f5673921a3bec2f4cd52615429cdb8ead29e10b5cce949d1978e}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20012:10001"
@@ -1508,7 +1508,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 512m
-    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.37.0@sha256:74e70876ec09d09b8a78ecf8f7b7a9873ebfddf175c6ed0e2836f5e0d563d1d6}
+    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.38.0@sha256:7efad5f930f48b9c45943e7e7eb2b3ef565e30515f16d05484c7bc642f0b99c0}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20013:10001"
@@ -1556,7 +1556,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.37.0@sha256:ce2f92c6f630f5673921a3bec2f4cd52615429cdb8ead29e10b5cce949d1978e}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20010:10001"
@@ -1804,7 +1804,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.37.0@sha256:ce2f92c6f630f5673921a3bec2f4cd52615429cdb8ead29e10b5cce949d1978e}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20011:10001"
@@ -2047,7 +2047,7 @@ services:
     # `disk I/O error (6410)`, a warning that goes red nowhere (invariant 24).
     tmpfs:
       - /tmp:size=256m
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.1.0@sha256:4030bc819e7df40c2a307e68f33519476d0858570bbdccb9326fd5fad256d2ee}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}
     networks:
       - core
       - agents
@@ -2071,7 +2071,7 @@ services:
       GENARYX_STATE_DIR: /var/lib/stack/genaryx
       # The Keyryx witness's findings, which are not on the bus (invariant 54):
       # a stream the console tails read only beside its events directory. The
-      # console pinned here (genaryx v0.1.0; genaryx-console v1.7.0 and later too) reads it; an older
+      # console pinned here (genaryx v0.2.0; genaryx-console v1.7.0 and later too) reads it; an older
       # console ignores it.
       GENARYX_EVENTS_EXTRA: /var/lib/keyryx-alerts/keyryx.ndjson
       GENARYX_SCAN_TARGET: /srv/ui
@@ -2390,7 +2390,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.37.0@sha256:ce2f92c6f630f5673921a3bec2f4cd52615429cdb8ead29e10b5cce949d1978e}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}
     networks:
       - core
     user: "10001:10001"
@@ -2496,7 +2496,7 @@ services:
     pids_limit: 64
     mem_limit: 1g
     restart: "no"
-    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.2@sha256:65f718bb062b557841945426943ccb9c20287f9fbe907e771b0faf9d8f3f450a}
+    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.3@sha256:e72ef066c167f5419fffc56ed370cdbfadcf5198bd6a291d98e19eea5c9442c8}
     networks:
       - core
     user: "65532:10001"
@@ -2571,7 +2571,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.1.0@sha256:4030bc819e7df40c2a307e68f33519476d0858570bbdccb9326fd5fad256d2ee}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}
     networks:
       - core
     user: "10001:10001"
@@ -2621,7 +2621,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 1g
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.1.0@sha256:4030bc819e7df40c2a307e68f33519476d0858570bbdccb9326fd5fad256d2ee}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}
     user: "20020:10001"
     profiles: ["slo-signal"]
     environment:
@@ -2755,7 +2755,7 @@ services:
     pids_limit: 256
     mem_limit: 1g
     profiles: ["finops"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.12.1@sha256:493d61c221a9c1140ced5410bc4a49d8a7a88463c7c424bf2322ab361f9fddb9}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77}
     networks:
       - agents
       - core
@@ -2854,7 +2854,7 @@ services:
     pids_limit: 128
     mem_limit: 512m
     profiles: ["crew"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.12.1@sha256:493d61c221a9c1140ced5410bc4a49d8a7a88463c7c424bf2322ab361f9fddb9}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77}
     entrypoint: ["/usr/local/bin/costcrew-run"]
     command:
       # -due first: only cadence-due work, and exit 2 with nothing touched while the console's
