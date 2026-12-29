@@ -28,6 +28,14 @@ Feature: Images are pinned by digest, and ours are verified before anything star
     Then the two references carry the same digest
     # -> gates-have-teeth.sh "images-are-digest-pinned: the installer names a digest compose does not run"
 
+  Scenario: The helper image the installer runs itself is the one compose runs
+    Given install.sh runs a busybox of its own, some of the time with a credential on its stdin
+    When the digest gate reads every docker run in install.sh, the scripts, the workflows and the docs
+    Then none of them names an image by tag, and the one pin equals compose.yaml's
+    # -> gates-have-teeth.sh "images-are-digest-pinned: the installer runs its helper by tag"
+    # -> gates-have-teeth.sh "images-are-digest-pinned: the helper image is not the one compose runs"
+    # -> gates-have-teeth.sh "images-are-digest-pinned: CI runs the helper by tag"
+
   Scenario: The digest gate measures nothing when compose names no image
     Given a compose.yaml with no image line
     When the digest gate runs

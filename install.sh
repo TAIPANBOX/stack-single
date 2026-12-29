@@ -158,6 +158,11 @@ CONSOLE_USER="${CONSOLE_USER:-ops}"
 # compose.yaml and has to be, because loopback inside a container is
 # unreachable even from the container beside it.
 GATEWAY_BIND="${GATEWAY_BIND:-127.0.0.1}"
+# The one helper image the installer, `status` and their checks run themselves: some of those calls mount a volume
+# of this box, and some are handed a credential on stdin, so it is named by its bytes and not by a tag. It is the
+# busybox compose.yaml runs, so a box that has the stack has it too, offline included. CLAUDE.md invariant 44, gate
+# scripts/images-are-digest-pinned.sh.
+BUSYBOX_IMAGE=busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
 # Where the gateway is actually reached from outside its own container: the
 # bind with 0.0.0.0 mapped to loopback (every address includes it) and an
 # IPv6 literal bracketed, as a URL needs. Both section 8's own health check and
@@ -179,6 +184,8 @@ GATEWAY_BIND="${GATEWAY_BIND:-127.0.0.1}"
 # scripts/bind-is-honoured.sh.
 # gateway-probe: begin
 gateway_probe_resolve() {
+  # Set to nothing in .env it is loopback, which is how compose.yaml publishes it.
+  GATEWAY_BIND="${GATEWAY_BIND:-127.0.0.1}"
   case "$GATEWAY_BIND" in
     0.0.0.0) GATEWAY_PROBE=127.0.0.1 ;;
     *:*)     GATEWAY_PROBE="[$GATEWAY_BIND]" ;;
@@ -207,6 +214,138 @@ trap 'rc=$?; { [ $rc -eq 0 ] || [ "${EXPLAINED:-0}" = 1 ]; } && exit $rc
       [ $rc -eq 141 ] && printf "   exit 141 is SIGPIPE: a pipeline ended early. This is a bug in the installer, please report it.\n" >&2
       printf "   Nothing is half-configured that a re-run will not redo: this script is safe to run again.\n" >&2
       exit $rc' EXIT
+
+# env-judge: begin
+# .env is read as SHELL, by root, here and in `status` (`. ./.env`). It holds what an operator typed, what an
+# outside service answered on the first install, and what every earlier release wrote, so nothing in it is code
+# until it has been read as text. CLAUDE.md invariant 101, gate scripts/env-sources-cleanly.sh.
+#
+# env_judge FILE: prints one line for each place where sourcing FILE would do more than set variables, and is
+# false when there is one. It names the line and the variable, never the value. A value may be plain, between
+# single quotes (over several lines too) or between double quotes with $NAME and ${NAME} in them; a comment, a
+# blank line and `export` pass. An unquoted value the shell would act on is a fault here, and repair_env_quoting
+# is what mends one.
+env_judge() { # FILE
+  local faults
+  if ! LC_ALL=C tr -d '\000' <"$1" | cmp -s - "$1"; then echo "line 1: the file holds a NUL byte"; return 1; fi
+  faults="$(LC_ALL=C awk '
+    function fault(why) { printf "line %d%s: %s\n", NR, (name == "" ? "" : " (" name ")"), why; bad = 1 }
+    { rest = $0; bad = 0 }
+    q == "" {
+      name = ""
+      if (rest ~ /^[ \t]*(#.*)?$/) next
+      sub(/^[ \t]+/, "", rest)
+      sub(/^export[ \t]+/, "", rest)
+      if (rest !~ /^[A-Za-z_][A-Za-z0-9_]*=/) { fault("it is not NAME=value"); next }
+      name = substr(rest, 1, index(rest, "=") - 1)
+      if (name ~ /^(RANDOM|SRANDOM|OPTIND|HISTCMD)$/) { fault("a name whose value the shell evaluates as an expression"); next }
+      rest = substr(rest, length(name) + 2)
+    }
+    {
+      n = length(rest)
+      for (i = 1; i <= n; i++) {
+        c = substr(rest, i, 1); two = substr(rest, i + 1, 1)
+        if (q == "s") { if (c == "\047") q = ""; continue }
+        if (q == "d") {
+          if (c == "\"") q = ""
+          else if (c == "\\") i++
+          else if (c == "`") { fault("a command between backticks"); break }
+          else if (c == "$" && (two == "(" || two == "[")) { fault("a command or an expression inside double quotes"); break }
+          else if (c == "$" && two == "{") {
+            if (!match(substr(rest, i), /^[$][{][A-Za-z_][A-Za-z0-9_]*[}]/)) { fault("more than a plain ${NAME} inside double quotes"); break }
+            i += RLENGTH - 1
+          }
+          continue
+        }
+        if (c == "\047") q = "s"
+        else if (c == "\"") q = "d"
+        else if (c == " " || c == "\t") {
+          if (substr(rest, i) !~ /^[ \t]+(#.*)?$/) fault("more than one word, outside quotes")
+          break
+        }
+        else if (c == "\\" && two == "\047") i++
+        else if (index("|&;<>()`$\\", c)) { fault("a character the shell acts on, outside quotes"); break }
+      }
+      # A faulty line is judged once, and the next is read as a line of its own.
+      if (bad) q = ""
+      if (q != "" && !open) open = NR
+      if (q == "") open = 0
+    }
+    END { if (q != "") printf "line %d (%s): a quote that is never closed\n", open, name }
+  ' "$1")" || { echo "line 1: the file could not be read"; return 1; }
+  [ -n "$faults" ] || return 0
+  printf '%s\n' "$faults"
+  return 1
+}
+ENV_FAULTS=""
+env_judged() { # FILE: env_judge, with what it found in ENV_FAULTS on one line
+  ENV_FAULTS="$(env_judge "$1")" && return 0
+  ENV_FAULTS="${ENV_FAULTS//$'\n'/; }"
+  return 1
+}
+# Quotes, in place, every unquoted value that holds a character the shell would act on, and says which. A file
+# that already holds values only is left byte for byte, and so is every other line of one that does not: a comment
+# after a plain value stays a comment.
+repair_env_quoting() { # FILE
+  local f="$1" tmp names
+  if env_judge "$f" >/dev/null; then return 0; fi
+  tmp="$(mktemp)" || return 1
+  names="$(awk -v out="$tmp" '
+    BEGIN { printf "" >out }
+    /^[A-Za-z_][A-Za-z0-9_]*=/ {
+      i = index($0, "="); name = substr($0, 1, i - 1); val = substr($0, i + 1)
+      first = substr(val, 1, 1)
+      if (first != "\047" && first != "\"" && val ~ /[|&;<>()`$ \t\\]/ && val !~ /^[^|&;<>()`$ \t\\]*[ \t]+(#.*)?$/) {
+        gsub(/\047/, "\047\\\047\047", val)
+        print name "=\047" val "\047" >out; printf "%s ", name; next
+      }
+    }
+    { print >out }
+  ' "$f")" || { rm -f "$tmp"; return 1; }
+  if [ -n "$names" ]; then
+    cat "$tmp" >"$f" || { rm -f "$tmp"; return 1; }
+    note "put single quotes round value(s) in .env that the shell would have run as commands: ${names% }"
+  fi
+  rm -f "$tmp"
+}
+public_address() { # VALUE: whether it is exactly one IPv4 or IPv6 address, and nothing else
+  local o='(0|[1-9][0123456789]?|1[0123456789][0123456789]|2[01234][0123456789]|25[012345])' h='[0123456789abcdefABCDEF]{1,4}' v="$1" left right n
+  local -a groups
+  if [[ "$v" =~ ^$o\.$o\.$o\.$o$ ]]; then return 0; fi
+  case "$v" in
+    *:::*|*::*::*) return 1 ;;
+    *::*)
+      left="${v%%::*}" right="${v#*::}"
+      [[ "$left" =~ ^($h(:$h)*)?$ ]] && [[ "$right" =~ ^($h(:$h)*)?$ ]] || return 1
+      IFS=: read -r -a groups <<<"$left:$right"
+      n=0
+      for left in "${groups[@]}"; do [ -z "$left" ] || n=$((n + 1)); done
+      [ "$n" -le 7 ] ;;
+    *) [[ "$v" =~ ^$h(:$h){7}$ ]] ;;
+  esac
+}
+# What a person may name an address by: a host name, an IPv4 address, or an IPv6 one, bracketed or with its zone.
+# It goes into a published port, into a device's config and into a URL, so it holds the characters of one only.
+host_or_address() { # VALUE
+  [[ "$1" =~ ^[][A-Za-z0-9._:%-]+$ ]]
+}
+# Sets PUBLIC_IP: the address an outside service sees this box at, when its answer is one address; else the first
+# address this host lists; else loopback, with a word about it. The answer crosses the internet and ends in .env.
+public_ip_find() {
+  local seen one
+  PUBLIC_IP=""
+  seen="$(curl -fsS -m5 https://api.ipify.org 2>/dev/null)" || seen=""
+  if public_address "$seen"; then PUBLIC_IP="$seen"; return 0; fi
+  [ -z "$seen" ] || note "the service asked for this box's public address did not answer with an address, so its answer was dropped"
+  seen="$(hostname -I 2>/dev/null)" || seen=""
+  while IFS= read -r one; do
+    if public_address "$one"; then PUBLIC_IP="$one"; return 0; fi
+  done <<<"$(tr -s ' \t' '\n' <<<"$seen")"
+  PUBLIC_IP=127.0.0.1
+  note "no address of this box was found. A new .env gets WG_ENDPOINT_HOST=127.0.0.1, which no phone can dial: set it to"
+  note "  this box's address or name there before you issue a device"
+}
+# env-judge: end
 
 # Whether the compose project has a service called NAME, for the `if` that
 # decides whether a group of checks or a step applies at all. The list is read to
@@ -274,7 +413,7 @@ check_log() { # name, command
 # check-helpers: end
 
 # shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check`
-probe() { docker run --rm --network "$NET" busybox:1.36 wget -q -T5 -O /dev/null "$1"; }
+probe() { docker run --rm --network "$NET" "$BUSYBOX_IMAGE" wget -q -T5 -O /dev/null "$1"; }
 # /healthz is 503 while vouchryx holds no certified key, which is a box that issues no token at all. A vouchryx
 # this run recreated waits out keyryx's publish-ahead first (compose.yaml, KEYRYX_PUBLISH_AHEAD), so this waits too.
 # shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check`
@@ -317,7 +456,7 @@ http_request() { # method, url, headers (CRLF-terminated, may hold a key), body
   # closes: it waits out -w twice, so a request lasts 2 x HTTP_WAIT whatever the server does
   # (measured 2026-11-07, Docker 26.1.5: 20 s at -w 10, and no -w never ended). A caller
   # that talks to a plane answering at once, and runs by hand, names a shorter one.
-  } | docker run -i --rm --network "$NET" busybox:1.36 \
+  } | docker run -i --rm --network "$NET" "$BUSYBOX_IMAGE" \
         sh -c 'f=/tmp/nc-in; mkfifo "$f" || exit 1; nc -w "$3" "$1" "$2" < "$f" & pid=$!; exec 3>"$f"; cat >&3; wait "$pid"' \
         sh "${hostport%%:*}" "${hostport##*:}" "${HTTP_WAIT:-10}"
 }
@@ -363,7 +502,7 @@ bus_writers_probe() {
     IFS=: read -r uid gid extra stream <<<"$row"
     groups=()
     [ "$extra" = - ] || groups=(--group-add "$extra")
-    out="$(docker run --rm --network none --user "$uid:$gid" "${groups[@]}" -v "${NET%_core}_events:/e" busybox:1.36 sh -c '
+    out="$(docker run --rm --network none --user "$uid:$gid" "${groups[@]}" -v "${NET%_core}_events:/e" "$BUSYBOX_IMAGE" sh -c '
       own="$1"; shift; bad=0
       if [ -e "/e/$own" ]; then
         ( : >>"/e/$own" ) 2>/dev/null || { echo "cannot append to its own $own"; bad=1; }
@@ -389,7 +528,7 @@ bus_writers_probe() {
 # Same as http_status(), minus the header entirely: an empty bearer token is still a
 # credential, and the point of this one is that none was presented at all.
 # shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check`
-codenokey() { docker run --rm --network "$NET" busybox:1.36 \
+codenokey() { docker run --rm --network "$NET" "$BUSYBOX_IMAGE" \
            wget -S -q -T5 -O /dev/null "$1" 2>&1 \
          | awk '/^  HTTP\//{c=$2} END{print c+0}'; }
 
@@ -817,7 +956,7 @@ fi
 # below passed (#54, measured 2026-09-17). GATEWAY_PROBE itself comes from
 # gateway_probe_resolve at the top of this file, called again after each read of
 # .env, so on a re-run it follows the bind the box has, not the run's default.
-check "gateway answers on $GATEWAY_PROBE:4100" "curl -fsS -m5 -o /dev/null http://$GATEWAY_PROBE:4100/healthz"
+check "gateway answers on $GATEWAY_PROBE:4100" "curl -fsS -m5 -o /dev/null \"http://\$GATEWAY_PROBE:4100/healthz\""
 # The bus half of the stack. tokenfuse logs this line once at start when
 # TOKENFUSE_EVENTS_PATH is set and the file could be opened; without it the
 # exporter is off and idryx loads an empty log forever. Read from the
@@ -845,9 +984,9 @@ check "policy plane reaches its store" "probe http://wardryx:8090/readyz"
 # The three below are about the KEYS, and they exist because a plane with a
 # malformed key spec starts cleanly, authenticates nobody, and answers 401 to
 # its own console. Reachability alone would have called that deployment green.
-check "policy plane accepts its admin key"   "[ \"\$(http_status http://wardryx:8090/v1/policies '$WARDRYX_ADMIN')\" = 200 ]"
+check "policy plane accepts its admin key"   "[ \"\$(http_status http://wardryx:8090/v1/policies \"\$WARDRYX_ADMIN\")\" = 200 ]"
 check "policy plane rejects an unknown key"  "[ \"\$(http_status http://wardryx:8090/v1/policies nonsense-not-a-key)\" = 401 ]"
-check "gateway's key cannot write policy"    "[ \"\$(http_status http://wardryx:8090/v1/policies '$WARDRYX_GATEWAY')\" = 403 ]"
+check "gateway's key cannot write policy"    "[ \"\$(http_status http://wardryx:8090/v1/policies \"\$WARDRYX_GATEWAY\")\" = 403 ]"
 
 # The gateway's own admin key, the same shape of check for the same reason:
 # this one MUST fail to pass, exactly like the "not reachable from the host"
@@ -856,7 +995,7 @@ check "gateway's key cannot write policy"    "[ \"\$(http_status http://wardryx:
 check "gateway refuses /v1/runs without the admin key" \
       "c=\$(codenokey http://tokenfuse-gateway:4100/v1/runs); case \"\$c\" in 401|403) true ;; *) false ;; esac"
 check "gateway serves /v1/runs with the admin key" \
-      "[ \"\$(http_status http://tokenfuse-gateway:4100/v1/runs '$GATEWAY_ADMIN')\" = 200 ]"
+      "[ \"\$(http_status http://tokenfuse-gateway:4100/v1/runs \"\$GATEWAY_ADMIN\")\" = 200 ]"
 
 # Client keys and the identity map (sections 0f and 3e), only on a box that has
 # them. Read from the running gateway, not from .env: its own start-up lines, and
@@ -949,13 +1088,13 @@ fi
 # anything reaches the upstream (the call's budget is one micro-dollar, and no agent
 # is named, for the reason the gateway's checks above give).
 if [ "$DOOR_ON" = 1 ]; then
-  check "openai door answers on $GATEWAY_PROBE:4110" "curl -fsS -m5 -o /dev/null http://$GATEWAY_PROBE:4110/healthz"
+  check "openai door answers on $GATEWAY_PROBE:4110" "curl -fsS -m5 -o /dev/null \"http://\$GATEWAY_PROBE:4110/healthz\""
   case "$GATEWAY_BIND" in
     127.0.0.1|localhost|::1|0.0.0.0) ;;
     *) check "openai door is NOT on loopback" "! curl -fsS -m3 -o /dev/null http://127.0.0.1:4110/healthz" ;;
   esac
   check "openai door published on $GATEWAY_BIND only" \
-        "$DC port tokenfuse-gateway-openai 4100 | grep -q '^${GATEWAY_BIND}:'"
+        "$DC port tokenfuse-gateway-openai 4100 | grep -q \"^\${GATEWAY_BIND}:\""
   check_log "openai door serves the OpenAI wire" \
         "$DC logs tokenfuse-gateway-openai 2>&1 | grep -q 'serving one door.*/v1/chat/completions'"
   check_log "openai door exports agent events" \
@@ -999,7 +1138,7 @@ check "gateway has a port mapping" \
 # loopback while the published port says otherwise is worse than no default at
 # all, because the banner then tells you the box is closed while it is open.
 check "gateway published on $GATEWAY_BIND only" \
-      "$DC port tokenfuse-gateway 4100 | grep -q '^${GATEWAY_BIND}:'"
+      "$DC port tokenfuse-gateway 4100 | grep -q \"^\${GATEWAY_BIND}:\""
 
 # The chain verifier (agent-conform watch-dir). Two questions, because "running"
 # is not "verifying". It has to be up and its first pass must have printed a line
@@ -1013,11 +1152,11 @@ check "gateway published on $GATEWAY_BIND only" \
 check_log "chain verifier is running and has read the bus" \
       "$DC ps --status running --services | grep -qx agent-conform && $DC logs agent-conform 2>&1 | grep -qE '(PASS|NOTE) [a-z-]+\\.ndjson'"
 install_only check "chain verifier can write its own stream" \
-      "docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e busybox:1.36 sh -c ': >> /e/agent-conform.ndjson'"
+      "docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e $BUSYBOX_IMAGE sh -c ': >> /e/agent-conform.ndjson'"
 install_only check "chain verifier cannot write another plane's stream" \
-      "! docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e busybox:1.36 sh -c ': >> /e/wardryx.ndjson'"
+      "! docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e $BUSYBOX_IMAGE sh -c ': >> /e/wardryx.ndjson'"
 install_only check "chain verifier cannot create a file on the bus" \
-      "! docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e busybox:1.36 sh -c ': > /e/not-its-own.ndjson'"
+      "! docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e $BUSYBOX_IMAGE sh -c ': > /e/not-its-own.ndjson'"
 # Every producer, the same three questions and the rename and the link, asked of the running box (invariant 83).
 install_only check "no producer can write, rename or link another plane's stream, or create a file on the bus" \
       "bus_writers_probe"
@@ -1034,7 +1173,7 @@ check "focus-export is running, with a folder per door" \
 # is up while the console cannot reach its socket is the exact failure this
 # split was built to avoid, and it looks perfectly healthy from outside.
 check "wireguard interface is up" \
-      "$DC exec -T wg wg show ${WG_IFACE:-wg-op} public-key"
+      "$DC exec -T wg wg show \"\${WG_IFACE:-wg-op}\" public-key"
 # Only when a console is actually installed. The stack runs perfectly well
 # without one (the planes enforce with or without a UI), and an unconditional
 # check here would fail on a deployment that is entirely correct.
@@ -1063,9 +1202,9 @@ fi
 # healthy deployment and would teach the reader to ignore a red line.
 check "console TLS is listening" "$DC exec -T wg nc -z caddy 443"
 check "console TLS names ${CONSOLE_DOMAIN:-the configured domain}" \
-      "$DC exec -T caddy sh -c 'grep -q \"^${CONSOLE_DOMAIN}\" /etc/caddy/Caddyfile'"
+      "$DC exec -T caddy sh -c 'grep -q \"^\$1\" /etc/caddy/Caddyfile' sh \"\$CONSOLE_DOMAIN\""
 check "tunnel accepts on ${WG_LISTEN_PORT:-51820}/udp" \
-      "$DC port --protocol udp wg ${WG_LISTEN_PORT:-51820} | grep -q ':${WG_LISTEN_PORT:-51820}$'"
+      "$DC port --protocol udp wg \"\${WG_LISTEN_PORT:-51820}\" | grep -q \":\${WG_LISTEN_PORT:-51820}\$\""
 if compose_has console; then
   check "console answers on loopback" "curl -fsS -m5 -o /dev/null http://127.0.0.1:7420/healthz"
   # Reachability is not usefulness. The console comes up perfectly whether or
@@ -1134,7 +1273,7 @@ if compose_has tokenfuse-mcp-broker && compose_has typryx; then
   # refusal as a JSON-RPC error object over HTTP 200, so this proves only that
   # the broker is up, authenticated the caller and forwarded to typryx.
   check "typed plane: broker reaches typryx for tools/list" \
-        "[ \"\$(mcp_status http://tokenfuse-mcp-broker:4200/mcp '$MCP_BROKER_KEY' tools/list)\" = 200 ]"
+        "[ \"\$(mcp_status http://tokenfuse-mcp-broker:4200/mcp \"\$MCP_BROKER_KEY\" tools/list)\" = 200 ]"
   # The answer itself, read from the body: an `ask` whose typryx credential
   # travels only as the handle {{secret:typryx_key}}, resolved from the
   # broker's vault, must come back as a result with "isError":false. This is
@@ -1181,7 +1320,7 @@ if compose_has tokenfuse-mcp-broker && compose_has typryx; then
     [ "${STATUS:-0}" = 1 ] || note "jev: the ask check is skipped, it would send a question to TypeSafe and spend on every run"
   else
     install_only check "typed plane: an ask through the broker is answered" \
-          "mcp_ask_answered http://tokenfuse-mcp-broker:4200/mcp '$MCP_BROKER_KEY'"
+          "mcp_ask_answered http://tokenfuse-mcp-broker:4200/mcp \"\$MCP_BROKER_KEY\""
   fi
   if [ "$TYPED_PLANE" = jev ] || [ "$TYPED_PLANE" = own-model ]; then
     check_log "typed plane: typryx is running on its $TYPED_PLANE backend" \
@@ -1197,7 +1336,7 @@ if compose_has tokenfuse-mcp-broker && compose_has typryx; then
   # pointed at it: the LLM gateway keeps asking wardryx directly.
   if compose_has typryx-wardryx-proxy; then
     # shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check`
-    risk_probe() { docker run --rm --network agent-stack_risk-signal busybox:1.36 wget -q -T5 -O /dev/null "$1"; }
+    risk_probe() { docker run --rm --network agent-stack_risk-signal "$BUSYBOX_IMAGE" wget -q -T5 -O /dev/null "$1"; }
     check "typed risk signal: the proxy answers on its own network" \
           "risk_probe http://typryx-wardryx-proxy:4330/healthz"
     check "typed risk signal: the proxy exports its counters" \
@@ -1217,7 +1356,7 @@ if compose_has tokenfuse-mcp-broker && compose_has typryx; then
       # a real backend can miss the proxy's deadline, and a missing signal is
       # then correct, so the same read would fail a healthy box.
       install_only check_log "typed risk signal: a tool call's decision carries typryx's signal" \
-            "docker run --rm -v agent-stack_events:/e:ro busybox:1.36 grep -q action.risk_class /e/wardryx.ndjson"
+            "docker run --rm -v agent-stack_events:/e:ro $BUSYBOX_IMAGE grep -q action.risk_class /e/wardryx.ndjson"
     else
       [ "${STATUS:-0}" = 1 ] || note "$TYPED_PLANE: whether a signal arrives is not checked, it depends on the backend answering inside the proxy's deadline"
     fi
@@ -1319,7 +1458,7 @@ guests_no_door() {
   return 0
 }
 # shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check`
-guests_code() { docker run --rm --network "$GUESTS_NET" busybox:1.36 \
+guests_code() { docker run --rm --network "$GUESTS_NET" "$BUSYBOX_IMAGE" \
            wget -S -q -T5 -O /dev/null "$1" 2>&1 \
          | awk '/^  HTTP\//{c=$2} END{print c+0}'; }
 check "guests: no door is on $GUESTS_NET" "guests_no_door"
@@ -1950,7 +2089,7 @@ browser_probe() { # APPARMOR COMMAND...
   shift
   docker run --rm --user 65532:65532 --cap-drop ALL --read-only --network none \
     --security-opt no-new-privileges:true --security-opt "seccomp=$STACK_DIR/$BROWSER_SECCOMP" \
-    --security-opt "apparmor=$aa" busybox:1.36 "$@" >/dev/null 2>&1
+    --security-opt "apparmor=$aa" "$BUSYBOX_IMAGE" "$@" >/dev/null 2>&1
 }
 browser_aa_enabled() { # AppArmor is on in this kernel, and there is a parser to load with
   [ "$(cat "${BROWSER_AA_SYS:-/sys}/module/apparmor/parameters/enabled" 2>/dev/null || true)" = Y ] \
@@ -2323,7 +2462,9 @@ tool_hold_sources() { # [static]: the identity sources of a grant, comma and spa
   esac
 }
 # grant-install-check is reached with the broker's own static key, so it names client-key: a
-# grant that asked for an agent token here would deny the installer's own check.
+# grant that asked for an agent token here would deny the installer's own check. grant-drills is
+# every tool, and the drills come with a static key through either door, so it names client-key too:
+# a drill's name with no identity behind it, or in an agent's token, is denied.
 tool_hold_block() {
   printf '%s\n' \
     '# tool-hold: begin (managed by install.sh; TOOL_HOLD, invariant 70)' \
@@ -2333,6 +2474,7 @@ tool_hold_block() {
     '- name: grant-drills' \
     '  target: agent://mockryx.local/*' \
     '  grant_tool: ["*"]' \
+    '  require_identity_source: [client-key]' \
     '- name: grant-install-check' \
     '  target: agent://local.invalid/install-check' \
     '  grant_tool: [ask]' \
@@ -2874,6 +3016,8 @@ status_main() {
   [ -f "$STACK_DIR/.env" ] || cannot_measure "nothing is installed in $STACK_DIR (there is no .env there), so there is no stack to check. Set STACK_DIR if it lives elsewhere. Nothing was changed."
   [ -r "$STACK_DIR/.env" ] || cannot_measure "$STACK_DIR/.env is not readable by this user: it holds the box's keys, mode 0600. Run status as root. Nothing was changed."
   cd "$STACK_DIR"
+  env_judged .env \
+    || cannot_measure "$STACK_DIR/.env was not read, because the shell would run part of it. $ENV_FAULTS. A run of ./install.sh puts quotes round a value an earlier release left bare; anything else is corrected in the file. Nothing was changed."
   # shellcheck disable=SC1091  # generated at install time, not in this repo
   . ./.env
   gateway_probe_resolve
@@ -3806,6 +3950,7 @@ key_limits_apply() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     name="${line%%=*}"
+    case "$line" in *\'*|*$'\r'*) rm -rf "$tmpd"; die "the value for $name holds a quote or a line break, so it was not written to .env" ;; esac
     { grep -v "^$name=" "$tmp" || true; } >"$tmp.n"
     printf "%s='%s'\n" "$name" "${line#*=}" >>"$tmp.n"
     mv -f "$tmp.n" "$tmp"
@@ -4096,6 +4241,7 @@ identity_door() {
 
 identity_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted
   local tmp
+  case "$2" in *\'*|*$'\n'*|*$'\r'*) die "the value for $1 holds a quote or a line break, so it was not written to .env" ;; esac
   tmp="$(mktemp)" || die "could not make a temporary file to update .env"
   { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
   printf "%s='%s'\n" "$1" "$2" >>"$tmp"
@@ -5687,6 +5833,7 @@ VX_PEER_AUDIENCE_SET="" # what this run said: "" nothing, a URL, or none
 
 vx_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted
   local tmp
+  case "$2" in *\'*|*$'\n'*|*$'\r'*) die "the value for $1 holds a quote or a line break, so it was not written to .env" ;; esac
   tmp="$(mktemp)" || die "could not make a temporary file to update .env"
   { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
   printf "%s='%s'\n" "$1" "$2" >>"$tmp"
@@ -6090,6 +6237,7 @@ door_env_get() { # NAME: what .env holds for NAME, single quotes removed
 
 door_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted
   local tmp
+  case "$2" in *\'*|*$'\n'*|*$'\r'*) die "the value for $1 holds a quote or a line break, so it was not written to .env" ;; esac
   tmp="$(mktemp)" || die "could not make a temporary file to update .env"
   { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
   printf "%s='%s'\n" "$1" "$2" >>"$tmp"
@@ -6907,8 +7055,10 @@ cd "$STACK_DIR"
 # Needed BEFORE .env is written, because the client WireGuard configs this box
 # issues must name the address a phone dials from outside, and nothing on the
 # interface can report it. `ipify` first (correct behind NAT, where the local
-# address is not the reachable one), the primary local address otherwise.
-PUBLIC_IP="$(curl -fsS -m5 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}')"
+# address is not the reachable one), the primary local address otherwise. What
+# comes back is taken only when it is one address (env-judge block above).
+public_ip_find
+host_or_address "$GATEWAY_BIND" || die "GATEWAY_BIND must be an address of this box (127.0.0.1, 0.0.0.0, or one of its own). Nothing was installed."
 
 say "credentials"
 # `tr </dev/urandom | head -c N` is the idiom everyone writes and it is a trap
@@ -7241,36 +7391,19 @@ SMTP_PASS=""
 # A .env written by v1.1.9 to v1.1.12 carries one unquoted value with `|` in
 # it, and add_env_default never rewrites a line that exists, so without this a
 # box that installed one of those releases could not re-run any later one.
-# Quotes, in place, every unquoted value holding a character the shell would
-# act on; a value that is already quoted, or plain, is left byte for byte.
-# (gate: scripts/env-sources-cleanly.sh runs this function on such a file.)
-repair_env_quoting() {
-  local f="$1" tmp
-  tmp="$(mktemp)" || return 1
-  awk '
-    /^[A-Za-z_][A-Za-z0-9_]*=/ {
-      i = index($0, "="); name = substr($0, 1, i - 1); val = substr($0, i + 1)
-      first = substr(val, 1, 1)
-      if (first != "\047" && first != "\"" && val ~ /[|&;<>()`$ \t\\]/) {
-        gsub(/\047/, "\047\\\047\047", val)
-        print name "=\047" val "\047"; fixed++; next
-      }
-    }
-    { print }
-    END { if (fixed) printf "%d\n", fixed > "/dev/stderr" }
-  ' "$f" >"$tmp" 2>"$tmp.n" || { rm -f "$tmp" "$tmp.n"; return 1; }
-  if [ -s "$tmp.n" ]; then
-    cat "$tmp" >"$f"
-    note "quoted $(cat "$tmp.n") value(s) in .env that the shell would have run as commands"
-  fi
-  rm -f "$tmp" "$tmp.n"
-}
+# repair_env_quoting names each value it quotes, and touches nothing when the
+# file already holds values only. What is still more than values after that is
+# not this script's to guess at: the run stops and says where.
 repair_env_quoting .env || die "could not check .env's quoting"
+env_judged .env || die "$STACK_DIR/.env was not read, because the shell would run part of it. $ENV_FAULTS. Correct it there (a value goes between single quotes) and run this again. The stack that is up was not touched."
 # shellcheck disable=SC1091  # generated at install time, not in this repo
 . ./.env
 # The bind is now the one this box has, which may not be the one this run was
 # given (see gateway_probe_resolve at the top).
 gateway_probe_resolve
+host_or_address "$GATEWAY_BIND" || die "GATEWAY_BIND in $STACK_DIR/.env is not an address. Correct it there and run this again."
+host_or_address "$WG_ENDPOINT_HOST" \
+  || die "WG_ENDPOINT_HOST in $STACK_DIR/.env is neither an address nor a host name, and it goes into the config of every device this box issues. Correct it there and run this again."
 
 # ---- 3f. key custody and the witness (CLAUDE.md invariants 41 to 43) -------
 # Two root keys, one per role, each 32 random bytes (64 hex characters), written ONCE: a root key
@@ -7829,12 +7962,14 @@ compose_image() { # SERVICE [compose options]: the image compose resolves for SE
 # and so is one the classifier marks destructive, external_send or financial at
 # 0.8 or more. A call the classifier marks read_only or reversible_change is not
 # held by this rule, and neither is one under the threshold. Any other class or
-# threshold is the operator's own hold_if_signal rule (README).
+# threshold is the operator's own hold_if_signal rule (README). Its target is
+# every agent id wardryx can be asked about: agent://* would pass an id with no
+# scheme by, which an operator's own identity map can bind a key to.
 typed_risk_policy_block() {
   printf '%s\n' \
     '# typed-risk-hold: begin (managed by install.sh; TYPED_RISK_SIGNAL, invariant 57)' \
     '- name: typed-risk-hold-when-absent' \
-    '  target: "agent://*"' \
+    '  target: "*"' \
     '  hold_if_signal:' \
     '    name: action.risk_class' \
     '    values: [destructive, external_send, financial]' \
@@ -8147,7 +8282,7 @@ vouchryx_root_pin() { # prints the pin: every ES384 and ML-DSA-65 kid of keyryx'
   local body pieces es ml k re_es re_ml
   re_es='^[A-Za-z0-9_-]{43}$'
   re_ml='^mldsa65:[A-Za-z0-9_-]{43}$'
-  body="$(docker run --rm --network agent-stack_core busybox:1.36 wget -q -T5 -O - \
+  body="$(docker run --rm --network agent-stack_core "$BUSYBOX_IMAGE" wget -q -T5 -O - \
     http://keyryx:4340/v1/jwks/keyryx.delegation-root 2>/dev/null)" || return 1
   # The braces are the only nesting in keyryx's key set, and no string holds one, so
   # each object is one piece with its alg and its kid on the same line.
@@ -8226,7 +8361,7 @@ if [ "${DELEGATION_ON:-0}" = 1 ]; then
   fetched=0
   left=15
   while [ "$left" -gt 0 ]; do
-    if docker run --rm --network agent-stack_core busybox:1.36 wget -q -T5 -O - \
+    if docker run --rm --network agent-stack_core "$BUSYBOX_IMAGE" wget -q -T5 -O - \
          http://vouchryx:4310/.well-known/jwks.json >delegation-public/vouchryx.jwks.json.tmp 2>/dev/null \
        && [ -s delegation-public/vouchryx.jwks.json.tmp ]; then
       fetched=1
@@ -8251,6 +8386,7 @@ verified chain and nothing came up to verify it against. Check: ${COMPOSE[*]} lo
   # Under keyryx the doors poll the URL instead (the vouchryx-signer block): the file stays on disk as
   # a copy of the set this run read, and no door is pointed at it.
   [ "$(typed_env_get VOUCHRYX_SIGNER)" = keyryx ] || add_env_default TOKENFUSE_DELEGATION_JWKS /etc/tokenfuse/delegation/vouchryx.jwks.json
+  env_judged .env || die "$STACK_DIR/.env was not read again, because the shell would run part of it. $ENV_FAULTS. Correct it there and run this again."
   # shellcheck disable=SC1091  # generated at install time, not in this repo
   . ./.env
   gateway_probe_resolve
@@ -8274,7 +8410,7 @@ WARDRYX_WAS_RUNNING=0
 # purpose, by removing TRAILRYX_KEYRYX_KID from .env once keyryx holds exactly one ES384 key again.
 trailryx_root_kid() { # prints the one ES384 kid of keyryx's trailryx-root set; 2 = not served yet, 3 = refused
   local body es n k
-  body="$(docker run --rm --network agent-stack_core busybox:1.36 wget -q -T5 -O - \
+  body="$(docker run --rm --network agent-stack_core "$BUSYBOX_IMAGE" wget -q -T5 -O - \
     http://keyryx:4340/v1/jwks/trailryx-root 2>/dev/null)" || return 2
   [ -n "$body" ] || return 2
   es="$(printf '%s' "$body" | sed 's/[{}]/\n/g' | grep -E '"alg" *: *"ES384"' \
@@ -8580,6 +8716,7 @@ stack_checks                                 # the checks, below: section 8 runs
 # taking. Skipped with FIRST_DEVICE=0 on a re-run, or when the config already
 # exists: a second run should not mint a peer nobody asked for, and existing
 # devices are never touched either way.
+# first-device: begin
 if compose_has console; then
   CONF_OUT="$STACK_DIR/${CONSOLE_DOMAIN}.conf"
   if [ -s "$CONF_OUT" ]; then
@@ -8594,17 +8731,21 @@ if compose_has console; then
     # umask in a subshell, not chmod afterwards. This file carries the device's
     # private key from the moment the first byte lands, and a chmod after the
     # redirect leaves it world-readable for however long the write takes.
+    # The QR is that same key, so what the console prints beside the config goes
+    # into a directory only this run can enter, never to a name in /tmp that
+    # another user of the machine could have made first (CLAUDE.md invariant 101).
+    device_tmp="$(mktemp -d)" || die "could not make a temporary directory for the first device. The rest of the box is installed."
     if ( umask 077
          "${COMPOSE[@]}" exec -T console /usr/local/bin/genaryx-web issue-device --no-color \
-           >"$CONF_OUT.tmp" 2>"/tmp/issue-device.$$" ); then
+           >"$CONF_OUT.tmp" 2>"$device_tmp/said" ); then
       mv "$CONF_OUT.tmp" "$CONF_OUT"
-      cat "/tmp/issue-device.$$" >&2
-      rm -f "/tmp/issue-device.$$"
+      cat "$device_tmp/said" >&2
+      rm -rf "$device_tmp"
       note "saved to $CONF_OUT (mode 0600)"
     else
       rm -f "$CONF_OUT.tmp"
-      sed 's/^/   /' "/tmp/issue-device.$$" >&2
-      rm -f "/tmp/issue-device.$$"
+      sed 's/^/   /' "$device_tmp/said" >&2
+      rm -rf "$device_tmp"
       # Not `die`: the rest of the install is sound, and an operator can run
       # this by hand once they want the first device. Printing the exact
       # command is the point, not just the fact that it failed.
@@ -8614,6 +8755,7 @@ if compose_has console; then
     fi
   fi
 fi
+# first-device: end
 
 # The notes below are the install's own output. The checks above are shared with status.
 if compose_has tokenfuse-mcp-broker; then

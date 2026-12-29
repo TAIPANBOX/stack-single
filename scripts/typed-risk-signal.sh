@@ -325,7 +325,11 @@ else
   head -n "$(wc -l <"$starter_file")" "$d/policy.yaml" | cmp -s - "$starter_file" \
     || fail "E2: the starter rules changed, so the seeded rule is not an addition to them"
   block="$(sed -n '/^# typed-risk-hold: begin/,/^# typed-risk-hold: end/p' "$d/policy.yaml")"
-  grep -q '^  target: "agent://\*"$' <<<"$block" || fail "E2: the seeded rule does not target every agent (agent://*)"
+  # wardryx takes an agent id of any shape and matches a target as an anchored glob, so `agent://*` is not every
+  # agent: an id with no scheme, which an operator's own identity map can bind a key to, walks past it.
+  grep -q '^  target: "\*"$' <<<"$block" || fail "E2: the seeded rule does not target every agent (\"*\"), so an id with no agent:// is not held"
+  hardened="$(sed -n '/^- name: hardened-deny-exec$/{n;p;}' examples/policy-hardened.yaml)"
+  [ "$hardened" = '  target: "*"' ] || fail "E2: examples/policy-hardened.yaml does not deny for every agent (target \"*\"), and says it does"
   grep -q '^    name: action.risk_class$' <<<"$block" || fail "E2: the seeded rule reads a signal other than action.risk_class"
   grep -q '^    when_absent: hold$' <<<"$block" || fail "E2: the seeded rule does not hold when the signal is absent"
   vals="$(printf '%s\n' "$block" | sed -n 's/^    values: \[\(.*\)\]$/\1/p')"

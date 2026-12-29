@@ -36,6 +36,12 @@ Feature: A tool call nothing grants waits for a person
     Then their tool calls wait for a person, restrictions or not
     # -> gates-have-teeth.sh "tool-hold-is-seeded: the drills lose their seed"
 
+  Scenario: A drill's name is not a grant by itself
+    Given grant-drills lets the fire-drill identities call every tool
+    When a call names one of them with no identity behind the name, or in an agent token
+    Then it is denied, and the drills themselves, which come with a static key, are answered
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: the drills' grant takes any identity source"
+
   Scenario: The stack's own checks keep working
     Given a box with the typed plane
     When the installer asks its own question through the broker's static key

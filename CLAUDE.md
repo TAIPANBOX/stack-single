@@ -58,6 +58,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/delegation-dirs-are-split.sh
 ./scripts/felyx-through-the-gateway.sh
 ./scripts/env-sources-cleanly.sh
+./scripts/root-temp-files-are-private.sh
 ./scripts/delegation-key-reused-on-rerun.sh
 ./scripts/typed-data-mode.sh
 ./scripts/typed-risk-signal.sh
@@ -196,6 +197,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 76 The installer downloads the stack-k8s tree only when it builds from source, and outside that branch it unpacks and runs nothing it fetched without a check of a hash or a signature.
 - 81 A run that finds no `.env` never writes a fresh one over a stack whose volumes are already on the box, unless the operator says so.
 - 84 A piped install runs the latest release's tree, and only once that tree's cosign bundle checks against this repository's release workflow on that tag; `main` only by name.
+- 101 What reaches the installer from outside is read as text before root runs it as shell, and root writes to no temporary name another user could have made first.
 
 ### `status`, health and the baseline
 

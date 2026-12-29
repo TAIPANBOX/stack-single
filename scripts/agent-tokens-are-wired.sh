@@ -523,7 +523,7 @@ else
     printf '#!/usr/bin/env bash\ncat "$JWKS"\n' >"$scratch/stubbin/docker"
     chmod +x "$scratch/stubbin/docker"
     rc=0
-    out="$(env -i PATH="$scratch/stubbin:$PATH" JWKS="$jf" VXB="$VX_BLOCK" bash -c '
+    out="$(env -i PATH="$scratch/stubbin:$PATH" JWKS="$jf" VXB="$(grep '^BUSYBOX_IMAGE=' install.sh)"$'\n'"$VX_BLOCK" bash -c '
       set -uo pipefail
       die() { printf "die: %s\n" "$*"; exit 1; }
       note() { :; }

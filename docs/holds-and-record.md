@@ -48,7 +48,7 @@ A grant asks for an agent token, so a holder of a static key cannot borrow a gra
 | Rule | What it is for |
 | --- | --- |
 | `tool-hold` | The floor: `target: "*"`, `when_no_grant: hold`. It lives in the file, and `PUT` refuses it, so a key cannot take it away |
-| `grant-drills` | Every tool for `agent://mockryx.local/*`, the fire drills. Their own deny rules still apply |
+| `grant-drills` | Every tool for `agent://mockryx.local/*`, the fire drills, under a static key: that name in an agent token, or with no identity behind it, is denied. Their own deny rules still apply |
 | `grant-install-check` | `ask` for `agent://local.invalid/install-check`, the installer's own check, under the broker's static key |
 | `grant-operator-web` | `fetch_url` and `browse` for `agent://<trust domain>/agents/operator`. Written when the run names `WITH_EGRESS` or `WITH_BROWSER`, or a scopyx of this box runs; a box that starts egress by hand after the install gets it on its next run, or with `agent-allow` |
 

@@ -14,7 +14,7 @@ names the host and what cosign or curl reported.
 | `tuf-repo-cdn.sigstore.dev` | the Sigstore trust root that cosign checks each signature against | before each signature check |
 | `ghcr.io` (and the blob host it redirects to) | the image manifests, the signatures, and the pulls | as before this release |
 | `github.com`, `release-assets.githubusercontent.com` (a piped install) | the latest release's tarball and its signature bundle; with `INSTALL_FROM_MAIN=1`, main's tarball from `codeload.github.com` | once per piped install. A clone fetches none of it |
-| `api.ipify.org` | the box's public address | no longer `raw.githubusercontent.com`: a piped install reads nothing from `main` |
+| `api.ipify.org` | the box's public address, taken only when the answer is one address | no longer `raw.githubusercontent.com`: a piped install reads nothing from `main` |
 
 Checked on 2026-10-19 with cosign v3.1.3: a signature check does not contact the
 Rekor transparency log or Fulcio, because the inclusion proof travels with the

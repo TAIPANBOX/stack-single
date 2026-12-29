@@ -33,3 +33,19 @@ Feature: an upgraded box's files are given back to the uid that writes them
     Then bus-has-a-writer.sh fails and names the volume the console could not write or reach
     # -> gates-have-teeth.sh "bus-has-a-writer: the console's state volume is not re-owned"
     # -> gates-have-teeth.sh "bus-has-a-writer: the wg socket's group is not the console's"
+
+  Scenario: a link left where a folder goes opens nothing
+    Given a service that owns a volume puts a link to another volume where a folder of its own goes
+    When init-volumes runs on the next up
+    Then the link is removed, the folder is made again, and the directory the link named keeps its mode
+    # -> gates-have-teeth.sh "volumes-are-reowned: a planted folder link is left for the chown"
+    # -> gates-have-teeth.sh "volumes-are-reowned: a door's folder is opened by its path again"
+    # -> gates-have-teeth.sh "volumes-are-reowned: a link on the bus is not removed"
+    # -> gates-have-teeth.sh "volumes-are-reowned: a link among the checkpoints is not removed"
+    # -> gates-have-teeth.sh "volumes-are-reowned: a recursive chown may follow a link"
+
+  Scenario: a link put back while the one-shot runs stops it
+    Given the link comes back after it was removed
+    When init-volumes sets the folder's mode
+    Then it finds itself in another directory than the one it named, and ends with a non-zero status
+    # -> gates-have-teeth.sh "volumes-are-reowned: the folder entered is not compared with its name"

@@ -275,6 +275,7 @@ else:
 
         for bind, want in (("127.0.0.1", "127.0.0.1"), ("0.0.0.0", "127.0.0.1"),
                            ("192.168.1.10", "192.168.1.10"), ("::1", "[::1]"),
+                           ("", "127.0.0.1"),  # an empty GATEWAY_BIND= in .env is loopback, as compose.yaml reads it
                            ("fd7a:115c:a1e0::1", "[fd7a:115c:a1e0::1]")):
             got = probe(bind)
             if got != want:
