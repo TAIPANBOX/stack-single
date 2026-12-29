@@ -163,6 +163,7 @@ GATEWAY_BIND="${GATEWAY_BIND:-127.0.0.1}"
 # busybox compose.yaml runs, so a box that has the stack has it too, offline included. CLAUDE.md invariant 44, gate
 # scripts/images-are-digest-pinned.sh.
 BUSYBOX_IMAGE=busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+readonly BUSYBOX_IMAGE
 # Where the gateway is actually reached from outside its own container: the
 # bind with 0.0.0.0 mapped to loopback (every address includes it) and an
 # IPv6 literal bracketed, as a URL needs. Both section 8's own health check and
@@ -171,9 +172,9 @@ BUSYBOX_IMAGE=busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc
 # case statement disagreeing would be the same trap CLAUDE.md's WARDRYX_DB story
 # already names, one variable over.
 #
-# A function, called again after every `. ./.env`, and not a value computed
+# A function, called again after every read of .env, and not a value computed
 # once here. The bind this run was given is only the bind the box HAS on a first
-# install: on a re-run `.env` is sourced over it (the README's way to change the
+# install: on a re-run `.env` is read over it (the README's way to change the
 # bind on an installed box is to edit GATEWAY_BIND there), and a probe worked
 # out before that read the environment's default, loopback, and FAILed `gateway
 # answers on 127.0.0.1:4100` on a healthy box whose gateway is published on one
@@ -198,6 +199,7 @@ gateway_probe_resolve
 say()  { printf '\n\033[1m>> %s\033[0m\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
 die()  { EXPLAINED=1; printf '\n\033[1;31m!! %s\033[0m\n' "$*" >&2; exit 1; }
+ENV_TMP="" device_tmp=""   # private directories, removed by the trap below when a run is cut short
 EXPLAINED=0   # set by die(), so a diagnosed failure is not narrated twice
 
 # Nothing here is allowed to fail silently. Under `set -e` an unhandled
@@ -209,52 +211,142 @@ EXPLAINED=0   # set by die(), so a diagnosed failure is not narrated twice
 # ends in `head`).
 # rc is assigned in this same trap string, which shellcheck does not look inside.
 # shellcheck disable=SC2154
-trap 'rc=$?; { [ $rc -eq 0 ] || [ "${EXPLAINED:-0}" = 1 ]; } && exit $rc
+trap 'rc=$?; rm -rf ${ENV_TMP:+"$ENV_TMP"} ${device_tmp:+"$device_tmp"}; { [ $rc -eq 0 ] || [ "${EXPLAINED:-0}" = 1 ]; } && exit $rc
       printf "\n\033[1;31m!! install.sh stopped at line %s (exit %s)\033[0m\n" "$LINENO" "$rc" >&2
       [ $rc -eq 141 ] && printf "   exit 141 is SIGPIPE: a pipeline ended early. This is a bug in the installer, please report it.\n" >&2
       printf "   Nothing is half-configured that a re-run will not redo: this script is safe to run again.\n" >&2
       exit $rc' EXIT
 
 # env-judge: begin
-# .env is read as SHELL, by root, here and in `status` (`. ./.env`). It holds what an operator typed, what an
-# outside service answered on the first install, and what every earlier release wrote, so nothing in it is code
-# until it has been read as text. CLAUDE.md invariant 101, gate scripts/env-sources-cleanly.sh.
+# .env is the operator's file, and nothing here runs it. It holds what an operator typed, what an outside service
+# answered on the first install, and what every earlier release wrote. It is read once, as text, into a private
+# copy; each value a shell would give without running anything is written out again as NAME='value', every quote
+# escaped, and THAT file is what the installer, `status` and the agent-* commands source. The operator's file is
+# never sourced and never changed by the reading. CLAUDE.md invariant 101, gate scripts/env-sources-cleanly.sh.
 #
-# env_judge FILE: prints one line for each place where sourcing FILE would do more than set variables, and is
-# false when there is one. It names the line and the variable, never the value. A value may be plain, between
-# single quotes (over several lines too) or between double quotes with $NAME and ${NAME} in them; a comment, a
-# blank line and `export` pass. An unquoted value the shell would act on is a fault here, and repair_env_quoting
-# is what mends one.
-env_judge() { # FILE
+# The names a line of .env may set in this shell: what compose.yaml interpolates, what this script keeps there, and
+# the few run options read after .env is. Any other name is compose's to read, straight from the file, and never
+# reaches a variable of this script, PATH, IFS or BASH_ENV. The gate compares the list with both files.
+ENV_SETTINGS="
+ACME_EMAIL AGENT_CONFORM_IMAGE ALERT_CONSOLE_URL ALERT_MIN_SEVERITY ALERT_TO APPROVAL_SECRET BEDROCK_REGION
+BROKER_GATEWAY_KEY_FILE BROKER_TAINT_GATEWAY BROKER_UPSTREAM_LABELS CADDY_IMAGE CLOSURE_SECRET
+CLOSURE_SECRET_FILE CLOUDFLARE_API_TOKEN CLOUD_ADMIN CLOUD_KEYS CONSOLE_DOMAIN CONSOLE_IMAGE CONSOLE_REVOKE_KEY
+CONSOLE_USER COSTCREW_CEILING COSTCREW_IMAGE COSTCREW_OWNER FIRST_DEVICE FOCUS_EXPORT_INTERVAL GATEWAY_ADMIN
+GATEWAY_AGENT_KEY GATEWAY_AGENT_KEYS GATEWAY_AGENT_NAMES GATEWAY_BIND GATEWAY_CLIENT_KEYS GATEWAY_COSTCREW_KEY
+GATEWAY_DECLASSIFY_KEY GATEWAY_IDENTITY_MAP GATEWAY_IDENTITY_MINTED GATEWAY_KEYS_PER_AGENT
+GATEWAY_UPSTREAM_KEY_FILE GENARYX_COPILOT_FUSE_KEY GENARYX_COPILOT_MODEL HERALDYX_IMAGE HERALDYX_PULSE_HOURS
+HERALDYX_QUIET HERALDYX_TZ IDRYX_IMAGE KEYRYX_IMAGE KEY_BURST KEY_CONCURRENCY KEY_RPS
+MCP_BROKER_DELEGATION_AUDIENCE MCP_BROKER_DELEGATION_ORIGINS MCP_BROKER_DELEGATION_URL MOCKRYX_IMAGE OPENAI_DOOR
+OPENAI_DOOR_CLIENT_KEYS OPENAI_DOOR_IDENTITY_MAP OPENAI_DOOR_PROVIDER OPENAI_DOOR_UPSTREAM
+OPENAI_DOOR_UPSTREAM_KEY_FILE POLICY_DB_DSN POLICY_DB_PASSWORD RECORD_SEAL_INTERVAL RECORD_TRUST_DOMAIN
+ROUTINE_INTERVAL ROUTINE_SLO_INTERVAL ROUTINE_SLO_WINDOW ROUTINE_VERDRYX_BASELINE RUN_BUDGET_CEILING_USD
+SCOPYX_BACKEND SCOPYX_BROWSER_APPARMOR SCOPYX_BROWSER_IMAGE SCOPYX_EXTERNAL_ENDPOINT SCOPYX_EXTERNAL_KEY
+SCOPYX_IMAGE SCOPYX_KEYS SCOPYX_MAX_FETCHES_PER_HOUR SCOPYX_WARDRYX_KEY SLO_HOLD_TARGET SLO_SIGNAL SMTP_FROM
+SMTP_HOST SMTP_PASS SMTP_TLS SMTP_USER TOKENFUSE_AGENT_TOKENS TOKENFUSE_AGENT_TOKENS_STATIC_KEYS
+TOKENFUSE_CLOUD_IMAGE TOKENFUSE_DELEGATION_AUDIENCE TOKENFUSE_DELEGATION_ISSUER TOKENFUSE_DELEGATION_JWKS
+TOKENFUSE_DELEGATION_JWKS_URL TOKENFUSE_DELEGATION_ORIGINS TOKENFUSE_DELEGATION_REVOCATIONS
+TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS TOKENFUSE_DELEGATION_URL TOKENFUSE_DLP_PII TOKENFUSE_FIREWALL
+TOKENFUSE_IMAGE TOKENFUSE_MCP_AGENT_TOKENS_STATIC_KEYS TOKENFUSE_MCP_KEYS TOKENFUSE_MCP_SECRETS
+TOKENFUSE_MCP_SECRET_SCOPES TOOL_HOLD TRAILRYX_IMAGE TRAILRYX_KEYRYX_KID TYPED_MODE TYPED_RISK_ASK_TIMEOUT_MS
+TYPED_RISK_SIGNAL TYPED_RISK_WARDRYX_MODE TYPED_RISK_WARDRYX_URL TYPRYX_BACKEND TYPRYX_IMAGE TYPRYX_JEV_KEY_FILE
+TYPRYX_KEYS TYPRYX_OPENAI_KEY_FILE TYPRYX_OPENAI_MAX_COMPLETION_TOKENS TYPRYX_OPENAI_MODEL
+TYPRYX_OPENAI_REASONING_EFFORT TYPRYX_OPENAI_TOP_LOGPROBS TYPRYX_OPENAI_URL TYPRYX_TIMEOUT_MS
+TYPRYX_TRAINING_DIR VOUCHRYX_AGENTS VOUCHRYX_AGENTS_FILE VOUCHRYX_ALLOWED_AUDIENCES VOUCHRYX_IMAGE
+VOUCHRYX_ISSUER VOUCHRYX_KEYRYX_CONSUMER VOUCHRYX_KEYRYX_CREDENTIAL_FILE VOUCHRYX_KEYRYX_ROOT_PIN
+VOUCHRYX_KEYRYX_SOCKET VOUCHRYX_KEYRYX_URL VOUCHRYX_PEER_AGENTS VOUCHRYX_PEER_AUDIENCE VOUCHRYX_PEER_BUDGET_USD
+VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_JWKS_SHA256 VOUCHRYX_PEER_REVOCATIONS VOUCHRYX_PEER_REVOCATIONS_URL
+VOUCHRYX_REVOKE_KEYS VOUCHRYX_SIGNER VOUCHRYX_TRUSTED_ISSUERS VOUCHRYX_WORKLOAD_ISSUERS WARDRYX_ADMIN
+WARDRYX_AGENT_TOKEN_AUDIENCES WARDRYX_AGENT_TOKEN_DOOR_ORIGINS WARDRYX_AGENT_TOKEN_ISSUER
+WARDRYX_AGENT_TOKEN_JWKS_URL WARDRYX_AGENT_TOKEN_REVOCATION_URL WARDRYX_APPROVAL_V2_UNTIL WARDRYX_APPROVER_JWKS
+WARDRYX_GATEWAY WARDRYX_IMAGE WARDRYX_KEYS WARDRYX_PREVIEW_RECIPIENT WARDRYX_SIGNAL_EVENTS
+WARDRYX_SIGNAL_EVENTS_MAX_AGE WG_BIND WG_ENDPOINT_HOST WG_IFACE WG_IMAGE WG_LISTEN_PORT WITH_BROWSER
+WITH_CLOSURE WITH_DELEGATION WITH_DELEGATION_DEMO_ISSUER WITH_EGRESS
+"
+# What v1.1.9 to v1.1.12 wrote with no quotes round a `|`: the one bare value a release left, read as its text.
+ENV_BARE=" TOKENFUSE_MCP_SECRET_SCOPES "
+ENV_FAULTS=""
+ENV_TMP=""
+# env_copy FILE COPY: FILE's bytes, read once. It must be a regular file and no link, and belong to root (or to the
+# user running this), and what is copied is the file that was looked at: the name is compared with the open file.
+# Nothing here writes FILE: the only thing written is the copy.
+# shellcheck disable=SC2094
+env_copy() { # FILE COPY
+  local open named owner
+  if [ -L "$1" ]; then echo "it is a link, and what a link names can be changed under it: put the file itself there"; return 1; fi
+  if [ ! -f "$1" ]; then echo "it is not a regular file"; return 1; fi
+  {
+    # GNU stat, then BSD's: device, inode and owner of the open file, and of the name without following it.
+    open="$(stat -L -c %d:%i:%u /dev/fd/9 2>/dev/null || stat -f %d:%i:%u <&9)" || { echo "its owner could not be read"; return 1; }
+    named="$(stat -c %d:%i:%u -- "$1" 2>/dev/null || stat -f %d:%i:%u "$1")" || named=""
+    if [ "$open" != "$named" ]; then echo "it changed while it was being read"; return 1; fi
+    owner="${open##*:}"
+    if [ "$owner" != 0 ] && [ "$owner" != "$EUID" ]; then echo "it belongs to uid $owner, not to root: chown root it once you have read it"; return 1; fi
+    cat <&9 >"$2" || { echo "it could not be read"; return 1; }
+  } 9<"$1" || return 1
+}
+# env_read COPY OUT: writes OUT, or prints one line for each place where the value a shell would give is not certain
+# or would run something, and is false. It names the line and the variable, never the value. Read: a plain value, one
+# between single quotes (over several lines too), one between double quotes with $NAME or ${NAME} of a variable set
+# above it, a comment, a blank line, `export`. Refused: the rest, a line joined to the next by a backslash included.
+env_read() { # COPY OUT
   local faults
+  # tr writes to cmp and to nothing else: both only read the copy.
+  # shellcheck disable=SC2094
   if ! LC_ALL=C tr -d '\000' <"$1" | cmp -s - "$1"; then echo "line 1: the file holds a NUL byte"; return 1; fi
-  faults="$(LC_ALL=C awk '
-    function fault(why) { printf "line %d%s: %s\n", NR, (name == "" ? "" : " (" name ")"), why; bad = 1 }
+  : >"$2" || { echo "line 1: no private file could be written"; return 1; }
+  faults="$(LC_ALL=C awk -v out="$2" -v known="${ENV_SETTINGS//$'\n'/ }" -v bare="$ENV_BARE" '
+    function fault(why) { printf "line %d%s: %s\n", NR, (name == "" ? "" : " (" name ")"), why; bad = 1; any = 1 }
+    function shell_owned(v) { return v ~ /^(_|RANDOM|SRANDOM|SECONDS|EPOCHSECONDS|EPOCHREALTIME|LINENO|OPTIND|OPTARG|HISTCMD|UID|EUID|PPID|GROUPS|DIRSTACK|FUNCNAME|PIPESTATUS|SHELLOPTS|BASH.*|COMP_.*)$/ }
+    function value_of(v) {
+      if (shell_owned(v)) { fault("names a variable the shell sets itself"); return "" }
+      if (!(v in vals)) { fault("names a variable that no line above sets"); return "" }
+      return vals[v]
+    }
+    function keep(v,   out_v, k) {
+      vals[name] = v
+      if (index(known, " " name " ")) {
+        # No gsub and no split: awks differ on a backslash in the one and on a line break in the other.
+        out_v = ""
+        while ((k = index(v, "\047")) > 0) { out_v = out_v substr(v, 1, k - 1) "\047\\\047\047"; v = substr(v, k + 1) }
+        lines[++kept] = pre name "=\047" out_v v "\047"
+      }
+    }
     { rest = $0; bad = 0 }
     q == "" {
-      name = ""
+      name = ""; val = ""; pre = ""
       if (rest ~ /^[ \t]*(#.*)?$/) next
       sub(/^[ \t]+/, "", rest)
-      sub(/^export[ \t]+/, "", rest)
+      if (sub(/^export[ \t]+/, "", rest)) pre = "export "
       if (rest !~ /^[A-Za-z_][A-Za-z0-9_]*=/) { fault("it is not NAME=value"); next }
       name = substr(rest, 1, index(rest, "=") - 1)
-      if (name ~ /^(RANDOM|SRANDOM|OPTIND|HISTCMD)$/) { fault("a name whose value the shell evaluates as an expression"); next }
       rest = substr(rest, length(name) + 2)
+      first = substr(rest, 1, 1)
+      if (index(bare, " " name " ") && first != "\047" && first != "\"" && rest ~ /[|]/ && rest !~ /[&;<>()`$ \t\\\047"]/) { keep(rest); next }
     }
     {
       n = length(rest)
       for (i = 1; i <= n; i++) {
         c = substr(rest, i, 1); two = substr(rest, i + 1, 1)
-        if (q == "s") { if (c == "\047") q = ""; continue }
+        if (q == "s") { if (c == "\047") q = ""; else val = val c; continue }
         if (q == "d") {
           if (c == "\"") q = ""
-          else if (c == "\\") i++
-          else if (c == "`") { fault("a command between backticks"); break }
-          else if (c == "$" && (two == "(" || two == "[")) { fault("a command or an expression inside double quotes"); break }
-          else if (c == "$" && two == "{") {
-            if (!match(substr(rest, i), /^[$][{][A-Za-z_][A-Za-z0-9_]*[}]/)) { fault("more than a plain ${NAME} inside double quotes"); break }
-            i += RLENGTH - 1
+          else if (c == "\\") {
+            if (two == "") { fault("a line joined to the next one by a backslash"); break }
+            if (index("$`\"\\", two)) { val = val two; i++ } else val = val c
           }
+          else if (c == "`") { fault("a command between backticks"); break }
+          else if (c == "$") {
+            if (two == "(" || two == "[") { fault("a command or an expression inside double quotes"); break }
+            if (two == "{") {
+              if (!match(substr(rest, i), /^[$][{][A-Za-z_][A-Za-z0-9_]*[}]/)) { fault("more than a plain ${NAME} inside double quotes"); break }
+              len = RLENGTH; val = val value_of(substr(rest, i + 2, len - 3)); i += len - 1
+            }
+            else if (match(substr(rest, i + 1), /^[A-Za-z_][A-Za-z0-9_]*/)) { len = RLENGTH; val = val value_of(substr(rest, i + 1, len)); i += len }
+            else if (two ~ /^[0-9@*#?$!-]$/) { fault("a parameter of the shell inside double quotes"); break }
+            else val = val c
+            if (bad) break
+          }
+          else val = val c
           continue
         }
         if (c == "\047") q = "s"
@@ -263,50 +355,55 @@ env_judge() { # FILE
           if (substr(rest, i) !~ /^[ \t]+(#.*)?$/) fault("more than one word, outside quotes")
           break
         }
-        else if (c == "\\" && two == "\047") i++
+        else if (c == "\\" && two == "\047") { val = val two; i++ }
         else if (index("|&;<>()`$\\", c)) { fault("a character the shell acts on, outside quotes"); break }
+        else if (c == "~" && (i == 1 || substr(rest, i - 1, 1) == ":")) { fault("a ~ the shell would turn into a directory, outside quotes"); break }
+        else val = val c
       }
       # A faulty line is judged once, and the next is read as a line of its own.
-      if (bad) q = ""
-      if (q != "" && !open) open = NR
-      if (q == "") open = 0
+      if (bad) { q = ""; open = 0; next }
+      if (q != "") { if (!open) open = NR; val = val "\n"; next }
+      open = 0
+      keep(val)
     }
-    END { if (q != "") printf "line %d (%s): a quote that is never closed\n", open, name }
+    END {
+      if (q != "") { printf "line %d (%s): a quote that is never closed\n", open, name; any = 1 }
+      if (!any) for (i = 1; i <= kept; i++) print lines[i] >out
+    }
   ' "$1")" || { echo "line 1: the file could not be read"; return 1; }
   [ -n "$faults" ] || return 0
   printf '%s\n' "$faults"
   return 1
 }
-ENV_FAULTS=""
-env_judged() { # FILE: env_judge, with what it found in ENV_FAULTS on one line
-  ENV_FAULTS="$(env_judge "$1")" && return 0
-  ENV_FAULTS="${ENV_FAULTS//$'\n'/; }"
-  return 1
-}
-# Quotes, in place, every unquoted value that holds a character the shell would act on, and says which. A file
-# that already holds values only is left byte for byte, and so is every other line of one that does not: a comment
-# after a plain value stays a comment.
-repair_env_quoting() { # FILE
-  local f="$1" tmp names
-  if env_judge "$f" >/dev/null; then return 0; fi
-  tmp="$(mktemp)" || return 1
-  names="$(awk -v out="$tmp" '
-    BEGIN { printf "" >out }
-    /^[A-Za-z_][A-Za-z0-9_]*=/ {
-      i = index($0, "="); name = substr($0, 1, i - 1); val = substr($0, i + 1)
-      first = substr(val, 1, 1)
-      if (first != "\047" && first != "\"" && val ~ /[|&;<>()`$ \t\\]/ && val !~ /^[^|&;<>()`$ \t\\]*[ \t]+(#.*)?$/) {
-        gsub(/\047/, "\047\\\047\047", val)
-        print name "=\047" val "\047" >out; printf "%s ", name; next
-      }
-    }
-    { print >out }
-  ' "$f")" || { rm -f "$tmp"; return 1; }
-  if [ -n "$names" ]; then
-    cat "$tmp" >"$f" || { rm -f "$tmp"; return 1; }
-    note "put single quotes round value(s) in .env that the shell would have run as commands: ${names% }"
+# env_load FILE: sets this shell's settings from FILE, or is false with the reason in ENV_FAULTS on one line and
+# nothing set. What it sources is the file env_read wrote, in a directory only this user can enter.
+env_load() { # FILE
+  local rc=0
+  ENV_TMP="$(mktemp -d)" || { ENV_FAULTS="no temporary directory could be made"; return 1; }
+  ENV_FAULTS="$(env_copy "$1" "$ENV_TMP/copy" && env_read "$ENV_TMP/copy" "$ENV_TMP/settings")" || rc=1
+  if [ "$rc" = 0 ]; then
+    # shellcheck disable=SC1091  # written by env_read just above
+    . "$ENV_TMP/settings"
   fi
-  rm -f "$tmp"
+  rm -rf "$ENV_TMP"
+  ENV_TMP=""
+  ENV_FAULTS="${ENV_FAULTS//$'\n'/; }"
+  return "$rc"
+}
+# env_preflight: the same reading and the same judgement of the two addresses, in a shell of its own, before a run
+# changes anything. A refusal later would leave a new tree beside the containers of the old one.
+env_preflight() {
+  [ -e "$STACK_DIR/.env" ] || [ -L "$STACK_DIR/.env" ] || return 0
+  ( trap 'rm -rf ${ENV_TMP:+"$ENV_TMP"}' EXIT
+    env_load "$STACK_DIR/.env" \
+      || die "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there (a value goes between single quotes) and run this again. Nothing was changed."
+    env_addresses "Nothing was changed." ) || { EXPLAINED=1; exit 1; }
+}
+env_addresses() { # WHAT WAS CHANGED
+  [ -z "${GATEWAY_BIND:-}" ] || host_or_address "$GATEWAY_BIND" \
+    || die "GATEWAY_BIND in $STACK_DIR/.env is not an address. Correct it there and run this again. $1"
+  [ -z "${WG_ENDPOINT_HOST:-}" ] || host_or_address "$WG_ENDPOINT_HOST" \
+    || die "WG_ENDPOINT_HOST in $STACK_DIR/.env is neither an address nor a host name, and it goes into the config of every device this box issues. Correct it there and run this again. $1"
 }
 public_address() { # VALUE: whether it is exactly one IPv4 or IPv6 address, and nothing else
   local o='(0|[1-9][0123456789]?|1[0123456789][0123456789]|2[01234][0123456789]|25[012345])' h='[0123456789abcdefABCDEF]{1,4}' v="$1" left right n
@@ -329,21 +426,60 @@ public_address() { # VALUE: whether it is exactly one IPv4 or IPv6 address, and 
 host_or_address() { # VALUE
   [[ "$1" =~ ^[][A-Za-z0-9._:%-]+$ ]]
 }
-# Sets PUBLIC_IP: the address an outside service sees this box at, when its answer is one address; else the first
-# address this host lists; else loopback, with a word about it. The answer crosses the internet and ends in .env.
+# Whether an address can be one the internet sees: not this host's own loopback or "any", not private, shared,
+# link-local or multicast. An answer of that kind from an outside service is a wrong answer.
+outside_address() { # ADDRESS, one public_address takes
+  case "$1" in
+    0.*|10.*|127.*|169.254.*|192.168.*|22[4-9].*|23[0-9].*|24[0-9].*|25[0-5].*) return 1 ;;
+    172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 1 ;;
+    100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 1 ;;
+    *.*) return 0 ;;
+    [23]???:*) return 0 ;;   # 2000::/3, the global unicast range
+    *) return 1 ;;
+  esac
+}
+# Sets PUBLIC_IP: the address an outside service sees this box at, when its answer is one address the internet can
+# see; else the first address this host lists; else loopback, with a word about it. The answer crosses the internet
+# and ends in .env.
 public_ip_find() {
   local seen one
   PUBLIC_IP=""
   seen="$(curl -fsS -m5 https://api.ipify.org 2>/dev/null)" || seen=""
-  if public_address "$seen"; then PUBLIC_IP="$seen"; return 0; fi
-  [ -z "$seen" ] || note "the service asked for this box's public address did not answer with an address, so its answer was dropped"
+  if public_address "$seen" && outside_address "$seen"; then PUBLIC_IP="$seen"; return 0; fi
+  [ -z "$seen" ] || note "the service asked for this box's public address did not answer with a public address, so its answer was dropped"
   seen="$(hostname -I 2>/dev/null)" || seen=""
   while IFS= read -r one; do
+    if loopback_host "$one"; then continue; fi
     if public_address "$one"; then PUBLIC_IP="$one"; return 0; fi
   done <<<"$(tr -s ' \t' '\n' <<<"$seen")"
   PUBLIC_IP=127.0.0.1
-  note "no address of this box was found. A new .env gets WG_ENDPOINT_HOST=127.0.0.1, which no phone can dial: set it to"
-  note "  this box's address or name there before you issue a device"
+  note "no address of this box was found, so WG_ENDPOINT_HOST is a placeholder and no device is issued: run this again"
+  note "  when the box has an address, or set WG_ENDPOINT_HOST in .env to the address or name a phone dials"
+}
+# Whether an endpoint names the machine that reads it, which no other device can dial.
+loopback_host() { # HOST
+  case "$1" in ''|127.*|0.0.0.0|::|::1|'[::]'|'[::1]'|localhost|localhost.) return 0 ;; esac
+  return 1
+}
+# A run that found no address leaves a line of its own beside the loopback it wrote. The next run that finds one
+# puts it there, and only there: a WG_ENDPOINT_HOST with no such line is the operator's, whatever it says.
+WG_PLACEHOLDER='# wg-endpoint: placeholder. No address of this box was found; the next run that finds one writes it.'
+wg_endpoint_settle() { # HAD: 1 when .env held WG_ENDPOINT_HOST before this run
+  local tmp
+  if loopback_host "$PUBLIC_IP"; then
+    [ "$1" = 1 ] || printf '%s\n' "$WG_PLACEHOLDER" >>.env
+    return 0
+  fi
+  grep -qxF -- "$WG_PLACEHOLDER" .env || return 0
+  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
+  awk -v mark="$WG_PLACEHOLDER" -v ip="$PUBLIC_IP" '
+    $0 == mark { next }
+    $0 == "WG_ENDPOINT_HOST=127.0.0.1" { print "WG_ENDPOINT_HOST=" ip; next }
+    { print }' .env >"$tmp" || { rm -f "$tmp"; die "could not read .env to set WG_ENDPOINT_HOST"; }
+  cmp -s <(grep -vxF -- "$WG_PLACEHOLDER" .env) "$tmp" \
+    || note "this box has an address now: $PUBLIC_IP takes the place of the WG_ENDPOINT_HOST placeholder in .env"
+  cat "$tmp" >.env || die "could not update .env"
+  rm -f "$tmp"
 }
 # env-judge: end
 
@@ -1152,11 +1288,11 @@ check "gateway published on $GATEWAY_BIND only" \
 check_log "chain verifier is running and has read the bus" \
       "$DC ps --status running --services | grep -qx agent-conform && $DC logs agent-conform 2>&1 | grep -qE '(PASS|NOTE) [a-z-]+\\.ndjson'"
 install_only check "chain verifier can write its own stream" \
-      "docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e $BUSYBOX_IMAGE sh -c ': >> /e/agent-conform.ndjson'"
+      "docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e \"\$BUSYBOX_IMAGE\" sh -c ': >> /e/agent-conform.ndjson'"
 install_only check "chain verifier cannot write another plane's stream" \
-      "! docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e $BUSYBOX_IMAGE sh -c ': >> /e/wardryx.ndjson'"
+      "! docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e \"\$BUSYBOX_IMAGE\" sh -c ': >> /e/wardryx.ndjson'"
 install_only check "chain verifier cannot create a file on the bus" \
-      "! docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e $BUSYBOX_IMAGE sh -c ': > /e/not-its-own.ndjson'"
+      "! docker run --rm --user 10002:10002 --group-add 10001 -v agent-stack_events:/e \"\$BUSYBOX_IMAGE\" sh -c ': > /e/not-its-own.ndjson'"
 # Every producer, the same three questions and the rename and the link, asked of the running box (invariant 83).
 install_only check "no producer can write, rename or link another plane's stream, or create a file on the bus" \
       "bus_writers_probe"
@@ -1268,6 +1404,8 @@ if compose_has tokenfuse-mcp-broker && compose_has typryx; then
       [ "$status" = 401 ] && grep -q -E 'agent_token_required|unauthorized' <<<"$out"
     fi
   }
+  # Read by the checks below, inside a string they eval, where shellcheck does not look.
+  # shellcheck disable=SC2034
   MCP_BROKER_KEY="$(sed -n "s/^TOKENFUSE_MCP_KEYS='\{0,1\}\([^:']*\):.*/\1/p" .env 2>/dev/null | head -1)"
   # Named "reaches typryx", not "answers": the MCP wire reports an upstream
   # refusal as a JSON-RPC error object over HTTP 200, so this proves only that
@@ -1356,7 +1494,7 @@ if compose_has tokenfuse-mcp-broker && compose_has typryx; then
       # a real backend can miss the proxy's deadline, and a missing signal is
       # then correct, so the same read would fail a healthy box.
       install_only check_log "typed risk signal: a tool call's decision carries typryx's signal" \
-            "docker run --rm -v agent-stack_events:/e:ro $BUSYBOX_IMAGE grep -q action.risk_class /e/wardryx.ndjson"
+            "docker run --rm -v agent-stack_events:/e:ro \"\$BUSYBOX_IMAGE\" grep -q action.risk_class /e/wardryx.ndjson"
     else
       [ "${STATUS:-0}" = 1 ] || note "$TYPED_PLANE: whether a signal arrives is not checked, it depends on the backend answering inside the proxy's deadline"
     fi
@@ -3016,10 +3154,8 @@ status_main() {
   [ -f "$STACK_DIR/.env" ] || cannot_measure "nothing is installed in $STACK_DIR (there is no .env there), so there is no stack to check. Set STACK_DIR if it lives elsewhere. Nothing was changed."
   [ -r "$STACK_DIR/.env" ] || cannot_measure "$STACK_DIR/.env is not readable by this user: it holds the box's keys, mode 0600. Run status as root. Nothing was changed."
   cd "$STACK_DIR"
-  env_judged .env \
-    || cannot_measure "$STACK_DIR/.env was not read, because the shell would run part of it. $ENV_FAULTS. A run of ./install.sh puts quotes round a value an earlier release left bare; anything else is corrected in the file. Nothing was changed."
-  # shellcheck disable=SC1091  # generated at install time, not in this repo
-  . ./.env
+  env_load .env \
+    || cannot_measure "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there (a value goes between single quotes). Nothing was changed."
   gateway_probe_resolve
   [ -n "${GATEWAY_CLIENT_KEYS:-}" ] \
     || cannot_measure "$STACK_DIR/.env holds no client keys: this box was installed before the gateway required them, and compose will not start it without them. Run ./install.sh once to mint them. Nothing was changed."
@@ -3048,6 +3184,7 @@ case "${1:-}" in agent-allow|agent-deny|agent-list) tool_hold_main "$@" ;; esac
 
 # ---- 0. preflight -----------------------------------------------------------
 [ "$(id -u)" = "0" ] || die "run as root: this installs packages and a firewall rule."
+env_preflight
 [ -r /etc/os-release ] || die "no /etc/os-release: this expects Debian or Ubuntu."
 # shellcheck disable=SC1091  # lives on the target machine, not in this repo
 . /etc/os-release
@@ -3737,7 +3874,7 @@ typed_apply() {
 # The block is functions only, so scripts/slo-signal-is-wired.sh can run it on its own.
 SLO_EVENTS_FILE=/var/lib/stack/events/verdryx.ndjson
 SLO_SIGNAL_ON=1
-SLO_HOLD_RULE_TARGET='agent://*'
+SLO_HOLD_RULE_TARGET='*'
 slo_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
@@ -3755,13 +3892,17 @@ slo_resolve() { # reads SLO_SIGNAL and SLO_HOLD_TARGET, then .env; sets SLO_SIGN
     0) SLO_SIGNAL_ON=0 ;;
     *) die "SLO_SIGNAL must be 1 (on) or 0 (off). Nothing was installed." ;;
   esac
-  slo_target_check "${target:-agent://*}"
-  SLO_HOLD_RULE_TARGET="${target:-agent://*}"
+  # Every agent is `*`: wardryx takes an id of any shape, and agent://* passes one with no scheme by. An earlier
+  # release saved agent://* for the same meaning, so that is read as `*`.
+  case "$target" in ''|'agent://*') target='*' ;; esac
+  slo_target_check "$target"
+  SLO_HOLD_RULE_TARGET="$target"
 }
 slo_target_check() { # LIST: none, one agent glob, or comma-separated agent globs; refuses before anything is installed
   local list="$1" entry n=0 seen=,
   local msg="SLO_HOLD_TARGET must be an agent glob such as agent://acme.example/*, a comma-separated list of them, or none. Nothing was installed."
   [ "$list" = none ] && return 0
+  [ "$list" = '*' ] && return 0
   case "$list" in *,) die "$msg" ;; ,*) die "$msg" ;; esac
   local -a entries
   # read, not an unquoted expansion: a `*` in a glob must never meet pathname expansion; -d '' keeps a newline in an entry, which the next case refuses
@@ -3790,7 +3931,9 @@ slo_env_drop() { # NAME: remove NAME from .env
 }
 slo_apply() { # writes the choice to .env; compose hands wardryx the path
   typed_set_env SLO_SIGNAL "$SLO_SIGNAL_ON"
-  typed_set_env SLO_HOLD_TARGET "$SLO_HOLD_RULE_TARGET"
+  # Every agent is kept as agent://*, the form each release reads, so a rollback finds nothing it refuses.
+  if [ "$SLO_HOLD_RULE_TARGET" = '*' ]; then typed_set_env SLO_HOLD_TARGET 'agent://*'
+  else typed_set_env SLO_HOLD_TARGET "$SLO_HOLD_RULE_TARGET"; fi
   if [ "$SLO_SIGNAL_ON" = 1 ]; then
     typed_set_env WARDRYX_SIGNAL_EVENTS "$SLO_EVENTS_FILE"
   else
@@ -7082,6 +7225,8 @@ gen() {
   printf '%s' "$v"
 }
 # gen: end
+wg_endpoint_had=0
+if grep -q '^WG_ENDPOINT_HOST=' .env 2>/dev/null; then wg_endpoint_had=1; fi
 if [ -s .env ]; then
   note ".env already exists, left as is"
 else
@@ -7190,6 +7335,7 @@ add_env_default() {
   note "added $name to .env (new in this release)"
 }
 add_env_default WG_ENDPOINT_HOST "$PUBLIC_IP"
+wg_endpoint_settle "$wg_endpoint_had"
 add_env_default WG_IFACE wg-op
 add_env_default WG_LISTEN_PORT 51820
 add_env_default WG_BIND 0.0.0.0
@@ -7222,13 +7368,12 @@ add_env_default GATEWAY_DECLASSIFY_KEY "$(gen 40)"
 # Notifications, from the answers given before the build.
 #
 # Single-quoted, and this is not fussiness. `.env` has TWO readers: compose
-# interpolates it, and line "` . ./.env`" below sources it into THIS shell as
-# root. Every other value in this file is a generated alphanumeric or an IP, so
+# interpolates it, and `env_load` below reads it for THIS shell, by the rules a
+# shell reads it by. Every other value in this file is a generated alphanumeric or an IP, so
 # neither reader has ever met a character it minds. A mail password is the
 # first value here an operator types, and it can hold a space, a dollar, a
-# quote or a backtick. Unquoted, `SMTP_PASS=a b` makes the shell try to run
-# `b`, and a backtick would make it run whatever is between them, as root, on
-# the operator's own machine. Single quotes are the one form both readers treat
+# quote or a backtick. Unquoted, `SMTP_PASS=a b` is a value and a command to a
+# shell, so env_load refuses it, and a backtick is refused too. Single quotes are the one form both readers treat
 # literally: compose does not interpolate inside them, and the shell does not
 # either. An embedded quote is closed, escaped and reopened, the standard way.
 #
@@ -7314,9 +7459,9 @@ add_env_default TOKENFUSE_MCP_KEYS "$(gen 40):stack-single"
 TYPRYX_KEY_BARE="${TYPRYX_KEY_BARE:-$(sed -n 's/^TYPRYX_KEYS=\([^=]*\)=.*/\1/p' .env 2>/dev/null | head -1)}"
 [ -n "$TYPRYX_KEY_BARE" ] || die "could not find TYPRYX_KEYS in .env, so the broker would be given an empty secret for the typed plane"
 add_env_default TOKENFUSE_MCP_SECRETS "typryx_key=$TYPRYX_KEY_BARE"
-# Quoted: `|` is a pipe to the shell that sources .env below, so unquoted this
-# line ran `ask_freeform` and `list_questions` as commands and stopped every
-# install at `. ./.env` (v1.1.9 to v1.1.12, measured 2026-09-27 on Debian 13).
+# Quoted: `|` is a pipe to a shell, so unquoted this line ran `ask_freeform` and
+# `list_questions` as commands and stopped every install where .env was then
+# sourced (v1.1.9 to v1.1.12, measured 2026-09-27 on Debian 13).
 add_env_default TOKENFUSE_MCP_SECRET_SCOPES "$(sq_ 'typryx_key=tools:ask|ask_freeform|list_questions')"
 # Where typed answers come from (section 0b): jev, own-model or off, written
 # into .env only when this run chose or changed it, and the key file, if any,
@@ -7391,19 +7536,12 @@ SMTP_PASS=""
 # A .env written by v1.1.9 to v1.1.12 carries one unquoted value with `|` in
 # it, and add_env_default never rewrites a line that exists, so without this a
 # box that installed one of those releases could not re-run any later one.
-# repair_env_quoting names each value it quotes, and touches nothing when the
-# file already holds values only. What is still more than values after that is
-# not this script's to guess at: the run stops and says where.
-repair_env_quoting .env || die "could not check .env's quoting"
-env_judged .env || die "$STACK_DIR/.env was not read, because the shell would run part of it. $ENV_FAULTS. Correct it there (a value goes between single quotes) and run this again. The stack that is up was not touched."
-# shellcheck disable=SC1091  # generated at install time, not in this repo
-. ./.env
+# env_load reads that value as the text it is, and the file stays as it was.
+env_load .env || die "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there (a value goes between single quotes) and run this again. The stack that is up was not touched."
 # The bind is now the one this box has, which may not be the one this run was
 # given (see gateway_probe_resolve at the top).
 gateway_probe_resolve
-host_or_address "$GATEWAY_BIND" || die "GATEWAY_BIND in $STACK_DIR/.env is not an address. Correct it there and run this again."
-host_or_address "$WG_ENDPOINT_HOST" \
-  || die "WG_ENDPOINT_HOST in $STACK_DIR/.env is neither an address nor a host name, and it goes into the config of every device this box issues. Correct it there and run this again."
+env_addresses "The stack that is up was not touched."
 
 # ---- 3f. key custody and the witness (CLAUDE.md invariants 41 to 43) -------
 # Two root keys, one per role, each 32 random bytes (64 hex characters), written ONCE: a root key
@@ -8386,9 +8524,7 @@ verified chain and nothing came up to verify it against. Check: ${COMPOSE[*]} lo
   # Under keyryx the doors poll the URL instead (the vouchryx-signer block): the file stays on disk as
   # a copy of the set this run read, and no door is pointed at it.
   [ "$(typed_env_get VOUCHRYX_SIGNER)" = keyryx ] || add_env_default TOKENFUSE_DELEGATION_JWKS /etc/tokenfuse/delegation/vouchryx.jwks.json
-  env_judged .env || die "$STACK_DIR/.env was not read again, because the shell would run part of it. $ENV_FAULTS. Correct it there and run this again."
-  # shellcheck disable=SC1091  # generated at install time, not in this repo
-  . ./.env
+  env_load .env || die "$STACK_DIR/.env was not read again: $ENV_FAULTS. Correct it there and run this again."
   gateway_probe_resolve
 fi
 
@@ -8723,6 +8859,11 @@ if compose_has console; then
     note "first device already issued: $CONF_OUT, left as is"
   elif [ "${FIRST_DEVICE:-1}" = "0" ]; then
     note "FIRST_DEVICE=0: skipping first-device issuance"
+  elif loopback_host "${WG_ENDPOINT_HOST:-}"; then
+    # The config would name this box as 127.0.0.1, which on a phone is the phone, and a config that exists is never
+    # issued again.
+    note "no first device: WG_ENDPOINT_HOST is ${WG_ENDPOINT_HOST:-empty}, which no other device can dial."
+    note "Set it in $STACK_DIR/.env to this box's address or name, or run this again once the box has an address."
   else
     say "your first device"
     # stdout is the config and stderr is the QR plus the notes, so the redirect
@@ -8740,12 +8881,12 @@ if compose_has console; then
            >"$CONF_OUT.tmp" 2>"$device_tmp/said" ); then
       mv "$CONF_OUT.tmp" "$CONF_OUT"
       cat "$device_tmp/said" >&2
-      rm -rf "$device_tmp"
+      rm -rf "$device_tmp"; device_tmp=""
       note "saved to $CONF_OUT (mode 0600)"
     else
       rm -f "$CONF_OUT.tmp"
       sed 's/^/   /' "$device_tmp/said" >&2
-      rm -rf "$device_tmp"
+      rm -rf "$device_tmp"; device_tmp=""
       # Not `die`: the rest of the install is sound, and an operator can run
       # this by hand once they want the first device. Printing the exact
       # command is the point, not just the fact that it failed.

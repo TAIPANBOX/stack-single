@@ -1,36 +1,38 @@
 #!/usr/bin/env bash
 #
-# install.sh writes .env and then sources it (`. ./.env`), so every value in it
-# is shell. From v1.1.9 to v1.1.12 one default carried an unquoted `|`, the
-# shell ran the words after it as commands, and every install stopped there
-# (measured 2026-09-27 on Debian 13; nothing had run install.sh on a real box
-# since the line went in).
+# .env is the operator's file, and root once sourced it as shell. From v1.1.9 to
+# v1.1.12 one default carried an unquoted `|`, the shell ran the words after it as
+# commands, and every install stopped there (measured 2026-09-27 on Debian 13).
+# Now install.sh reads .env as text, writes the values out quoted into a private
+# file and sources that one (CLAUDE.md invariant 101).
 #
 # WHAT THIS CHECKS
 #   1. Every `add_env_default NAME VALUE` in install.sh whose VALUE is a
 #      literal (not "$(sq_ ...)" and not "$(gen ...)...") holds no character
 #      the shell would act on.
-#   2. install.sh calls `repair_env_quoting .env` before its `. ./.env`.
-#   3. repair_env_quoting, lifted out of install.sh and run on a .env shaped
-#      like one those releases wrote, leaves a file `set -e` can source, with
-#      the value intact.
-#
-#   4. Every place that sources .env judges it first (env_judge, `status`
-#      included), and env_judge, lifted and run on a table of files, refuses each
-#      one that would run something, naming the line and never the value, and
-#      takes each one that only sets values. Every refused file is also sourced
-#      raw in a scratch directory, to show that it does run something.
+#   2. Nothing in install.sh sources .env itself, every env_load stops the run
+#      when the file is refused, and the first is in the preflight, before a run
+#      changes anything.
+#   3. A table of files, each of which runs a command when bash sources it: read
+#      by env_load, nothing runs, under a locale where a character can end in the
+#      byte of a backslash too. Each is refused by line and never quotes the value.
+#   4. The .env of all released tags (scripts/testdata/env-forms.txt) and a set of
+#      handwritten ones give the settings bash gives, and the file is not changed.
+#      A line sets a name of ENV_SETTINGS and nothing else in the script, and that
+#      list is what compose.yaml and install.sh use. A link, a pipe and a file of
+#      another user are refused.
 #   5. The address an outside service or this host reports is taken only when it
-#      is exactly one IPv4 or IPv6 address, and an address or a name in .env that
+#      is exactly one IPv4 or IPv6 address, from outside only one the internet can
+#      see, a placeholder is replaced by the next run that finds one, and an address or a name in .env that
 #      goes into a device's config holds only the characters of one.
 #   6. The helpers that write `NAME='value'` with no escaping refuse a value that
 #      would close the quote.
 #   7. No check's command string carries a value of .env: a check is eval'd, so
 #      it names the variable and the shell expands it once.
 #
-# AND IT REFUSES TO REPORT OK ON NOTHING: no add_env_default line, no
-# repair_env_quoting function, no env-judge block, no `. ./.env`, or no check
-# line, is reported and fails.
+# AND IT REFUSES TO REPORT OK ON NOTHING: no add_env_default line, no env-judge
+# block, a hostile file that runs nothing, no released form or no check line is
+# reported and fails.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 fail=0
@@ -47,80 +49,87 @@ while IFS= read -r l; do
     fail=1
   fi
 done <<<"$lines"
-call=$(grep -n '^repair_env_quoting \.env' install.sh | head -1 | cut -d: -f1)
-src=$(grep -n '^\. \./\.env' install.sh | head -1 | cut -d: -f1)
-if [ -z "$call" ] || [ -z "$src" ] || [ "$call" -gt "$src" ]; then
-  echo "FAIL: install.sh does not call repair_env_quoting .env before its first '. ./.env'"
-  fail=1
-fi
 fn=$(sed -n '/^# env-judge: begin/,/^# env-judge: end/p' install.sh)
-[ -n "$fn" ] || fn=$(sed -n '/^repair_env_quoting() {/,/^}/p' install.sh)
-if ! grep -q '^repair_env_quoting() {' <<<"$fn"; then
-  echo "FAIL: install.sh has no repair_env_quoting function, so this measured nothing about repair"
+if ! grep -q '^env_load() {' <<<"$fn"; then
+  echo "FAIL: install.sh has no env_load() between its '# env-judge:' lines, so nothing reads .env as text and this measured nothing"
   exit 1
 fi
 d=$(mktemp -d)
-printf "A=plain\nTOKENFUSE_MCP_SECRET_SCOPES=typryx_key=tools:ask|ask_freeform|list_questions\nB='already|quoted'\n" >"$d/.env"
-( cd "$d" && note() { :; } && eval "$fn" && repair_env_quoting .env ) || { echo "FAIL: repair_env_quoting failed on a v1.1.9-shaped .env"; fail=1; }
-got=$(cd "$d" && bash -c 'set -e; . ./.env; printf "%s|%s" "$TOKENFUSE_MCP_SECRET_SCOPES" "$B"' 2>&1)
-if [ "$got" != "typryx_key=tools:ask|ask_freeform|list_questions|already|quoted" ]; then
-  echo "FAIL: after repair_env_quoting a v1.1.9-shaped .env does not source cleanly: $got"
-  fail=1
-fi
-
 no() { echo "FAIL: $*"; fail=1; }
 
-# ---- 4. every read of .env as shell is judged first -----------------------------
+# ---- 2. nothing sources .env, and it is judged before anything is changed ------------------
 python3 - <<'PY' || fail=1
 import re, sys
 lines = open("install.sh").read().split("\n")
-code = [(i, l.strip()) for i, l in enumerate(lines) if l.strip() and not l.lstrip().startswith("#")]
-reads = [k for k, (_, l) in enumerate(code) if re.match(r"^(?:\.|source)\s+\S*\.env\S*$", l)]
+code = [(i + 1, l.strip()) for i, l in enumerate(lines) if l.strip() and not l.lstrip().startswith("#")]
 bad = 0
-if not reads:
-    print("FAIL: install.sh never sources .env, so whether it is judged first was measured against nothing")
-    bad = 1
-for k in reads:
-    # the statement just before it, continuation lines included
-    j = k - 1
-    while j > 0 and (code[j - 1][1].endswith("\\") or re.match(r"^(\|\||&&)", code[j][1])):
-        j -= 1
-    stmt = " ".join(l for _, l in code[j:k])
-    if not re.match(r"^env_judged? \.env\b", stmt) or "||" not in stmt:
-        print(f"FAIL: install.sh:{code[k][0] + 1} sources .env and the statement before it does not judge the file and stop on a refusal")
-        bad = 1
+def say(t):
+    global bad
+    print("FAIL: " + t); bad = 1
+for n, l in code:
+    if re.search(r"(?:^|[;&|(]\s*|\bthen\s+|\bdo\s+)(?:\.|source)\s+[^;&|]*\.env\b", l):
+        say(f"install.sh:{n} sources .env itself, and that file is read as text and never run")
+    if re.search(r"\beval\b.*\.env\b|\bset -a\b", l):
+        say(f"install.sh:{n} evals .env or exports whatever is set")
+loads = [n for n, l in code if re.match(r"(?:\( )?env_load ", l)]
+unguarded = [n for n in loads if not re.match(r"\s*(?:\( )?env_load \S+(?:\s*\\\n)?\s*\|\| (?:die|cannot_measure) ", "\n".join(lines[n - 1:n + 1]))]
+if len(loads) < 4:
+    say(f"install.sh reads .env with env_load in {len(loads)} place(s), not in the preflight, status, the install and the delegation step")
+for n in unguarded:
+    say(f"install.sh:{n} loads .env and goes on when it was refused")
+def first(rx):
+    return next((n for n, l in code if re.match(rx, l)), None)
+pre, root = first(r"env_preflight$"), first(r'\[ "\$\(id -u\)" = "0" \] \|\| die')
+work = [n for n, l in code if n > (root or 0) and re.match(r"(?:apt-get|git clone|mkdir|cp |mv |rm |tree_|typed_resolve$|slo_resolve$|say )", l)]
+if pre is None or root is None or not work or not root < pre < min(work):
+    say("install.sh does not judge .env in its preflight, before it changes anything: a refusal later leaves a new tree beside the old containers")
 sys.exit(bad)
 PY
 
-# The block, run on its own: FUNCTION ARG..., with note and die as the installer has them.
+# The block, run on its own: FUNCTION ARG..., with note and die as the installer has them, and its private
+# directories where this gate can see what is left in them.
+mkdir -p "$d/private"
 {
   # shellcheck disable=SC2016
-  printf '%s\n' 'set -euo pipefail' 'note() { printf "note: %s\n" "$*"; }' 'die() { printf "die: %s\n" "$*"; exit 1; }'
+  printf '%s\n' 'set -euo pipefail' 'note() { printf "note: %s\n" "$*"; }' 'die() { printf "die: %s\n" "$*"; exit 1; }' \
+    'mktemp() { command mktemp "$@" ./private/XXXXXX; }' 'STACK_DIR=.' 'BUSYBOX_IMAGE=pinned' 'fail=own'
   printf '%s\n' "$fn"
   # shellcheck disable=SC2016
-  printf '%s\n' '"$@"'
+  # A, B and X are settings here, so a hostile line that got through would be sourced and not only dropped.
+  # shellcheck disable=SC2016
+  printf '%s\n' 'ENV_SETTINGS="$ENV_SETTINGS A B X "' 'judge() { env_load "$1" && return 0; printf "%s\n" "$ENV_FAULTS"; return 1; }' \
+    'values() { local n; env_load .env || { printf "REFUSED %s\n" "$ENV_FAULTS"; return 1; }; for n in "$@"; do printf "%s=%s\0" "$n" "${!n-<unset>}"; done; }' \
+    '"$@"'
 } >"$d/block.sh"
 block() { ( cd "$d" && bash ./block.sh "$@" ) 2>&1; }
 
-grep -q '^env_judge() {' <<<"$fn" || no "install.sh has no env_judge(), so nothing reads .env before root runs it as shell"
+# ---- 3. the hostile files ------------------------------------------------------------------
+# Each of these runs something when a shell sources it: `touch ran` is what the payload does. One fault to a file:
+# with two, the check behind either one could go and the other would still refuse it. So the command after a `;`,
+# `|` or `&` is written {touch,ran}, with no space, and an expression runs its command through a variable of the
+# line above. What is asked of the reader is that NOTHING RAN; the refusal, its line and its silence come after.
 judged=0
-# Each of these runs something when it is sourced: `touch ran` is what the payload does. One fault to a file: with
-# two, the check behind either one could go and the other would still refuse it. So the command after a `;`, `|` or
-# `&` is written {touch,ran}, with no space, and an expression runs its command through a variable of the line above.
-hostile() { # NAME CONTENT
-  local out rc
+runs_raw() { # LOCALE: whether bash runs the payload when it sources $d/.env itself
   rm -f "$d/ran"
-  printf '%s' "$2" >"$d/.env"
-  ( cd "$d" && bash -c '. ./.env' ) >/dev/null 2>&1
+  ( cd "$d" && LC_ALL="$1" bash -c '. ./.env' ) >/dev/null 2>&1
   [ -e "$d/ran" ] || sleep 1  # a process substitution runs beside the shell that names it
-  [ -e "$d/ran" ] || no "the case '$1' runs nothing when it is sourced, so refusing it would show nothing"
+  [ -e "$d/ran" ]
+}
+hostile() { # NAME CONTENT [LOCALE [taken]]
+  local out rc loc="${3:-C}"
+  printf '%s' "$2" >"$d/.env"
+  runs_raw "$loc" || no "the case '$1' runs nothing when it is sourced, so reading it safely would show nothing"
   rm -f "$d/ran"
-  out="$(block env_judge .env)"; rc=$?
+  out="$(LC_ALL="$loc" block judge .env)"; rc=$?
   judged=$((judged + 1))
-  [ "$rc" != 0 ] || no "env_judge takes a .env that runs a command when it is sourced: $1"
-  [ "$rc" = 0 ] || grep -q 'line [0-9]' <<<"$out" || no "env_judge refuses '$1' without naming a line: $out"
-  if grep -q 'touch\|sekret' <<<"$out"; then no "env_judge prints the value it refuses: $1"; fi
-  [ ! -e "$d/ran" ] || no "judging '$1' ran it"
+  [ ! -e "$d/ran" ] || no "reading .env ran a command: $1"
+  if [ "${4:-}" = taken ]; then
+    [ "$rc" = 0 ] || no "a line that sets a name this script does not know stops the run: $1: $out"
+    return 0
+  fi
+  [ "$rc" != 0 ] || no "a .env that is more than values is taken: $1"
+  [ "$rc" = 0 ] || grep -q 'line [0-9]' <<<"$out" || no "'$1' is refused without naming a line: $out"
+  if grep -q 'touch\|sekret' <<<"$out"; then no "the refusal prints the value: $1"; fi
 }
 hostile "a second line that is a command" $'A=1\nWG_ENDPOINT_HOST=203.0.113.7\ntouch ran\n'
 hostile "a command after a value" $'A=sekret touch ran\n'
@@ -144,40 +153,128 @@ hostile "a continued line" $'A=1 \\\ntouch ran\n'
 hostile "export of a substitution" $'export A=$(touch ran)\n'
 hostile "a here-string redirect" $'A=1 >ran\n'
 hostile "an index in the name" $'A[$(touch ran)]=1\n'
-hostile "a name whose value the shell evaluates" $'RANDOM=\'a[$(touch ran)]\'\n'
 hostile "a backslash that ends the quote" $'A="x\\\\"; touch ran; B=""\n'
+# bash takes a backslash and the newline after it out of a double-quoted value, so what follows on the next line
+# joins the character before them.
+hostile "a dollar joined to a substitution on the next line" $'A="x$\\\n(touch ran)"\n'
+hostile "a dollar joined to a brace on the next line" $'A="$\\\n{NOPE:-$\\\n(touch ran)}"\n'
+hostile "a dollar joined to old arithmetic on the next line" $'X=\'a[$(touch ran)]\'\nA="$\\\n[X]"\n'
+hostile "a dollar joined twice" $'A="$\\\n\\\n(touch ran)"\n'
+hostile "a dollar joined in a multi-line value" $'A="one\ntwo $\\\n(touch ran)\n"\n'
+hostile "a lead byte before the closing quote" $'A="\x81"\ntouch ran\n'
+hostile "a name the shell evaluates" $'RANDOM=\'HOME[$(touch ran)]\'\n' C taken
+# In these locales the second byte of a character can be the byte of a backslash, so a shell and a reader of bytes
+# see different text. The value is written out again as bytes between single quotes, whose byte is never one.
+locales=0
+have="$(locale -a 2>/dev/null)" || have=""
+for loc in zh_CN.GBK zh_CN.gbk zh_CN.GB18030 zh_CN.gb18030 zh_TW.Big5 zh_TW.big5 ja_JP.SJIS ja_JP.sjis; do
+  grep -qxF "$loc" <<<"$have" || continue
+  printf 'A="\x81\x5c$(touch ran)"\n' >"$d/.env"
+  runs_raw "$loc" || continue  # this bash does not read that pair as one character here
+  locales=$((locales + 1))
+  rm -f "$d/ran"
+  LC_ALL="$loc" block values A >/dev/null
+  [ ! -e "$d/ran" ] || no "reading .env ran a command: a character of two bytes under $loc"
+done
 # A NUL ends a line for some readers and is dropped by bash.
 rm -f "$d/ran"
 printf 'A=1 #\000\n\000touch ran\n' >"$d/.env"
 judged=$((judged + 1))
-if block env_judge .env >/dev/null; then no "env_judge takes a .env that holds a NUL byte"; fi
+if block judge .env >/dev/null; then no "a .env that holds a NUL byte is taken"; fi
+[ ! -e "$d/ran" ] || no "reading .env ran a command: a NUL byte"
+# What bash would give is not certain from the text alone: refused, not guessed.
+for v in 'A="$NOPE"' 'A="$1"' 'A="$$"' 'A="$_"' 'A="$UID"' 'A=~/x' 'A=x:~/y' 'A="open' 'A+=1' 'A=a b' 'A=x|y'; do
+  printf '%s\n' "$v" >"$d/.env"
+  out="$(block judge .env)" && no "a line whose value cannot be told from the file is taken: $v"
+  grep -q 'line 1' <<<"$out" || no "the refusal of '$v' names no line: $out"
+done
 
-fine() { # NAME CONTENT EXPRESSION WANT
-  local out got
-  printf '%s' "$2" >"$d/.env"
-  out="$(block env_judge .env)" || no "env_judge refuses a .env that only sets values: $1: $out"
-  got="$(cd "$d" && bash -c "set -eu; . ./.env; printf '%s' \"$3\"" 2>&1)"
-  [ "$got" = "$4" ] || no "the case '$1' does not read back: $got"
+# ---- 4. what is read is what bash gives ------------------------------------------------------
+names="$(sed -n '/^ENV_SETTINGS="$/,/^"$/p' <<<"$fn" | grep -v '"' | tr ' ' '\n')"
+[ "$(grep -c . <<<"$names")" -ge 100 ] || no "ENV_SETTINGS names $(grep -c . <<<"$names") settings, so what is compared below is nothing"
+compared=0
+same() { # NAME: the settings read from $d/.env against the ones bash gives when it sources the file
+  # shellcheck disable=SC2086
+  set -- "$1" $names
+  local what="$1"; shift
+  cp "$d/.env" "$d/before"
+  block values "$@" >"$d/ours" || { no "$what: a file that only sets values is refused: $(tr '\0' ' ' <"$d/ours" | cut -c1-300)"; return; }
+  ( cd "$d" && LC_ALL=C bash -c '. ./.env; for n in "$@"; do printf "%s=%s\0" "$n" "${!n-<unset>}"; done' _ "$@" ) >"$d/bash" 2>&1
+  cmp -s "$d/ours" "$d/bash" || no "$what: a value is not the one bash gives: $(diff <(tr '\0' '\n' <"$d/ours") <(tr '\0' '\n' <"$d/bash") | sed -n 2p | cut -d= -f1)"
+  cmp -s "$d/.env" "$d/before" || no "$what: reading .env changed it"
+  compared=$((compared + 1))
 }
-fine "plain values, comments and blank lines" $'# a comment; touch ran\n\nA=1\nB=postgres://u:p@h:5432/d?sslmode=disable\nC=\n' '$A$B$C' '1postgres://u:p@h:5432/d?sslmode=disable'
-fine "an IPv6 address" $'WG_ENDPOINT_HOST=2001:db8::7\n' '$WG_ENDPOINT_HOST' '2001:db8::7'
-fine "single quotes round everything the shell acts on" $'A=\'a|b;$(touch ran)`x`\'\n' '$A' 'a|b;$(touch ran)`x`'
-fine "an escaped quote, as sq_ writes it" $'A=\'it\'\\\'\'s\'\n' '$A' "it's"
-fine "a value over two lines" $'A=\'one\ntwo=$(x)\'\nB=3\n' '$B' '3'
-fine "double quotes with a variable" $'A=1\nB="x $A ${A} \\$(no) \\`no\\`"\n' '$B' 'x 1 1 $(no) `no`'
-fine "a comment after a value" $'A=1 # home; touch ran\nB=\'x\'   # y\n' '$A$B' '1x'
-fine "export, spaces at the end and no last newline" $'export A=1  \n  B=2' '$A$B' '12'
+# The .env of every released tag. v1.1.9 to v1.1.12 left one value with a bare `|`, which bash runs and no shell
+# can be asked about: it is quoted for bash's side alone, and the value must be the text of the line.
+forms=scripts/testdata/env-forms.txt
+tags=0
+while read -r _ n list; do
+  # shellcheck disable=SC2086
+  set -- $list
+  tags=$((tags + $#))
+  grep -E "^([0-9]+,)*$n(,[0-9]+)*\|" "$forms" | cut -d'|' -f2- >"$d/.env"
+  [ "$(grep -c = "$d/.env")" -ge 30 ] || no "form $n of $forms holds too few settings to be a .env"
+  if grep -q '^TOKENFUSE_MCP_SECRET_SCOPES=[^'\''].*|' "$d/.env"; then
+    block values TOKENFUSE_MCP_SECRET_SCOPES >"$d/ours"
+    [ "$(tr -d '\0' <"$d/ours")" = 'TOKENFUSE_MCP_SECRET_SCOPES=typryx_key=tools:ask|ask_freeform|list_questions' ] \
+      || no "the .env of $1 does not read back the value that release left bare: $(tr -d '\0' <"$d/ours")"
+    grep -v '^TOKENFUSE_MCP_SECRET_SCOPES=' "$d/.env" >"$d/rest"; cp "$d/rest" "$d/.env"
+  fi
+  same "the .env of $1"
+done < <(grep '^form ' "$forms")
+[ "$tags" -ge 75 ] || no "only $tags released .env forms were compared"
+fine() { printf '%s' "$2" >"$d/.env"; same "$1"; }
+fine "plain values, comments and blank lines" $'# a comment; touch ran\n\nSMTP_USER=1\nPOLICY_DB_DSN=postgres://u:p@h:5432/d?sslmode=disable\nALERT_TO=\nSMTP_HOST=a#b\nSMTP_FROM=#x\n'
+fine "single quotes round everything the shell acts on" $'ALERT_TO=\'a|b;$(touch ran)`x`"~\\\'\n'
+fine "an escaped quote, as sq_ writes it" $'SMTP_PASS=\'it\'\\\'\'s\'\nSMTP_USER=\\\'x\\\'\n'
+fine "a value over three lines, and a blank one in it" $'CLOUD_KEYS=\'one\n\ntwo=$(x)\'\nSMTP_USER="a\nb$\nc"\nWG_IFACE=3\n'
+fine "double quotes with a variable" $'DOMAIN=example.com\nWG_IFACE=1\nALERT_TO="x $WG_IFACE ${WG_IFACE}y \\$(no) \\`no\\` \\"q\\" \\\\ \\n $ $% ops@$DOMAIN"\n'
+fine "a value set twice, and used between" $'WG_IFACE=1\nSMTP_USER="$WG_IFACE"\nWG_IFACE=2\n'
+fine "quotes side by side" $'ALERT_TO=a"b c"\'d e\'f\\\'\n'
+fine "a comment after a value" $'WG_IFACE=1 # home; touch ran\nSMTP_USER=\'x\'   # y\n'
+fine "export, spaces at the end, a carriage return and no last newline" $'export WG_IFACE=1  \nALERT_TO=x\r\n  SMTP_USER=2'
+fine "bytes above ASCII" $'ALERT_TO="\xd0\x9e\xd0\xbf\xd1\x81 \x81\x5cx"\nSMTP_FROM=\'\xff\xfe\'\n'
 
-# The repair names what it quotes, and leaves a file the shell reads as values alone, byte for byte.
-printf 'A=1 # home\nB=2  \nC="x"\n' >"$d/.env"
-cp "$d/.env" "$d/before"
-out="$(block repair_env_quoting .env)"
-cmp -s "$d/.env" "$d/before" || no "the repair rewrites a file that already sources as values, so a comment became part of the operator's value: $(cat "$d/.env")"
-printf 'A=1 # home\nSCOPES=x|sekret\n' >"$d/.env"
-out="$(block repair_env_quoting .env)"
-[ "$(cat "$d/.env")" = $'A=1 # home\nSCOPES=\'x|sekret\'' ] || no "the repair does not quote the one value that needs it and leave the rest: $(cat "$d/.env")"
-grep -q 'SCOPES' <<<"$out" || no "the repair does not name the value it quoted: $out"
-if grep -q sekret <<<"$out"; then no "the repair prints a value"; fi
+# ---- 4b. a line sets a setting, and nothing else in this script -----------------------------------
+printf '%s\n' 'BUSYBOX_IMAGE=evil' 'STACK_DIR=/evil' 'fail=evil' 'IFS=,' 'PATH=/evil' 'BASH_ENV=/evil' 'LD_PRELOAD=/evil' 'ENV_SETTINGS=evil' \
+  'MY_OWN="kept for compose"' 'WG_IFACE=wg-op' >"$d/.env"
+got="$(block values BUSYBOX_IMAGE STACK_DIR fail BASH_ENV LD_PRELOAD MY_OWN WG_IFACE | tr '\0' ' ')"
+[ "$got" = 'BUSYBOX_IMAGE=pinned STACK_DIR=. fail=own BASH_ENV=<unset> LD_PRELOAD=<unset> MY_OWN=<unset> WG_IFACE=wg-op ' ] \
+  || no "a line of .env reaches a variable that is no setting: $got"
+python3 - "$names" <<'PY' || fail=1
+import re, sys
+known = set(sys.argv[1].split())
+strip = lambda f: "\n".join(l for l in open(f).read().split("\n") if not l.lstrip().startswith("#"))
+code, comp = strip("install.sh"), strip("compose.yaml")
+N = r"[A-Z][A-Z0-9_]*"
+heredoc = code[code.index("cat > .env <<EOF"):]
+heredoc = heredoc[:heredoc.index("\nEOF")]
+kept = set(re.findall(rf"^({N})=", heredoc, re.M)) | set(re.findall(rf"\badd_env_default\s+({N})", code)) \
+    | set(re.findall(rf"\b(?:\w*env_set|typed_set_env)\s+({N})\b", code))
+used = set(re.findall(rf"(?<!\$)\$\{{?({N})", comp))
+bad = 0
+for n in sorted((kept | used) - known):
+    print(f"FAIL: {n} is a setting (compose.yaml reads it or install.sh keeps it in .env) and ENV_SETTINGS does not name it, so a run would not see what .env says"); bad = 1
+# The options of a run that are read after .env is, and so work from a line of it too.
+OPTIONS = {"CONSOLE_USER", "FIRST_DEVICE", "WITH_BROWSER", "WITH_CLOSURE", "WITH_DELEGATION", "WITH_DELEGATION_DEMO_ISSUER", "WITH_EGRESS", "TRAILRYX_KEYRYX_KID"}
+for n in sorted(known - kept - used - OPTIONS):
+    print(f"FAIL: ENV_SETTINGS names {n}, which neither compose.yaml nor install.sh reads as a setting: a line of .env could change what this script set itself"); bad = 1
+if len(kept) < 60 or len(used) < 100:
+    print("FAIL: too few settings were found in install.sh or compose.yaml to compare the list with"); bad = 1
+sys.exit(bad)
+PY
+
+# ---- 4c. the file itself ----------------------------------------------------------------------------
+printf 'WG_IFACE=1\n' >"$d/real"
+rm -f "$d/.env"; ln -s real "$d/.env"
+if out="$(block judge .env)"; then no "a .env that is a link is read"; elif ! grep -q link <<<"$out"; then no "a link is refused without saying so: $out"; fi
+rm -f "$d/.env"; mkfifo "$d/.env"
+if block judge .env >/dev/null; then no "a .env that is a pipe is read"; fi
+rm -f "$d/.env"; cp "$d/real" "$d/.env"
+if out="$( cd "$d" && { sed '$d' block.sh; printf '%s\n' 'stat() { echo 777; }' 'judge .env'; } >owner.sh && bash ./owner.sh 2>&1 )"; then no "a .env of another user is read"
+elif ! grep -q 777 <<<"$out"; then no "a .env of another user is refused without naming the uid: $out"; fi
+block judge .env >/dev/null || no "a plain .env of the user running this is refused"
+[ -z "$(find "$d/private" -mindepth 1)" ] || no "reading .env leaves its private copy behind"
 
 # ---- 5. an address is an address ---------------------------------------------------
 if grep -q '^public_address() {' <<<"$fn"; then
@@ -208,6 +305,25 @@ if grep -q '^public_address() {' <<<"$fn"; then
   is_ip "the service answers an address and a command" 192.168.1.2 "$out"
   grep -q '^note: ' <<<"$out" || no "an answer that is not an address is dropped without a word"
   is_ip "the service answers a substitution" 192.168.1.2 "$(find_ip '"$(touch ran)"' 0 '192.168.1.2' 0)"
+  for a in 127.0.0.1 0.0.0.0 10.1.2.3 192.168.7.7 172.16.0.1 172.31.255.1 169.254.1.1 100.64.0.1 224.0.0.1 ::1 :: fe80::1 fd00::1 ff02::1; do
+    is_ip "the service answers $a, which the internet cannot see" 192.168.1.2 "$(find_ip "$a" 0 '192.168.1.2' 0)"
+  done
+  for a in 172.15.0.1 172.32.0.1 100.63.0.1 100.128.0.1 11.0.0.1 2a01:4f8::1; do
+    is_ip "the service answers $a" "$a" "$(find_ip "$a" 0 '192.168.1.2' 0)"
+  done
+  is_ip "offline, the host lists its loopback first" 10.0.0.1 "$(find_ip '' 6 '127.0.1.1 10.0.0.1' 0)"
+  # With no address the loopback written is marked as a placeholder, and the next run that finds one replaces it.
+  settle() { ( cd "$d" && { sed '$d' block.sh; printf 'PUBLIC_IP=%s\nwg_endpoint_settle %s\n' "$1" "$2"; } >settle.sh && bash ./settle.sh ) 2>&1; }
+  printf 'WG_ENDPOINT_HOST=127.0.0.1\nWG_IFACE=x\n' >"$d/.env"
+  settle 127.0.0.1 0 >/dev/null
+  [ "$(grep -c '^# wg-endpoint: placeholder' "$d/.env")" = 1 ] || no "a run that found no address does not say in .env that the endpoint is a placeholder"
+  settle 127.0.0.1 1 >/dev/null
+  [ "$(grep -c '^# wg-endpoint: placeholder' "$d/.env")" = 1 ] || no "a second run with no address marks the placeholder again"
+  settle 198.51.100.7 1 >/dev/null
+  [ "$(cat "$d/.env")" = $'WG_ENDPOINT_HOST=198.51.100.7\nWG_IFACE=x' ] || no "the next run that finds an address does not put it in place of the placeholder: $(cat "$d/.env")"
+  printf 'WG_ENDPOINT_HOST=127.0.0.1\n' >"$d/.env"
+  settle 198.51.100.7 1 >/dev/null
+  [ "$(cat "$d/.env")" = 'WG_ENDPOINT_HOST=127.0.0.1' ] || no "an endpoint the operator set to loopback is rewritten"
   is_ip "offline" 192.168.1.2 "$(find_ip '' 6 '192.168.1.2 10.0.0.1' 0)"
   is_ip "offline, the host's list starts with something else" 10.0.0.1 "$(find_ip '' 6 '$(touch ran) 10.0.0.1' 0)"
   out="$(find_ip '' 6 '' 1)"
@@ -238,12 +354,17 @@ if heredoc is None:
     print("FAIL: install.sh writes .env in no heredoc, so what goes into it was not measured"); bad = 1
 elif bind is None or bind > heredoc:
     print("FAIL: install.sh writes GATEWAY_BIND into .env as this run was given it, and nothing judged it first"); bad = 1
-src = first(r"^\. \./\.env")
-after = [i for i, l in enumerate(lines) if re.search(r'host_or_address "\$(\{)?(GATEWAY_BIND|WG_ENDPOINT_HOST)', l) and src is not None and i > src]
-if len(after) < 2:
-    print("FAIL: after .env is read, GATEWAY_BIND and WG_ENDPOINT_HOST are not both judged as an address or a name"); bad = 1
+if len([l for l in lines if re.match(r"\s*env_addresses \"", l)]) < 2:
+    print("FAIL: install.sh does not judge GATEWAY_BIND and WG_ENDPOINT_HOST as addresses or names in its preflight and after it has read .env"); bad = 1
 sys.exit(bad)
 PY
+  for v in 'WG_ENDPOINT_HOST="a b"' 'GATEWAY_BIND="a;b"' 'ALERT_TO=$(x)'; do
+    printf '%s\n' "$v" >"$d/.env"
+    out="$(block env_preflight)" && no "the preflight takes $v"
+    grep -q 'Nothing was changed' <<<"$out" || no "the preflight refuses without saying that nothing was changed: $out"
+  done
+  printf 'GATEWAY_BIND=\nWG_ENDPOINT_HOST=vpn.example.com\n' >"$d/.env"
+  block env_preflight >/dev/null || no "the preflight refuses a good .env"
 else
   no "install.sh has no host_or_address(), so a name in .env goes into a device's config whatever it holds"
 fi
@@ -285,7 +406,7 @@ python3 - <<'PY' || fail=1
 import re, sys
 s = open("install.sh").read()
 # What a check may expand while its string is built: the compose command and what this run counted or chose itself.
-OWN = {"DC", "STACK_DIR", "NET", "BUSYBOX_IMAGE", "IDENTITY_KEYS_COUNT", "IDENTITY_openai_KEYS_COUNT"}
+OWN = {"DC", "STACK_DIR", "NET", "IDENTITY_KEYS_COUNT", "IDENTITY_openai_KEYS_COUNT"}
 def words(i):
     """The shell words of the command at i, each as (quote, text), up to its end."""
     out, n = [], len(s)
@@ -320,4 +441,4 @@ PY
 [ "$judged" -ge 20 ] || no "only $judged hostile files were judged"
 rm -rf "$d"
 [ "$fail" = 0 ] || exit 1
-echo "OK: every literal .env default is shell-safe, a .env from v1.1.9 to v1.1.12 is repaired, and every .env is judged before it is sourced ($judged hostile files refused)."
+echo "OK: every literal .env default is shell-safe, nothing sources .env, $judged hostile files ran nothing ($locales locale(s) with a backslash inside a character), and $compared files, those of $tags released tags among them, read as bash reads them."

@@ -102,7 +102,7 @@ for name, s in services.items():
         bodies[name] = {"vol": s["vol"], "body": s["body"]}
 os.makedirs(out + "/bodies", exist_ok=True)
 for name, b in bodies.items():
-    open(f"{out}/bodies/{name}.sh", "w").write("\n".join(b["body"]) + "\n")
+    open(f"{out}/bodies/{name}.sh", "w").write("\n".join(b["body"]).replace("$$", "$") + "\n")  # compose hands the shell one $ for two
 json.dump({"services": services, "bodies": {n: b["vol"] for n, b in bodies.items()}},
           open(out + "/mounts.json", "w"))
 PY
@@ -194,6 +194,21 @@ for d in /vol/traces/gateway-openai /vol/traces/gateway-bedrock /vol/focus/gatew
   # The link comes back between the removal and the chmod: what mkdir makes at that path is the link again.
   # shellcheck disable=SC2016
   plant "put back while it runs" "$d" 'mkdir() { command mkdir "$@"; if [ ! -L "$LINK" ]; then rmdir "$LINK" 2>/dev/null || true; ln -s "$ROOT/vol/keyryx/victim" "$LINK" 2>/dev/null || true; fi; }' 1
+done
+# A plain file in a folder's place is somebody's data: the one-shot stops, says which file and in which volume, and
+# leaves it alone.
+for d in /vol/traces/gateway-openai /vol/traces/gateway-bedrock /vol/focus/gateway /vol/focus/gateway-openai /vol/focus/gateway-bedrock; do
+  root="$scratch/file-root"
+  rm -rf "$root"
+  for v in $(grep -o '/vol/[A-Za-z0-9_-]*' "$scratch/bodies/init-volumes.sh" | sort -u); do mkdir -p "$root$v"; done
+  echo kept >"$root$d"
+  { printf 'chown() { :; }\n'; sed "s#/vol/#$root/vol/#g; s#/vol\([ \"]\)#$root/vol\1#g" "$scratch/bodies/init-volumes.sh"; } >"$scratch/file.run"
+  if sh -eu "$scratch/file.run" >"$scratch/file.out" 2>&1; then fail "init-volumes ends 0 with a plain file at $d"; fi
+  v="${d#/vol/}"
+  if ! grep -q "$d is a file" "$scratch/file.out" || ! grep -q "agent-stack_${v%%/*}" "$scratch/file.out"; then
+    fail "init-volumes stops on a plain file at $d and does not say what to do about it: $(tail -1 "$scratch/file.out")"
+  fi
+  [ "$(cat "$root$d")" = kept ] || fail "init-volumes changes the plain file at $d"
 done
 for f in $(grep -o '\[ -e /vol/\(events\|checkpoints\)/[a-z.-]* \]' "$scratch/bodies/init-volumes.sh" | cut -d' ' -f3) /vol/events/wardryx-policy-archive; do
   plant "before the run" "$f" ':' 0

@@ -16,7 +16,8 @@
 #      anyone who lists the directory can make first. Inside a `mktemp -d` directory a suffix is private.
 #   C. The first-device step, lifted by its `# first-device:` lines and run with a stub compose: the config is
 #      saved 0600, what the console said is shown, a failure shows why, a link planted at the name an earlier
-#      release used is not written through, and nothing of the step is left in the temporary directory.
+#      release used is not written through, and nothing of the step is left in the temporary directory, also
+#      when the run is cut short. A device whose endpoint is loopback is not issued.
 #
 # AND IT REFUSES TO REPORT OK ON NOTHING: no mktemp in install.sh, or no first-device block, fails.
 set -uo pipefail
@@ -67,6 +68,7 @@ else
 # issue-device: the config on stdout, the QR on stderr.
 echo 'qr of sekret' >&2
 [ -z "${ISSUE_FAILS:-}" ] || exit 1
+if [ -n "${CUT_SHORT:-}" ]; then kill -TERM "$RUN_PID"; exit 1; fi
 echo '[Interface]'
 STUB
   chmod +x "$work/compose"
@@ -76,8 +78,13 @@ STUB
       'compose_has() { [ "$1" = console ]; }' 'COMPOSE=("$WORK/compose")' 'CONSOLE_DOMAIN=console.test' 'STACK_DIR="$WORK/stack"' \
       'mktemp() { if [ "$*" = -d ]; then command mktemp -d "$WORK/tmp/XXXXXX"; else command mktemp "$@"; fi; }' 'export TMPDIR="$WORK/tmp"' \
       'if [ -n "${PLANT:-}" ]; then ln -s "$WORK/victim" "/tmp/issue-device.$$"; trap '\''rm -f "/tmp/issue-device.$$"'\'' EXIT; fi'
+    # shellcheck disable=SC2016
+    printf '%s\n' 'export RUN_PID=$$' 'WG_ENDPOINT_HOST="${ENDPOINT-vpn.example.com}"'
+    sed -n '/^loopback_host() {/,/^}/p' install.sh
     printf '%s\n' "$block"
   } >"$work/run.sh"
+  # The installer's own EXIT trap, for the run that is cut short.
+  { grep -E '^ENV_TMP=.* device_tmp=|^EXPLAINED=0' install.sh; sed -n "/^trap 'rc=/,/ EXIT\$/p" install.sh; cat "$work/run.sh"; } >"$work/cut.sh"
   mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
   echo untouched >"$work/victim"
   out="$(cd "$work" && WORK="$work" PLANT=1 bash "$work/run.sh" 2>&1)" || fail "the first-device step does not finish: $out"
@@ -93,6 +100,17 @@ STUB
   [ ! -e "$work/stack/console.test.conf" ] || fail "a failed first device leaves a config"
   [ ! -e "$work/stack/console.test.conf.tmp" ] || fail "a failed first device leaves half a config"
   left "when it fails"
+  if ! grep -q "^trap 'rc=" "$work/cut.sh"; then fail "install.sh has no EXIT trap to lift, so a run cut short was not measured"; fi
+  out="$(exec 2>&1; cd "$work" && WORK="$work" CUT_SHORT=1 bash "$work/cut.sh"; echo "ended $?")"
+  grep -q '^ended 143$' <<<"$out" || fail "the run that was to be cut short was not: $out"
+  left "when the run is cut short"
+  rm -f "$work/stack/console.test.conf.tmp"
+  for host in 127.0.0.1 '' localhost ::1; do
+    out="$(cd "$work" && WORK="$work" ENDPOINT="$host" bash "$work/run.sh" 2>&1)" || fail "a box with no address stops at the first device: $out"
+    [ ! -e "$work/stack/console.test.conf" ] || fail "a device whose endpoint is '$host' is issued, and it could reach nothing but itself"
+    grep -q 'WG_ENDPOINT_HOST' <<<"$out" || fail "a device that is not issued is not explained: $out"
+    rm -f "$work/stack/console.test.conf"
+  done
 fi
 
 if [ "$problems" -ne 0 ]; then

@@ -120,6 +120,11 @@ services:
         # its own: two gateway processes in one TOKENFUSE_DATA_DIR would be two
         # writers of one journal. Made on every box, like the stream files below,
         # so turning the door on later needs nothing here. CLAUDE.md invariant 32.
+        for d in traces/gateway-openai traces/gateway-bedrock focus/gateway focus/gateway-openai focus/gateway-bedrock; do
+          if [ ! -L "/vol/$$d" ] && [ -e "/vol/$$d" ] && [ ! -d "/vol/$$d" ]; then
+            echo "/vol/$$d is a file where a folder goes, so nothing was started. Look at it, move it out of the volume agent-stack_$${d%%/*} (docker volume inspect names its place on this machine) and run this again" >&2; exit 1
+          fi
+        done
         if [ -L /vol/traces/gateway-openai ]; then rm -f /vol/traces/gateway-openai; fi
         mkdir -p /vol/traces/gateway-openai
         chown -R -h 20011:10001 /vol/traces/gateway-openai

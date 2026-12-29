@@ -135,9 +135,8 @@ a path with a 250 ms deadline.
 lines (CLAUDE.md invariant 57). It holds a tool call that arrives with no
 `action.risk_class` signal, and one the classifier marks `destructive`,
 `external_send` or `financial` at 0.8 or more, for every agent id, one with no
-`agent://` included. That is the rule stack-up seeds. A
-`read_only` or `reversible_change` answer holds nothing. With the flag off the
-installer removes that rule and nothing else. To hold other classes, or these
+`agent://` included. stack-up seeds the same rule for `agent://*`. A `read_only`
+or `reversible_change` answer holds nothing. With the flag off the installer removes that rule and nothing else. To hold other classes, or these
 classes at another threshold, add a rule of your own to
 `/opt/agent-stack/policy.yaml` (your own trust domain in `target`) and run
 `docker compose restart wardryx`:

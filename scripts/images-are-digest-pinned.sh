@@ -150,7 +150,8 @@ for m in re.finditer(r"docker run (?=-)", body):
     n = body.count("\n", 0, m.start()) + 1
     if re.search(r"Check: $", body[:m.start()]):
         continue  # a command printed for a person, with a placeholder for the image
-    rest = words(body[m.end():m.end() + 1500])
+    # Inside a check's own double quotes the variable stands between escaped ones.
+    rest = words(re.sub(r'\\"(\\\$\{?\w+\}?)\\"', r"\1", body[m.end():m.end() + 1500]))
     k = 0
     while k < len(rest) and (rest[k].startswith("-") or rest[k] == "${groups[@]}"):
         k += 2 if rest[k] in TAKES else 1

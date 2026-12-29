@@ -781,7 +781,7 @@ run_case "bind-is-honoured: the probe is not recomputed after .env is first read
 
 run_case "bind-is-honoured: the probe is not recomputed after .env is read again" fail \
 	'./scripts/bind-is-honoured.sh' \
-	"$(py 'edit("install.sh", "  . ./.env\n  gateway_probe_resolve\nfi\n", "  . ./.env\nfi\n")')" \
+	"$(py 'edit("install.sh", " Correct it there and run this again.\"\n  gateway_probe_resolve\n", " Correct it there and run this again.\"\n")')" \
 	"reads .env and is not followed by gateway_probe_resolve"
 
 run_case "bind-is-honoured: the probe is never worked out before .env is read" fail \
@@ -2877,29 +2877,29 @@ run_case "env-sources-cleanly: a default goes back to an unquoted pipe" fail \
 	"$(py 'edit("install.sh", "add_env_default TOKENFUSE_MCP_SECRET_SCOPES \"$(sq_ \x27typryx_key=tools:ask|ask_freeform|list_questions\x27)\"", "add_env_default TOKENFUSE_MCP_SECRET_SCOPES \"typryx_key=tools:ask|ask_freeform|list_questions\"")')" \
 	"writes an unquoted value the shell would act on"
 
-run_case "env-sources-cleanly: the repair stops quoting" fail \
+run_case "env-sources-cleanly: a quote inside a value is written out as it is" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "print name \"=\\047\" val \"\\047\" >out;", "print name \"=\" val >out;")')" \
-	"does not source cleanly"
+	"$(py 'edit("install.sh", "substr(v, 1, k - 1) \"\\047\\\\\\047\\047\"", "substr(v, 1, k - 1) \"\\047\"")')" \
+	"an escaped quote, as sq_ writes it"
 
-run_case "env-sources-cleanly: the repair call removed" fail \
+run_case "env-sources-cleanly: the operator's file is sourced and not the one written from it" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "repair_env_quoting .env || die", "true || die")')" \
-	"does not call repair_env_quoting"
+	"$(py 'edit("install.sh", "    . \"$ENV_TMP/settings\"\n", "    . \"./$1\"\n")')" \
+	"reading .env ran a command: a name the shell evaluates"
 
 run_case "env-sources-cleanly: a plain default added" pass \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "add_env_default ALERT_MIN_SEVERITY high\n", "add_env_default ALERT_MIN_SEVERITY high\nadd_env_default EXTRA_PLAIN value-1\n")')"
+	"$(py 'edit("install.sh", "add_env_default ALERT_MIN_SEVERITY high\n", "add_env_default ALERT_MIN_SEVERITY high\nadd_env_default EXTRA_PLAIN value-1\n"); edit("install.sh", "ENV_SETTINGS=\"\n", "ENV_SETTINGS=\"\nEXTRA_PLAIN ")')"
 
 run_case "env-sources-cleanly: the stop on a .env that is not values only removed" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "env_judged .env || die \"$STACK_DIR/.env was not read, because", "true || die \"$STACK_DIR/.env was not read, because")')" \
-	"does not judge the file and stop on a refusal"
+	"$(py 'edit("install.sh", "\nenv_load .env || die", "\nenv_load .env || true || die")')" \
+	"goes on when it was refused"
 
-run_case "env-sources-cleanly: status reads .env unjudged" fail \
+run_case "env-sources-cleanly: status goes on with a .env that was refused" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "  env_judged .env \\\n    || cannot_measure", "  true \\\n    || cannot_measure")')" \
-	"does not judge the file and stop on a refusal"
+	"$(py 'edit("install.sh", "  env_load .env \\\n    || cannot_measure", "  env_load .env \\\n    || true || cannot_measure")')" \
+	"goes on when it was refused"
 
 run_case "env-sources-cleanly: a substitution in double quotes passes" fail \
 	'./scripts/env-sources-cleanly.sh' \
@@ -2911,10 +2911,10 @@ run_case "env-sources-cleanly: old arithmetic passes" fail \
 	"$(py 'edit("install.sh", "(two == \"(\" || two == \"[\")", "(two == \"(\")")')" \
 	"old arithmetic"
 
-run_case "env-sources-cleanly: an expression inside braces passes" fail \
+run_case "env-sources-cleanly: the closing brace of a variable is not looked for" fail \
 	'./scripts/env-sources-cleanly.sh' \
 	"$(py 'edit("install.sh", "[A-Za-z0-9_]*[}]/)) {", "[A-Za-z0-9_]*/)) {")')" \
-	"a substring from an expression"
+	"double quotes with a variable"
 
 run_case "env-sources-cleanly: backticks in double quotes pass" fail \
 	'./scripts/env-sources-cleanly.sh' \
@@ -2936,10 +2936,10 @@ run_case "env-sources-cleanly: a character the shell acts on passes outside quot
 	"$(py 'edit("install.sh", "index(\"|&;<>()`$\\\\\", c)", "index(\"|&<>()`$\\\\\", c)")')" \
 	"a semicolon"
 
-run_case "env-sources-cleanly: a name the shell evaluates passes" fail \
+run_case "env-sources-cleanly: a line sets a name that is no setting" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "/^(RANDOM|SRANDOM|OPTIND|HISTCMD)$/", "/^(SRANDOM)$/")')" \
-	"a name whose value the shell evaluates"
+	"$(py 'edit("install.sh", "if (index(known, \" \" name \" \")) {", "if (1) {")')" \
+	"reaches a variable that is no setting"
 
 run_case "env-sources-cleanly: a NUL byte is not looked for" fail \
 	'./scripts/env-sources-cleanly.sh' \
@@ -2949,26 +2949,26 @@ run_case "env-sources-cleanly: a NUL byte is not looked for" fail \
 run_case "env-sources-cleanly: the judge prints the line it refuses" fail \
 	'./scripts/env-sources-cleanly.sh' \
 	"$(py 'edit("install.sh", "\" (\" name \")\"), why; bad = 1", "\" (\" name \")\"), why \" in \" $0; bad = 1")')" \
-	"prints the value it refuses"
+	"the refusal prints the value"
 
-run_case "env-sources-cleanly: a value between single quotes is refused over two lines" fail \
+run_case "env-sources-cleanly: the lines of a value are run together" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "      if (bad) q = \"\"\n", "      q = \"\"\n")')" \
-	"a value over two lines"
+	"$(py 'edit("install.sh", "val = val \"\\n\"; next }", "next }")')" \
+	"a value over three lines"
 
-run_case "env-sources-cleanly: the repair takes a comment into the value" fail \
+run_case "env-sources-cleanly: a comment after a value is refused" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", " && val !~ /^[^|&;<>()`$ \\t\\\\]*[ \\t]+(#.*)?$/)", ")")')" \
-	"leave the rest"
+	"$(py 'edit("install.sh", "!~ /^[ \\t]+(#.*)?$/) fault", "!~ /^[ \\t]+$/) fault")')" \
+	"a comment after a value"
 
-run_case "env-sources-cleanly: the repair does not say what it quoted" fail \
+run_case "env-sources-cleanly: the bare value an earlier release wrote is refused" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "; printf \"%s \", name; next", "; printf \"one \"; next")')" \
-	"does not name the value it quoted"
+	"$(py 'edit("install.sh", "ENV_BARE=\" TOKENFUSE_MCP_SECRET_SCOPES \"", "ENV_BARE=\" \"")')" \
+	"does not read back the value that release left bare"
 
 run_case "env-sources-cleanly: the service's answer is taken as it came" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "if public_address \"$seen\"; then PUBLIC_IP", "if [ -n \"$seen\" ]; then PUBLIC_IP")')" \
+	"$(py 'edit("install.sh", "if public_address \"$seen\" && outside", "if [ -n \"$seen\" ] && outside")')" \
 	"the service answers an address and a command"
 
 run_case "env-sources-cleanly: this host's own list is taken as it came" fail \
@@ -2999,7 +2999,7 @@ run_case "env-sources-cleanly: the run's own bind is written unjudged" fail \
 run_case "env-sources-cleanly: a device's endpoint is not judged" fail \
 	'./scripts/env-sources-cleanly.sh' \
 	"$(py 'edit("install.sh", "host_or_address \"$WG_ENDPOINT_HOST\" \\\n", "true \\\n")')" \
-	"are not both judged"
+	"the preflight takes WG_ENDPOINT_HOST"
 
 run_case "env-sources-cleanly: a name with a line break is a host name" fail \
 	'./scripts/env-sources-cleanly.sh' \
@@ -3027,12 +3027,12 @@ run_case "root-temp-files: the first device's key goes to a name in /tmp again" 
 
 run_case "root-temp-files: a name beside a file mktemp made" fail \
 	'./scripts/root-temp-files-are-private.sh' \
-	"$(py 'edit("install.sh", "    cat \"$tmp\" >\"$f\" || { rm -f", "    cp \"$tmp\" \"$tmp.n\"; cat \"$tmp\" >\"$f\" || { rm -f")')" \
+	"$(py 'edit("install.sh", "  cat \"$tmp\" >.env || die", "  cp \"$tmp\" \"$tmp.n\"; cat \"$tmp\" >.env || die")')" \
 	"writes beside the file mktemp made"
 
 run_case "root-temp-files: the first device's step leaves its directory" fail \
 	'./scripts/root-temp-files-are-private.sh' \
-	"$(py 'edit("install.sh", "      cat \"$device_tmp/said\" >&2\n      rm -rf \"$device_tmp\"\n", "      cat \"$device_tmp/said\" >&2\n")')" \
+	"$(py 'edit("install.sh", "      cat \"$device_tmp/said\" >&2\n      rm -rf \"$device_tmp\"; device_tmp=\"\"\n", "      cat \"$device_tmp/said\" >&2\n")')" \
 	"leaves a file behind"
 
 run_case "root-temp-files: a failed first device says nothing" fail \
@@ -3043,6 +3043,86 @@ run_case "root-temp-files: a failed first device says nothing" fail \
 run_case "root-temp-files: another private directory is not a fault" pass \
 	'./scripts/root-temp-files-are-private.sh' \
 	"$(py 'edit("install.sh", "    device_tmp=\"$(mktemp -d)\" || die", "    device_tmp=\"$(mktemp -d \"${TMPDIR:-/tmp}/device.XXXXXXXX\")\" || die")')"
+
+run_case "env-sources-cleanly: a line joined to the next by a backslash passes" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if (two == \"\") { fault(", "if (0) { fault(")')" \
+	"a dollar joined to a substitution on the next line"
+
+run_case "env-sources-cleanly: a variable nothing above sets is guessed" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if (!(v in vals)) {", "if (0) {")')" \
+	"whose value cannot be told from the file"
+
+run_case "env-sources-cleanly: a link is followed" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  if [ -L \"$1\" ]; then echo \"it is a link", "  if false; then echo \"it is a link")')" \
+	"a link is refused without saying so"
+
+run_case "env-sources-cleanly: another user's file is read" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if [ \"$owner\" != 0 ] && [ \"$owner\" != \"$EUID\" ]; then", "if false; then")')" \
+	"a .env of another user is read"
+
+run_case "env-sources-cleanly: the preflight does not judge .env" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "firewall rule.\"\nenv_preflight\n", "firewall rule.\"\n")')" \
+	"does not judge .env in its preflight"
+
+run_case "env-sources-cleanly: the preflight does not judge the two addresses" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "    env_addresses \"Nothing was changed.\" )", "    true )")')" \
+	"the preflight takes WG_ENDPOINT_HOST"
+
+run_case "env-sources-cleanly: the installer's own image may be set in .env" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "ENV_SETTINGS=\"\n", "ENV_SETTINGS=\"\nBUSYBOX_IMAGE ")')" \
+	"ENV_SETTINGS names BUSYBOX_IMAGE"
+
+run_case "env-sources-cleanly: a setting compose reads is not in the list" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "WARDRYX_SIGNAL_EVENTS_MAX_AGE WG_BIND WG", "WARDRYX_SIGNAL_EVENTS_MAX_AGE WG")')" \
+	"WG_BIND is a setting"
+
+run_case "env-sources-cleanly: the private copy is left behind" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  rm -rf \"$ENV_TMP\"\n  ENV_TMP=\"\"\n", "  ENV_TMP=\"\"\n")')" \
+	"leaves its private copy behind"
+
+run_case "env-sources-cleanly: a private address from outside is taken" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", " && outside_address \"$seen\"; then", "; then")')" \
+	"which the internet cannot see"
+
+run_case "env-sources-cleanly: a placeholder endpoint is not marked" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "[ \"$1\" = 1 ] || printf \x27%s\\n\x27 \"$WG_PLACEHOLDER\" >>.env", ":")')" \
+	"that the endpoint is a placeholder"
+
+run_case "env-sources-cleanly: an endpoint the operator set is rewritten" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  grep -qxF -- \"$WG_PLACEHOLDER\" .env || return 0\n", "")')" \
+	"an endpoint the operator set to loopback is rewritten"
+
+run_case "root-temp-files: a device is issued with loopback as its endpoint" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "elif loopback_host \"${WG_ENDPOINT_HOST:-}\"; then", "elif false; then")')" \
+	"could reach nothing but itself"
+
+run_case "root-temp-files: a run cut short leaves the device's key" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "rc=$?; rm -rf ${ENV_TMP:+\"$ENV_TMP\"} ${device_tmp:+\"$device_tmp\"}; {", "rc=$?; {")')" \
+	"when the run is cut short"
+
+run_case "volumes-are-reowned: a plain file in a folder's place is not explained" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "[ ! -d \"/vol/$$d\" ]; then", "false; then")')" \
+	"does not say what to do about it"
+
+run_case "slo-signal-is-wired: every agent is only the ones with a scheme" fail \
+	'./scripts/slo-signal-is-wired.sh' \
+	"$(py 'edit("install.sh", "\x27agent://*\x27) target=\x27*\x27 ;; esac", "\x27*\x27) target=\x27agent://*\x27 ;; esac")')" \
+	"one whose id has no agent:// included"
 
 run_case "felyx-through-the-gateway: the base URL points past the gateway" fail \
 	'./scripts/felyx-through-the-gateway.sh' \
@@ -5811,7 +5891,7 @@ run_case "keyryx-alerts: a link planted at the findings file is not removed" fai
 
 run_case "keyryx-alerts: the findings file is given away with a chown that follows links" fail \
 	'./scripts/keyryx-alerts-reach-readers.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson", "chown -R -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson")')" \
+	"$(py 'edit("compose.yaml", "chown -R -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson", "chown -R 20100:10001 /vol/keyryxalerts/keyryx.ndjson")')" \
 	"without chown -h"
 
 run_case "keyryx-alerts: heraldyx is handed the findings directory, not the file" fail \
