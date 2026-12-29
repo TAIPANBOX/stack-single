@@ -580,19 +580,21 @@ if checks < 40:
 sys.exit(bad)
 PY
 # ---- the first .env is private from its first byte -------------------------------------------------
-# The block of install.sh that writes a fresh .env, run under umask 022 with stubs. The stub cat reads the
+# The block of install.sh that writes a fresh .env, run under umask 022 with stubs. A stub cat on PATH reads the
 # mode of .env at the moment the secrets are being written into it, which a chmod afterwards cannot change.
 first="$(sed -n '/^if \[ -s \.env \]; then$/,/^  note "generated \.env (0600)"$/p' install.sh)"
 grep -q 'cat > \.env <<EOF' <<<"$first" || no "the block that writes the first .env was not found, so its mode was not measured"
 for had in none empty; do
   rm -rf "$d/first"; mkdir -p "$d/first"
   [ "$had" = none ] || { : >"$d/first/.env"; chmod 644 "$d/first/.env"; }
-  seen="$(cd "$d/first" && bash -c '
+  mkdir "$d/first/bin"
+  printf '%s\n' '#!/bin/sh' 'if [ $# = 0 ] && [ -f .env ]; then ls -l .env | cut -c1-10 >>mode; fi' 'exec /bin/cat "$@"' >"$d/first/bin/cat"
+  chmod +x "$d/first/bin/cat"
+  seen="$(cd "$d/first" && PATH="$d/first/bin:$PATH" bash -c '
     umask 022
     gen() { printf "x%.0s" 1 2 3 4; }; note() { :; }; say() { :; }; die() { exit 1; }
-    cat() { if [ $# = 0 ] && [ -f .env ]; then ls -l .env | cut -c1-10 >>mode; fi; command cat "$@"; }
     eval "$1
-fi"' _ "$first" >/dev/null 2>&1; command cat mode 2>/dev/null)"
+fi"' _ "$first" >/dev/null 2>&1; /bin/cat mode 2>/dev/null)"
   [ "$seen" = "-rw-------" ] || no "the first .env (there before: $had) is ${seen:-of an unknown mode} while the secrets are written into it, not -rw-------"
 done
 [ "$judged" -ge 20 ] || no "only $judged hostile files were judged"
