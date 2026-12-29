@@ -3240,9 +3240,9 @@ keys_journal_read() {
 }
 keys_close() { # ID: takes it out of KEYS_OPEN
   local id
-  local -a left=()
-  for id in ${KEYS_OPEN[@]+"${KEYS_OPEN[@]}"}; do [ "$id" = "$1" ] || left+=("$id"); done
-  KEYS_OPEN=(${left[@]+"${left[@]}"})
+  local -a still=()
+  for id in ${KEYS_OPEN[@]+"${KEYS_OPEN[@]}"}; do [ "$id" = "$1" ] || still+=("$id"); done
+  KEYS_OPEN=(${still[@]+"${still[@]}"})
 }
 keys_said() { # ID: the change in words
   if [ "${KEYS_I_OP[$1]}" = rotate ]; then printf 'the rotation of %s' "${KEYS_I_KEY[$1]}"; else printf 'the revocation of %s (%s)' "${KEYS_I_KID[$1]}" "${KEYS_I_KEY[$1]}"; fi
@@ -3258,7 +3258,7 @@ keys_fetch() { docker run --rm --network "$NET" "$BUSYBOX_IMAGE" wget -q -T5 -O 
 # Sets KEYS_TABLE, a line per key: name|kid|state|created|activate_at|retired|revoked, a zero for a time custody
 # does not give. False when custody did not answer, or answered something this cannot read whole.
 keys_table() {
-  local body line re="^[A-Za-z0-9._-]+[|]$KEYS_KID[|](active|next|pending|retired|revoked|expired)[|][0-9]+[|][0-9]+[|][0-9]+[|][0-9]+\$"
+  local body line re="^[A-Za-z0-9._-]+[|]${KEYS_KID}[|](active|next|pending|retired|revoked|expired)[|][0-9]+[|][0-9]+[|][0-9]+[|][0-9]+\$"
   KEYS_TABLE=""
   body="$(keys_fetch http://keyryx:4340/v1/keys)" || return 1
   case "$body" in *'"keys"'*) ;; *) return 1 ;; esac
@@ -3524,11 +3524,13 @@ keys_consumers() { # KEY SINCE
 }
 
 # ---- the sets, the event, the witness ----
+# shellcheck disable=SC2329,SC2317  # invoked indirectly: handed to keys_until
 keys_sets() { # KEY: false until custody publishes each kid of KEYS_NOW
   local set kid
   set="$(keys_fetch "http://keyryx:4340/v1/jwks/$1")" || return 1
   for kid in ${KEYS_NOW//,/ }; do [ "$kid" = - ] || grep -qF "\"$kid\"" <<<"$set" || return 1; done
 }
+# shellcheck disable=SC2329,SC2317  # invoked indirectly: handed to keys_until
 keys_gone() { # KEY KID: false while any set on this box still holds KID
   local set
   set="$(keys_fetch "http://keyryx:4340/v1/jwks/$1")" || return 1
@@ -3540,6 +3542,7 @@ keys_gone() { # KEY KID: false while any set on this box still holds KID
 }
 # Where the event ends in custody's stream, and how far into that stream the witness's newest signed head reaches.
 # The head counts lines of the witness's log, so only the lines under it are read: one after it is not signed yet.
+# shellcheck disable=SC2329,SC2317  # invoked indirectly: handed to keys_until
 keys_covered() { # TYPE FIELD KID: false until that event is there and under the witness's head
   local out
   # shellcheck disable=SC2016  # the container's own shell and awk
