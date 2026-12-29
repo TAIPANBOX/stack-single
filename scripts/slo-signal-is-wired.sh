@@ -189,7 +189,12 @@ out="$(run "$d")"
 [ "$(envval "$d" WARDRYX_SIGNAL_EVENTS)" = /var/lib/stack/events/verdryx.ndjson ] || fail "D1: .env does not hand wardryx the file"
 [ "$(grep -c '^- name: slo-burn-hold$' "$d/policy.yaml" || true)" = 1 ] || fail "D1: policy.yaml does not carry exactly one slo-burn-hold rule"
 rule="$(sed -n '/^# slo-burn-hold: begin/,/^# slo-burn-hold: end/p' "$d/policy.yaml")"
-grep -q 'target: "agent://\*"' <<<"$rule" || fail "D1: the rule does not cover every agent"
+grep -q '^  target: "\*"$' <<<"$rule" || fail "D1: the rule does not cover every agent, one whose id has no agent:// included"
+[ "$(envval "$d" SLO_HOLD_TARGET)" = 'agent://*' ] || fail "D1: .env does not keep every agent as agent://*, the form an earlier release reads after a rollback"
+for every in '*' 'agent://*'; do
+	d2="$(box)"; out="$(run "$d2" SLO_HOLD_TARGET="$every")"
+	grep -q '^  target: "\*"$' "$d2/policy.yaml" || fail "D1: SLO_HOLD_TARGET='$every' is not every agent: $out"
+done
 grep -q '^    name: slo_burn$' <<<"$rule" || fail "D1: the rule reads no slo_burn signal"
 grep -q 'values: \[exhausted, fast_burn\]' <<<"$rule" || fail "D1: the rule does not hold on exhausted and fast_burn"
 grep -q 'min_probability: 1$' <<<"$rule" || fail "D1: the rule names no probability, and wardryx does nothing with a rule that has none"

@@ -383,7 +383,7 @@ for n in sorted(subjects):
         else:
             d = re.escape(imounts[data_vol].rstrip("/"))
             # 1.4.0 (invariant 49): the data volume is re-owned by a recursive chown (`chown -R`), which this accepts.
-            chown = re.search(r"chown\s+(?:-R\s+)?([0-9]+):([0-9]+)\s+" + d + r"(?=[\s&;]|$)", itext)
+            chown = re.search(r"chown\s+(?:-R\s+)?(?:-h\s+)?([0-9]+):([0-9]+)\s+" + d + r"(?=[\s&;]|$)", itext)
             if not chown:
                 note(f"{init_name[0]} does not chown {imounts[data_vol]}, the console's data volume")
             elif uid is not None and (chown.group(1), chown.group(2)) != (uid, gid):
@@ -416,6 +416,15 @@ for _i, _l in enumerate(install.split("\n"), 1):
         exempt_lines.add(_i)
     if re.match(r"^# (identity-mint|costcrew-runner): end$", _l):
         _inside = False
+# So may the list of names a line of .env may set (ENV_SETTINGS, invariant 101): it is read, and starts nothing.
+_inside = False
+for _i, _l in enumerate(install.split("\n"), 1):
+    if _l == 'ENV_SETTINGS="':
+        _inside = True
+    elif _inside and _l == '"':
+        _inside = False
+    elif _inside:
+        exempt_lines.add(_i)
 # The third line is the static allow-list: a door admits a key only by name (invariant 47),
 # and the list holds a name only on a box that holds the key, so a box with no ceiling names nothing.
 # The fourth is the row that says who signs the add-on's image (invariant 44): it starts nothing.

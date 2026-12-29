@@ -3,7 +3,7 @@
 One file per invariant, named by its number: "CLAUDE.md invariant 43", as scripts and comments cite it, is [43.md](43.md).
 `CLAUDE.md` carries the number and the title of each, by area; the rule, its reasons and what holds it are here. The texts
 were moved out of `CLAUDE.md` on 2026-12-28 word for word, so "this file" in a text older than that means `CLAUDE.md`.
-There is no invariant 7.
+There is no invariant 7, and 99 and 100 are kept for changes under way.
 
 To add one:
 

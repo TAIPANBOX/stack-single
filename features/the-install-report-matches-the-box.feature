@@ -62,6 +62,12 @@ Feature: the install reports the box as it is
     # -> gates-have-teeth.sh "bind-is-honoured: the probe is never worked out before .env is read"
     # -> gates-have-teeth.sh "bind-is-honoured: the probe function keeps the first bind it saw"
 
+  Scenario: a bind set to nothing in .env is loopback
+    Given a .env with GATEWAY_BIND= and no value, which compose.yaml publishes on loopback
+    When the installer runs again
+    Then it takes 127.0.0.1 for the bind and goes on
+    # -> gates-have-teeth.sh "bind-is-honoured: an empty bind in .env is no address"
+
   Scenario: the address to probe is worked out in one place
     Given 0.0.0.0 means every address, loopback included, and an IPv6 bind needs brackets in a URL
     When a second copy of that mapping appears, the function maps every bind to loopback, or it cannot be found

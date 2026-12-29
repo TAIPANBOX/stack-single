@@ -51,7 +51,10 @@ grep -qE '^      TRAILRYX_KEYRYX_KID: \$\{TRAILRYX_KEYRYX_KID:-\}$' compose.yaml
 grep -q 'TODO(trailryx#112)' compose.yaml && fail "B. compose.yaml still names TODO(trailryx#112): the pin is wired now"
 
 # ---- C. install.sh, behaviour ----------------------------------------------------------------
+# The helper image is a line of its own at the top of install.sh (CLAUDE.md invariant 44).
 if [ -n "$BLOCK" ] && grep -q '^trailryx_root_kid()' <<<"$BLOCK"; then
+  BLOCK="$(grep '^BUSYBOX_IMAGE=' install.sh)
+$BLOCK"
   scratch="$(mktemp -d)"
   trap 'rm -rf "$scratch"' EXIT
   mkdir -p "$scratch/bin" "$scratch/stack"

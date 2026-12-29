@@ -9,7 +9,7 @@ On by default. Every six hours a routine (`verdryx-slo`) measures each agent's e
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `SLO_SIGNAL` | `1` | `0` removes the routine, wardryx's reading of the file and the rule, together |
-| `SLO_HOLD_TARGET` | `agent://*` | The agents the rule holds: one glob, or a comma-separated list of up to 16 (`agent://acme.example/slo/*,agent://acme.example/lab/hermes-*`), one rule each. `none` measures and records the budget on every decision and holds nobody |
+| `SLO_HOLD_TARGET` | `agent://*` | The agents the rule holds. The default is every agent id, one with no `agent://` included, and the rule's target is then `*`. Or one glob, or a comma-separated list of up to 16 (`agent://acme.example/slo/*,agent://acme.example/lab/hermes-*`), one rule each. `none` measures and records the budget on every decision and holds nobody |
 | `ROUTINE_SLO_INTERVAL` | `21600` | Seconds between two measurements |
 | `ROUTINE_SLO_WINDOW` | `28d` | The window a budget is measured over: hours, days or weeks |
 | `WARDRYX_SIGNAL_EVENTS_MAX_AGE` | `48h` | How long an event keeps holding after its time. Keep it at least twice the interval |
@@ -48,7 +48,7 @@ A grant asks for an agent token, so a holder of a static key cannot borrow a gra
 | Rule | What it is for |
 | --- | --- |
 | `tool-hold` | The floor: `target: "*"`, `when_no_grant: hold`. It lives in the file, and `PUT` refuses it, so a key cannot take it away |
-| `grant-drills` | Every tool for `agent://mockryx.local/*`, the fire drills. Their own deny rules still apply |
+| `grant-drills` | Every tool for `agent://mockryx.local/*`, the fire drills, under a static key: that name in an agent token, or with no identity behind it, is denied. Their own deny rules still apply |
 | `grant-install-check` | `ask` for `agent://local.invalid/install-check`, the installer's own check, under the broker's static key |
 | `grant-operator-web` | `fetch_url` and `browse` for `agent://<trust domain>/agents/operator`. Written when the run names `WITH_EGRESS` or `WITH_BROWSER`, or a scopyx of this box runs; a box that starts egress by hand after the install gets it on its next run, or with `agent-allow` |
 

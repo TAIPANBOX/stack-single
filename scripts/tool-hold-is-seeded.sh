@@ -148,6 +148,7 @@ compose_image() { printf '%s' "${STUB_IMAGE:-}"; }
 cosign_install() { printf 'order cosign\n' >>"$LOG"; }
 image_verify() { printf 'order verify\n' >>"$LOG"; [ -z "${STUB_VERIFY_FAILS:-}" ] || die "no signature"; }
 SH
+	grep '^BUSYBOX_IMAGE=' install.sh   # the image http_request runs, set above the blocks lifted here
 	printf '%s\n%s\n%s\n%s\n%s\n' "$HTTP" "$JOURNAL" "$RISK" "$SLO" "$BLOCK"
 } >"$scratch/lib.sh"
 
@@ -235,6 +236,8 @@ if floor is None or floor.get("when_no_grant") != "hold":
     bad.append("B1: the floor does not say when_no_grant: hold")
 if by.get("grant-drills", {}).get("target") != "agent://mockryx.local/*" or by.get("grant-drills", {}).get("grant_tool") != '["*"]':
     bad.append("B1: grant-drills is not every tool for agent://mockryx.local/*, and the fire drills would be held")
+if by.get("grant-drills", {}).get("require_identity_source") != "[client-key]":
+    bad.append("B1: grant-drills does not name client-key, the one source the drills come with, so a caller no door identified is granted every tool under a drill's name")
 ic = by.get("grant-install-check", {})
 if ic.get("target") != "agent://local.invalid/install-check" or ic.get("grant_tool") != "[ask]":
     bad.append("B1: grant-install-check is not `ask` for the installer's own id, and its check would be held")
@@ -551,9 +554,10 @@ printf '%s\n' "\$*" >>"$scratch/argv.log"
 exec "$REAL_DOCKER" "\$@"
 SHIM
 chmod +x "$scratch/shim/docker"
+BUSYBOX="$(sed -n 's/^BUSYBOX_IMAGE=//p' install.sh)"
 docker network create --internal "${live}_core" >/dev/null
 docker volume create "${live}_events" >/dev/null
-docker run --rm -v "${live}_events:/v" busybox:1.36 chown 20001:10001 /v >/dev/null
+docker run --rm -v "${live}_events:/v" "$BUSYBOX" chown 20001:10001 /v >/dev/null
 
 e="$scratch/e"
 mkdir -p "$e/state"
@@ -622,6 +626,9 @@ want "a model call of that agent" allow agent://acme.example/stranger "" agent-t
 want "an egress question of that agent" allow agent://acme.example/stranger web ""
 want "an id with no scheme" hold stranger ask client-key
 want "the fire drill's tool" allow agent://mockryx.local/scenario lookup_order_status client-key
+want "a drill's name with no source" deny agent://mockryx.local/scenario lookup_order_status none
+want "a drill's name under an agent token" deny agent://mockryx.local/scenario lookup_order_status agent-token
+want "a drill's model call" allow agent://mockryx.local/scenario "" client-key
 want "the drill's denied tool" deny agent://mockryx.local/ci shell_exec client-key
 want "the installer's check through the broker's static key" allow agent://local.invalid/install-check ask client-key
 want "another tool of the installer's id" hold agent://local.invalid/install-check fetch_url client-key
@@ -659,7 +666,7 @@ want "a second grant keeps the first" allow "$AG" browse agent-token
 want "a second grant adds its tool" allow "$AG" fetch_url agent-token
 settle
 [ "$started" = "$(docker inspect --format '{{.State.StartedAt}}' "$live-wardryx-1")" ] || fail "E: the grant needed a restart"
-events="$(docker run --rm -v "${live}_events:/e:ro" busybox:1.36 cat /e/wardryx.ndjson)"
+events="$(docker run --rm -v "${live}_events:/e:ro" "$BUSYBOX" cat /e/wardryx.ndjson)"
 grep -q '"policy_updated"' <<<"$events" || fail "E: agent-allow left no policy_updated on the record"
 listed="$(lib "tool_hold_status; tool_hold_print_grants")"
 grep -qE '^ +tool hold: on, grants: [0-9]+ in policy.yaml, 1 through agent-allow$' <<<"$listed" || fail "E: status does not say the floor is on and how many grants: $listed"
@@ -669,7 +676,7 @@ grep -q 'grant-drills' <<<"$listed" || fail "E: agent-list does not show the gra
 [ "$(lib 'printf "%s\n" "$(tool_hold_loaded)"' | sed -n 1p)" = on ] || fail "E: wardryx's own start record does not say the floor is on"
 # A start record 2.6.0 left on the bus names an older start, so it must not decide: one with no floor,
 # planted after the real start, leaves the answer on.
-docker run --rm -v "${live}_events:/e" busybox:1.36 sh -c 'printf "%s\n" "{\"type\":\"policy_loaded\",\"source\":\"wardryx\",\"data\":{\"no_grant_floors\":[]}}" >>/e/wardryx.ndjson'
+docker run --rm -v "${live}_events:/e" "$BUSYBOX" sh -c 'printf "%s\n" "{\"type\":\"policy_loaded\",\"source\":\"wardryx\",\"data\":{\"no_grant_floors\":[]}}" >>/e/wardryx.ndjson'
 [ "$(lib 'printf "%s\n" "$(tool_hold_loaded)"' | sed -n 1p)" = on ] || fail "E: a start record left on the bus by an older wardryx decides what the running one loaded"
 
 # The stop against the real replay: the agent with a stored grant is off the list, the stranger is on it.

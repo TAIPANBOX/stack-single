@@ -46,6 +46,7 @@
 # true), or install.sh has no `# gateway-probe:` block or no `# gen:` block to
 # run the slice with: each is reported and fails.
 set -uo pipefail
+umask 022   # a .env its group can write is refused (CLAUDE.md invariant 101)
 cd "$(dirname "$0")/.." || exit 1
 
 start=$(grep -n 'add_env_default VOUCHRYX_REVOKE_KEYS' install.sh | head -1 | cut -d: -f1)
@@ -63,6 +64,8 @@ sed -n "${start},$((end - 1))p" install.sh >"$work/slice.sh"
 # What the top of install.sh does with GATEWAY_BIND, lifted so the slice runs with
 # the same function the real run has (the slice calls it after `. ./.env`).
 sed -n '/^# gateway-probe: begin$/,/^# gateway-probe: end$/p' install.sh >"$work/probe.sh"
+# And what reads .env as text before the slice sources it (CLAUDE.md invariant 101).
+sed -n '/^# env-judge: begin$/,/^# env-judge: end$/p' install.sh >>"$work/probe.sh"
 if ! grep -q '^gateway_probe_resolve()' "$work/probe.sh"; then
   echo "FAIL: install.sh has no '# gateway-probe: begin' .. 'end' block defining"
   echo "      gateway_probe_resolve, so the slice cannot be run as the real script runs it"
@@ -156,7 +159,7 @@ image_verify() { [ -z "${STUB_VERIFY_FAILS:-}" ] || die "no signature"; }
 # unbounded tr never exits on macOS when SIGPIPE is ignored, as under git's
 # pre-push hook).
 . "$3"
-sq_() { printf "'%s'" "$(printf '%s' "${1:-}" | sed "s/'/'\\\\''/g")"; }
+sq_() { printf "'%s'" "${1:-}"; }
 add_env_default() {
   grep -q "^${1}=" .env 2>/dev/null && return 0
   printf '%s=%s\n' "$1" "$2" >>.env
@@ -188,7 +191,7 @@ EOF
 sandbox="$work/box"
 mkdir -p "$sandbox"
 cd "$sandbox" || exit 1
-: >.env
+printf 'WG_ENDPOINT_HOST=192.0.2.1\n' >.env
 
 run_once() {
   PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh" "$work/vx.sh" "$work/images.sh"
@@ -245,7 +248,7 @@ fi
 sandbox3="$work/box3"
 mkdir -p "$sandbox3"
 cd "$sandbox3" || exit 1
-printf 'GATEWAY_BIND=192.168.1.10\n' >.env
+printf 'GATEWAY_BIND=192.168.1.10\nWG_ENDPOINT_HOST=192.0.2.1\n' >.env
 if ! env -u GATEWAY_BIND NO_PRESOURCE=1 PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh" "$work/vx.sh" "$work/images.sh" >"$work/run3.log" 2>&1; then
   echo "FAIL: the delegation slice did not complete on a box whose .env names its bind:"
   sed 's/^/      /' "$work/run3.log"
@@ -269,7 +272,7 @@ refused() { # N, WHAT, the refusal's words, env assignments
   shift 3
   mkdir -p "$work/box$n"
   cd "$work/box$n" || exit 1
-  : >.env
+  printf 'WG_ENDPOINT_HOST=192.0.2.1\n' >.env
   if (export "$@"; run_once) >"$work/run$n.log" 2>&1; then
     echo "FAIL: the delegation slice went on after $what"
     problems=$((problems + 1))

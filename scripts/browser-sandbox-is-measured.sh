@@ -44,6 +44,9 @@ if ! grep -q '^browser_apparmor_apply()' <<<"$block"; then
 	echo "FAIL: install.sh has no browser_apparmor_apply between its '# browser-apparmor:' lines, so the pick measured NOTHING."
 	exit 1
 fi
+# The helper image is a line of its own at the top of install.sh (CLAUDE.md invariant 44).
+block="$(grep '^BUSYBOX_IMAGE=' install.sh)
+$block"
 if ! grep -q '^browser_apparmor_apply$' install.sh; then
 	echo "FAIL: install.sh never calls browser_apparmor_apply, so no box gets the line."
 	exit 1

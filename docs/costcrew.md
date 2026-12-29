@@ -49,7 +49,7 @@ long as that command runs. The first start also fills the console with a
 generated estate so there is something to look at; it is not a bill of yours,
 and the first export that holds a real call replaces it (below).
 It answers `/healthz` with 200 and no redirect; from the compose network that
-is `docker run --rm --network agent-stack_core busybox:1.36 wget -q -O - http://costcrew:8321/healthz`.
+is `docker run --rm --network agent-stack_core busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662 wget -q -O - http://costcrew:8321/healthz`.
 
 **What it does here.** Its events go to the shared bus as `costcrew.ndjson`, so
 the notifier can mail about them and the chain verifier checks them. It runs as

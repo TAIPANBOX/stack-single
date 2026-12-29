@@ -129,6 +129,7 @@ Feature: a typed risk signal can hold a tool call, and only when the operator as
     # -> gates-have-teeth.sh "typed-risk-signal: the seeded hold drops a high-risk class"
     # -> gates-have-teeth.sh "typed-risk-signal: the seeded hold's threshold is lowered"
     # -> gates-have-teeth.sh "typed-risk-signal: the seeded hold narrows its target"
+    # -> gates-have-teeth.sh "typed-risk-signal: the hardened example passes an id with no scheme"
 
   Scenario: the block that carries the seeded hold is not lost
     Given install.sh has the managed block between its markers

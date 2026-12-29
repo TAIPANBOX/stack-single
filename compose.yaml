@@ -102,35 +102,51 @@ services:
         # it; before 1.4.0 the mode was 0750 and costcrew got "permission denied" on open. Nobody but this
         # script creates a file here, because nothing has the write bit.
         chown 0:10001 /vol/events; chmod 0751 /vol/events
+        # A plane could write this directory before 1.4.0, and a link it left at a stream's name would send
+        # the chown and chmod below to another volume. Nothing here is ever a link, so one is removed.
+        find /vol/events -maxdepth 1 -type l -print -exec rm -f {} +
         # 1.4.0 (CLAUDE.md invariant 49, D7 and D8): a re-own is RECURSIVE and runs on every up. The gateway
         # (20010) keeps its retained-reservation journal here, and an earlier release left that file to uid
         # 10001, so a top-level chown did not reach it and the gateway stopped. The same holds for every
         # volume below; volumes/gateways a service writes are re-owned by the gate volumes-are-reowned.sh.
-        chown -R 20010:10001 /vol/traces; chmod 0775 /vol/traces
-        chown -R 20013:10001 /vol/cloud; chmod 0775 /vol/cloud
+        # Root works here in trees another uid writes, so it follows no link (invariant 49): -h on every
+        # recursive chown, and a folder BELOW such a mount is entered before it is opened. The gateway owns
+        # /vol/traces and could leave a link where a folder goes; one is removed, and if one is back when the
+        # mode is set, the folder entered is not the one named and this stops.
+        chown -R -h 20010:10001 /vol/traces; chmod 0775 /vol/traces
+        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud
         # The OpenAI door (tokenfuse-gateway-openai, profile openai-door, opt-in)
         # keeps its traces and its retained-reservation journal in a directory of
         # its own: two gateway processes in one TOKENFUSE_DATA_DIR would be two
         # writers of one journal. Made on every box, like the stream files below,
         # so turning the door on later needs nothing here. CLAUDE.md invariant 32.
+        for d in traces/gateway-openai traces/gateway-bedrock focus/gateway focus/gateway-openai focus/gateway-bedrock; do
+          if [ ! -L "/vol/$$d" ] && [ -e "/vol/$$d" ] && [ ! -d "/vol/$$d" ]; then
+            echo "/vol/$$d is a file where a folder goes, so nothing was started. Look at it, move it out of the volume agent-stack_$${d%%/*} (docker volume inspect names its place on this machine) and run this again" >&2; exit 1
+          fi
+        done
+        if [ -L /vol/traces/gateway-openai ]; then rm -f /vol/traces/gateway-openai; fi
         mkdir -p /vol/traces/gateway-openai
-        chown -R 20011:10001 /vol/traces/gateway-openai; chmod 0775 /vol/traces/gateway-openai
+        chown -R -h 20011:10001 /vol/traces/gateway-openai
+        ( cd /vol/traces/gateway-openai && pwd -P | grep -x '.*/traces/gateway-openai' >/dev/null && chmod 0775 . ) || { echo "/vol/traces/gateway-openai is not the folder made there; nothing was opened" >&2; exit 1; }
         # The same door forwarding to Amazon Bedrock (BEDROCK_DOOR=1, CLAUDE.md invariant 90)
         # writes here instead, so Bedrock calls are never in the OpenAI trace and the FinOps
         # console reads them as Bedrock spend.
+        if [ -L /vol/traces/gateway-bedrock ]; then rm -f /vol/traces/gateway-bedrock; fi
         mkdir -p /vol/traces/gateway-bedrock
-        chown -R 20011:10001 /vol/traces/gateway-bedrock; chmod 0775 /vol/traces/gateway-bedrock
+        chown -R -h 20011:10001 /vol/traces/gateway-bedrock
+        ( cd /vol/traces/gateway-bedrock && pwd -P | grep -x '.*/traces/gateway-bedrock' >/dev/null && chmod 0775 . ) || { echo "/vol/traces/gateway-bedrock is not the folder made there; nothing was opened" >&2; exit 1; }
         # The notifier runs 65532:10001 like the Go planes, and writes exactly
         # one file here. Same trap as the others: a fresh named volume is
         # root:root 0755, and without this line the process starts, reads the
         # log, decides correctly and then cannot save what it decided, so
         # every restart re-sends what it already sent.
-        chown -R 65532:10001 /vol/heraldyx; chmod 0775 /vol/heraldyx
+        chown -R -h 65532:10001 /vol/heraldyx; chmod 0775 /vol/heraldyx
         # The record plane runs 10001:10001 and is the only writer here.
         # Same trap as the others: a fresh named volume is root:root 0755,
         # so without this the seal starts, reads the bus, and cannot write
         # what it read.
-        chown -R 10001:10001 /vol/records; chmod 0775 /vol/records
+        chown -R -h 10001:10001 /vol/records; chmod 0775 /vol/records
         # scopyx (profile egress) runs 65532:65532 and keeps its own journal
         # here. Until 2026-09-13 neither this volume nor `records` above was
         # mounted into this container, so the two chowns landed on this
@@ -138,12 +154,12 @@ services:
         # (scopyx) or sealed nothing with a running container (record-seal)
         # on every fresh box. `bus-has-a-writer.sh` now requires every
         # volume a non-root service writes to be mounted AND owned here.
-        chown -R 65532:65532 /vol/scopyx; chmod 0775 /vol/scopyx
+        chown -R -h 65532:65532 /vol/scopyx; chmod 0775 /vol/scopyx
         # typryx (profile typed) runs 65532:65532 and keeps its own journal and
         # ledger here, the same reasoning as scopyx above: a fresh named volume
         # is root:root 0755, so without this chown the plane crash-loops on
         # "permission denied" the moment it is started.
-        chown -R 20005:10001 /vol/typryx; chmod 0775 /vol/typryx
+        chown -R -h 20005:10001 /vol/typryx; chmod 0775 /vol/typryx
         # vouchryx (profile delegation) runs 65532:10001, the same pair every
         # other Go plane's bus writer uses, and keeps its own revocation store
         # here (VOUCHRYX_REVOCATIONS_PATH), deliberately not the shared events
@@ -152,20 +168,25 @@ services:
         # Same trap as every other named volume in this loop: root:root 0755
         # by default, and without this chown the plane refuses to start rather
         # than run with a revocation list nobody can prove survived a restart.
-        chown -R 20002:10001 /vol/vouchryx; chmod 0775 /vol/vouchryx
+        chown -R -h 20002:10001 /vol/vouchryx; chmod 0775 /vol/vouchryx
         # The peer site's signed revocation list (profile peer-sync, invariant 94): the keyless carrier
         # writes it, vouchryx reads it, so the process that holds the signing key needs no route out.
         # Its own volume, written by one uid (20003) and read only in vouchryx.
-        chown -R 20003:10001 /vol/peerrev; chmod 0755 /vol/peerrev
+        chown -R -h 20003:10001 /vol/peerrev; chmod 0755 /vol/peerrev
         # focus-export runs 10001:10001 and writes the FOCUS CSVs here; found by
         # the gate the day it was written, same trap. One folder per gateway door
         # (CLAUDE.md invariant 80): the FinOps console reads each as its own
         # door and refuses one folder named as both. The console runs as 10003,
         # outside the bus group, so it reads them through the "other" bits:
         # 0755 folders, and focus-export writes 0644 files under its umask.
+        if [ -L /vol/focus/gateway ]; then rm -f /vol/focus/gateway; fi
+        if [ -L /vol/focus/gateway-openai ]; then rm -f /vol/focus/gateway-openai; fi
+        if [ -L /vol/focus/gateway-bedrock ]; then rm -f /vol/focus/gateway-bedrock; fi
         mkdir -p /vol/focus/gateway /vol/focus/gateway-openai /vol/focus/gateway-bedrock
-        chown -R 10001:10001 /vol/focus; chmod 0775 /vol/focus
-        chmod 0755 /vol/focus/gateway /vol/focus/gateway-openai /vol/focus/gateway-bedrock
+        chown -R -h 10001:10001 /vol/focus; chmod 0775 /vol/focus
+        ( cd /vol/focus/gateway && pwd -P | grep -x '.*/focus/gateway' >/dev/null && chmod 0755 . ) || { echo "/vol/focus/gateway is not the folder made there; nothing was opened" >&2; exit 1; }
+        ( cd /vol/focus/gateway-openai && pwd -P | grep -x '.*/focus/gateway-openai' >/dev/null && chmod 0755 . ) || { echo "/vol/focus/gateway-openai is not the folder made there; nothing was opened" >&2; exit 1; }
+        ( cd /vol/focus/gateway-bedrock && pwd -P | grep -x '.*/focus/gateway-bedrock' >/dev/null && chmod 0755 . ) || { echo "/vol/focus/gateway-bedrock is not the folder made there; nothing was opened" >&2; exit 1; }
         # idryx is told to load the gateway's log at startup and exits if the
         # file is absent, which on a box that has served no traffic yet it
         # always is. An empty file is a valid empty log, and pre-creating it is
@@ -242,7 +263,7 @@ services:
         chown 20101:10001 /vol/events/keyryx-custody.ndjson; chmod 0640 /vol/events/keyryx-custody.ndjson
         # wardryx's policy archive is a directory in the bus (WARDRYX_POLICY_ARCHIVE),
         # made here so that wardryx, which cannot create in the bus, owns it.
-        mkdir -p /vol/events/wardryx-policy-archive; chown -R 20001:10001 /vol/events/wardryx-policy-archive; chmod 0750 /vol/events/wardryx-policy-archive
+        mkdir -p /vol/events/wardryx-policy-archive; chown -R -h 20001:10001 /vol/events/wardryx-policy-archive; chmod 0750 /vol/events/wardryx-policy-archive
         # The console's proofs replay decisions against this archive (CLAUDE.md invariant 56), so the
         # console, which runs in the bus group, has to be able to READ it. From v2.5.1 wardryx writes
         # a new version 0640, its directory 0750, and gives a file the group wardryx runs in (10001
@@ -251,13 +272,13 @@ services:
         # group write bit: the console reads it and cannot change it.
         find /vol/events/wardryx-policy-archive -type f -exec chmod 0640 {} +
         # Keyryx's two state directories, each owned by the one process that uses it.
-        chown -R 20101 /vol/keyryx; chmod 0700 /vol/keyryx
-        chown -R 20100 /vol/keyryxw; chmod 0700 /vol/keyryxw
+        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx
+        chown -R -h 20100 /vol/keyryxw; chmod 0700 /vol/keyryxw
         # The witness's attestations (CLAUDE.md invariant 62), on a volume of their own, the shape
         # of keyryxalerts below: the record seal mounts this one read only, so nothing of the
         # witness's own state, its key included, is ever in the seal's reach. keyryx 0.1.2 and
         # later write them 0640 in 0750 directories, and the group here is the seal's.
-        chown -R 20100:10001 /vol/keyryxattest; chmod 0750 /vol/keyryxattest
+        chown -R -h 20100:10001 /vol/keyryxattest; chmod 0750 /vol/keyryxattest
         # The witness's findings (CLAUDE.md invariant 54). Not on the bus: the
         # witness reads the bus and never writes it, so a compromised witness
         # cannot add a line to the record it checks. Its one stream lives on a
@@ -278,6 +299,7 @@ services:
         # One checkpoint file per producer stream (agent-passport SPEC 6.5.1), each
         # written by its producer alone. Empty until a producer signs one.
         chown 0:10001 /vol/checkpoints; chmod 0750 /vol/checkpoints
+        find /vol/checkpoints -maxdepth 1 -type l -print -exec rm -f {} +
         [ -e /vol/checkpoints/tokenfuse.ndjson.ckpt.ndjson ] || : > /vol/checkpoints/tokenfuse.ndjson.ckpt.ndjson
         chown 20010:10001 /vol/checkpoints/tokenfuse.ndjson.ckpt.ndjson; chmod 0640 /vol/checkpoints/tokenfuse.ndjson.ckpt.ndjson
         [ -e /vol/checkpoints/tokenfuse-cloud.ndjson.ckpt.ndjson ] || : > /vol/checkpoints/tokenfuse-cloud.ndjson.ckpt.ndjson
@@ -307,13 +329,13 @@ services:
         # this.
         [ -e /vol/events/agent-conform.ndjson ] || : > /vol/events/agent-conform.ndjson
         chown 10002:10001 /vol/events/agent-conform.ndjson; chmod 0640 /vol/events/agent-conform.ndjson
-        chown -R 10002:10002 /vol/conform; chmod 0775 /vol/conform
+        chown -R -h 10002:10002 /vol/conform; chmod 0775 /vol/conform
         # The console's own state (its operator record, enrolled passkeys, console.sqlite). It took its
         # owner from the console image on first use, 10001 with group 999 on the directory; it is re-owned
         # on every up like every volume a non-root service writes (invariant 49), to the user compose.yaml
         # pins for the console. On a live box (2026-11-12) everything in it was 10001:10001 already, but
         # the directory's group. The mode stays the image's.
-        chown -R 10001:10001 /vol/consolestate
+        chown -R -h 10001:10001 /vol/consolestate
         echo "volumes ready"
     volumes:
       - events:/vol/events
@@ -2716,7 +2738,7 @@ services:
       - -euc
       - |
         mkdir -p /vol/costcrew
-        chown -R 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew
+        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew
         [ -e /vol/events/costcrew.ndjson ] || : > /vol/events/costcrew.ndjson
         chown 10003:10001 /vol/events/costcrew.ndjson; chmod 0640 /vol/events/costcrew.ndjson
         echo "costcrew volumes ready"

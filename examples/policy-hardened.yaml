@@ -5,9 +5,11 @@
 # deny_tool is an exact, case-insensitive tool-name match, checked before any
 # risk signal, so a missing or failed AI signal cannot turn this refusal into
 # an allow. exec is a root shell on the router when its grant is broad, which
-# is why it is denied here for every agent. Narrow the target to your own
+# is why it is denied here for every agent. The target is "*" and not agent://*,
+# because wardryx takes an id of any shape and agent://* passes one with no
+# scheme by. Narrow the target to your own
 # agent identities once you know them.
 - name: hardened-deny-exec
-  target: agent://*
+  target: "*"
   deny_tool:
     - exec

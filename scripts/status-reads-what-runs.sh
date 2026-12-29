@@ -39,6 +39,7 @@
 # (teeth cases: scripts/gates-have-teeth.sh, "status-reads-what-runs: ...";
 #  scenarios: features/status-reads-what-runs.feature)
 set -euo pipefail
+umask 022   # a .env its group can write is refused (CLAUDE.md invariant 101)
 cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 
@@ -1102,7 +1103,7 @@ tool_hold_status() { :; }
 . "$SANDBOX/main-lifted.sh"
 status_main
 HARNESS
-printf '%s\n' "$MAIN" >"$SANDBOX/main-lifted.sh"
+{ sed -n '/^# env-judge: begin$/,/^# env-judge: end$/p' install.sh; printf '%s\n' "$MAIN"; } >"$SANDBOX/main-lifted.sh"
 rm -rf "$FIX" "$BOX"
 mkdir -p "$FIX" "$BOX"
 printf "GATEWAY_CLIENT_KEYS='secret:key'\n" >"$BOX/.env"
@@ -1124,6 +1125,18 @@ got="$(main_code 0 1)"
 sees '^1 check\(s\) could not measure$' "a run that could not measure does not end by saying so"
 got="$(main_code 2 1)"
 [ "$got" = 1 ] || report "a failed check beside a could-not-measure ended $got, not 1: what was found outranks what was not"
+
+# A .env that would run something: status reads it as text first, says where and runs nothing of it (invariant 101).
+cases=$((cases + 1))
+cp "$BOX/.env" "$FIX/env.good"
+printf 'WG_ENDPOINT_HOST="$(touch %s/ran)"\n' "$BOX" >>"$BOX/.env"
+cp "$BOX/.env" "$FIX/env.bad"
+got="$(main_code 0 0)"
+[ "$got" = 2 ] || report "with a .env that runs a command status ended $got, not 2"
+sees 'line 2 \(WG_ENDPOINT_HOST\)' "status does not say which line of .env it would not read"
+[ ! -e "$BOX/ran" ] || report "status ran a command that was in .env"
+cmp -s "$BOX/.env" "$FIX/env.bad" || report "status changed .env"
+cp "$FIX/env.good" "$BOX/.env"
 
 # Docker that does not answer, and a .env this user cannot read: stopped before any check.
 cases=$((cases + 1))

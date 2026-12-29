@@ -23,6 +23,14 @@
 #      is not a comment carries a digest, and the digest is the one compose.yaml
 #      runs for that same repository and tag. Two pins for one image that differ
 #      is a box that starts one build and checks another.
+#   C. WHAT THE INSTALLER RUNS. Every `docker run` in install.sh names its image
+#      as a variable or by digest, never by tag: these calls run as root, some
+#      with a volume of the box mounted and some with a credential on their
+#      stdin. The one helper image is named once, as BUSYBOX_IMAGE, and is the
+#      busybox compose.yaml runs.
+#   D. WHAT THE REPOSITORY RUNS OR TELLS SOMEONE TO RUN. No script, workflow or
+#      page under docs/ (dated evidence and release notes aside) names busybox by
+#      tag alone, and a digest written there is compose.yaml's.
 #
 # WHAT IT DOES NOT CHECK
 #
@@ -39,6 +47,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 python3 - <<'PY'
 import re
+import subprocess
 import sys
 
 problems = []
@@ -100,6 +109,88 @@ for n, line in enumerate(install, 1):
         elif want != ref.split("@", 1)[1]:
             problems.append(f"install.sh:{n}: {name_tag} is pinned to a digest compose.yaml does not run")
 
+# ---- C. every `docker run` in install.sh ------------------------------------------
+TAKES = {"-v", "-e", "-w", "-u", "-p", "-l", "--volume", "--env", "--network", "--name", "--user", "--group-add",
+         "--entrypoint", "--security-opt", "--label", "--mount", "--cap-add", "--cap-drop", "--tmpfs", "--memory",
+         "--pids-limit", "--workdir", "--network-alias", "--env-file", "--pull"}
+
+
+def words(text):
+    """Shell words of text, quotes kept off, a quoted part never split."""
+    out, cur, q, i = [], None, "", 0
+    while i < len(text):
+        c = text[i]
+        if q:
+            if c == q:
+                q = ""
+            elif c == "\\" and q == '"':
+                cur += text[i + 1:i + 2]
+                i += 1
+            else:
+                cur += c
+        elif c in "\"'":
+            q, cur = c, cur or ""
+        elif c in " \t\n":
+            if cur is not None:
+                out.append(cur)
+            cur = None
+        elif c == "\\" and text[i + 1:i + 2] == "\n":
+            i += 1
+        else:
+            cur = (cur or "") + c
+        i += 1
+    if cur is not None:
+        out.append(cur)
+    return out
+
+
+body = "\n".join("" if l.lstrip().startswith("#") else l for l in install)
+runs = 0
+for m in re.finditer(r"docker run (?=-)", body):
+    n = body.count("\n", 0, m.start()) + 1
+    if re.search(r"Check: $", body[:m.start()]):
+        continue  # a command printed for a person, with a placeholder for the image
+    # Inside a check's own double quotes the variable stands between escaped ones.
+    rest = words(re.sub(r'\\"(\\\$\{?\w+\}?)\\"', r"\1", body[m.end():m.end() + 1500]))
+    k = 0
+    while k < len(rest) and (rest[k].startswith("-") or rest[k] == "${groups[@]}"):
+        k += 2 if rest[k] in TAKES else 1
+    image = rest[k] if k < len(rest) else ""
+    runs += 1
+    if not (re.match(r"^\\?\$\{?[A-Za-z0-9_]+\}?$", image) or DIGEST.match(image)):
+        problems.append(f"install.sh:{n}: docker run names its image as {image or 'nothing'}, not by digest")
+if runs < 10:
+    problems.append(f"install.sh: only {runs} docker run(s) were read, so what the installer runs was not measured")
+
+busy = {ref for _, ref in images if ref.startswith("busybox:")}
+named = [l.split("=", 1)[1].strip("\"'") for l in install if l.startswith("BUSYBOX_IMAGE=")]
+if len(busy) != 1:
+    problems.append(f"compose.yaml names {len(busy)} busybox images, and the helper image is one")
+if len(named) != 1:
+    problems.append(f"install.sh sets BUSYBOX_IMAGE {len(named)} time(s), and the helper image is named in one place")
+elif named[0] not in busy:
+    problems.append(f"install.sh: BUSYBOX_IMAGE is {named[0]}, which compose.yaml does not run")
+
+# ---- D. the rest of the repository ------------------------------------------------
+read = 0
+for path in subprocess.run(["git", "ls-files", "-z", "scripts", ".github", "docs", "README.md", "install.sh"],
+                           capture_output=True, text=True, check=True).stdout.split("\0"):
+    if not path or path.startswith(("docs/evidence/", "docs/releases/")):
+        continue
+    if path in ("scripts/gates-have-teeth.sh", "scripts/images-are-digest-pinned.sh"):
+        continue  # the first plants faults, the second is this text
+    read += 1
+    for n, line in enumerate(open(path, errors="replace"), 1):
+        if path.startswith("scripts/") and "docker run" not in line:
+            continue  # a stub's answer, not an image this repository runs
+        for ref in re.findall(r"\bbusybox:[A-Za-z0-9._-]+(?:@sha256:[0-9a-f]+)?", line):
+            if "@sha256:" not in ref:
+                problems.append(f"{path}:{n}: busybox is named by tag only")
+            elif re.fullmatch(r".*@sha256:[0-9a-f]{64}", ref) and ref not in busy:
+                problems.append(f"{path}:{n}: busybox is pinned to a digest compose.yaml does not run")
+if read < 20:
+    problems.append(f"only {read} file(s) of the repository were read, so what they run was not measured")
+
 if problems:
     for p in problems:
         print("FAIL: " + p)
@@ -108,5 +199,6 @@ if problems:
     sys.exit(1)
 
 print(f"OK: all {len(images)} image reference(s) in compose.yaml are pinned by digest, and the "
-      f"{literals} ghcr.io/taipanbox reference(s) install.sh names match the digest compose runs.")
+      f"{literals} ghcr.io/taipanbox reference(s) install.sh names match the digest compose runs; its {runs} docker run(s) "
+      f"name no image by tag, and nothing in {read} files names busybox but by that digest.")
 PY

@@ -69,8 +69,10 @@ jobs:
         run: ./scripts/delegation-dirs-are-split.sh
       - name: Felyx reaches its model through the gateway
         run: ./scripts/felyx-through-the-gateway.sh
-      - name: .env sources cleanly, and an old one is repaired first
+      - name: .env sources cleanly, an old one is repaired, and each is judged before it is sourced (invariant 101)
         run: ./scripts/env-sources-cleanly.sh
+      - name: root writes to no temporary name another user could have made first (invariant 101)
+        run: ./scripts/root-temp-files-are-private.sh
       - name: the delegation plane's keys are reused on a re-run
         run: ./scripts/delegation-key-reused-on-rerun.sh
       - name: typed answers go where the operator chose, and a key is only a file

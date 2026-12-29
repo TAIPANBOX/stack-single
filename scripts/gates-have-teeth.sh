@@ -260,7 +260,7 @@ run_case() {
 # both gateways (the OpenAI door, CLAUDE.md invariant 32, runs the same image and
 # command). door: the first occurrence inside the OpenAI door's own block, for a
 # fault on the door alone where the gateway carries the same line.
-py() { printf 'def edit(p, a, b):\n    s = open(p).read()\n    assert a in s, "pattern not found in " + p\n    open(p, "w").write(s.replace(a, b, 1))\ndef edit_all(p, a, b):\n    s = open(p).read()\n    assert a in s, "pattern not found in " + p\n    open(p, "w").write(s.replace(a, b))\ndef door(a, b):\n    s = open("compose.yaml").read()\n    i = s.index("  tokenfuse-gateway-openai:\\n")\n    assert a in s[i:], "pattern not found in the OpenAI door"\n    open("compose.yaml", "w").write(s[:i] + s[i:].replace(a, b, 1))\n%s\n' "$1"; }
+py() { printf 'def edit(p, a, b):\n    s = open(p).read()\n    assert a in s, "pattern not found in " + p\n    open(p, "w").write(s.replace(a, b, 1))\ndef within(p, f, a, b):\n    s = open(p).read()\n    i = s.index("\\n" + f + "() {")\n    j = s.index("\\n}\\n", i)\n    assert s[i:j].count(a) == 1, "not once in " + f\n    open(p, "w").write(s[:i] + s[i:j].replace(a, b) + s[j:])\ndef edit_all(p, a, b):\n    s = open(p).read()\n    assert a in s, "pattern not found in " + p\n    open(p, "w").write(s.replace(a, b))\ndef door(a, b):\n    s = open("compose.yaml").read()\n    i = s.index("  tokenfuse-gateway-openai:\\n")\n    assert a in s[i:], "pattern not found in the OpenAI door"\n    open("compose.yaml", "w").write(s[:i] + s[i:].replace(a, b, 1))\n%s\n' "$1"; }
 
 echo "=== faults each gate must catch ==="
 
@@ -441,9 +441,13 @@ run_case "tool-hold-is-seeded: the install-check seed is gone" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "    \x27  target: agent://local.invalid/install-check\x27 \\\n", "    \x27  target: agent://local.invalid/other\x27 \\\n")')" \
 	"its check would be held"
+run_case "tool-hold-is-seeded: the drills' grant takes any identity source" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\x27  grant_tool: [\"*\"]\x27 \\\n    \x27  require_identity_source: [client-key]\x27 \\\n", "\x27  grant_tool: [\"*\"]\x27 \\\n")')" \
+	"grant-drills does not name client-key"
 run_case "tool-hold-is-seeded: the install-check seed asks for an agent token" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "\x27  require_identity_source: [client-key]\x27", "\x27  require_identity_source: [agent-token]\x27")')" \
+	"$(py 'edit("install.sh", "\x27  grant_tool: [ask]\x27 \\\n    \x27  require_identity_source: [client-key]\x27", "\x27  grant_tool: [ask]\x27 \\\n    \x27  require_identity_source: [agent-token]\x27")')" \
 	"the installer's check through the broker's static key"
 run_case "tool-hold-is-seeded: the web grant denies scopyx's question" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -684,7 +688,7 @@ run_case "bus-has-a-writer: a written volume is not mounted by init-volumes" fai
 # Mounted but given to the wrong owner: the same symptom with a subtler cause.
 run_case "bus-has-a-writer: a volume is owned by somebody else" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "chown -R 65532:65532 /vol/scopyx", "chown 10001:10001 /vol/scopyx")')" \
+	"$(py 'edit("compose.yaml", "chown -R -h 65532:65532 /vol/scopyx", "chown 10001:10001 /vol/scopyx")')" \
 	"neither the uid nor the gid matches"
 
 # A read-only mount is not a write, and must not be asked for an owner.
@@ -709,7 +713,7 @@ open("compose.yaml", "w").write(s[:i] + s[j:])')" \
 # tailscale address exited 1 twice (#54, measured 2026-09-17).
 run_case "bind-is-honoured: the gateway check probes loopback again" fail \
 	'./scripts/bind-is-honoured.sh' \
-	"$(py 'edit("install.sh", "http://$GATEWAY_PROBE:4100/healthz", "http://127.0.0.1:4100/healthz")')" \
+	"$(py 'edit("install.sh", "http://\\$GATEWAY_PROBE:4100/healthz", "http://127.0.0.1:4100/healthz")')" \
 	"probes 127.0.0.1:4100 whatever GATEWAY_BIND says"
 
 # Every address includes loopback; probing http://0.0.0.0:4100 is a URL, not
@@ -777,7 +781,7 @@ run_case "bind-is-honoured: the probe is not recomputed after .env is first read
 
 run_case "bind-is-honoured: the probe is not recomputed after .env is read again" fail \
 	'./scripts/bind-is-honoured.sh' \
-	"$(py 'edit("install.sh", "  . ./.env\n  gateway_probe_resolve\nfi\n", "  . ./.env\nfi\n")')" \
+	"$(py 'edit("install.sh", " Correct it there and run this again.\"\n  gateway_probe_resolve\n", " Correct it there and run this again.\"\n")')" \
 	"reads .env and is not followed by gateway_probe_resolve"
 
 run_case "bind-is-honoured: the probe is never worked out before .env is read" fail \
@@ -1571,12 +1575,12 @@ run_case "identity-files: a client key the map does not bind is accepted" fail \
 
 run_case "identity-files: the keys are written into .env unquoted" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'edit("install.sh", "printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\" >>\"$tmp\"", "printf \"%s=%s\\n\" \"$1\" \"$2\" >>\"$tmp\"")')" \
+	"$(py 'within("install.sh", "identity_env_set", "printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\" >>\"$tmp\"", "printf \"%s=%s\\n\" \"$1\" \"$2\" >>\"$tmp\"")')" \
 	"has to be quoted"
 
 run_case "identity-files: a new file adds a second line instead of replacing" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'edit("install.sh", "  { grep -v \"^$1=\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"", "  cat \"$STACK_DIR/.env\" >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"")')" \
+	"$(py 'within("install.sh", "identity_env_set", "  { grep -v \"^$1=\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"", "  cat \"$STACK_DIR/.env\" >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"")')" \
 	"did not REPLACE"
 
 run_case "identity-files: a re-run that names no file loses the kept keys" fail \
@@ -1797,7 +1801,7 @@ run_case "chain-verifier: its stream is given to another uid" fail \
 
 run_case "chain-verifier: its state volume has no owner" fail \
 	'./scripts/chain-verifier-is-contained.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R 10002:10002 /vol/conform; chmod 0775 /vol/conform\n", "")')" \
+	"$(py 'edit("compose.yaml", "        chown -R -h 10002:10002 /vol/conform; chmod 0775 /vol/conform\n", "")')" \
 	"does not chown /vol/conform"
 
 run_case "chain-verifier: another plane is told to write its stream" fail \
@@ -2432,8 +2436,13 @@ run_case "typed-risk-signal: the seeded hold's threshold is lowered" fail \
 
 run_case "typed-risk-signal: the seeded hold narrows its target" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("install.sh", "target: \"agent://*\"", "target: \"agent://local/*\"")')" \
+	"$(py 'edit("install.sh", "target: \"*\"\x27 \\\n    \x27  hold_if_signal", "target: \"agent://*\"\x27 \\\n    \x27  hold_if_signal")')" \
 	"does not target every agent"
+
+run_case "typed-risk-signal: the hardened example passes an id with no scheme" fail \
+	'./scripts/typed-risk-signal.sh' \
+	"$(py 'edit("examples/policy-hardened.yaml", "  target: \"*\"", "  target: agent://*")')" \
+	"does not deny for every agent"
 
 run_case "typed-risk-signal: the seeded hold does not hold on absence" fail \
 	'./scripts/typed-risk-signal.sh' \
@@ -2805,7 +2814,7 @@ run_case "apt-never-removes-docker: apt-get update gets a different flag" pass \
 # A longer timeout on the probe is a tuning, not a change of where it probes.
 run_case "bind-is-honoured: the probe's timeout changes" pass \
 	'./scripts/bind-is-honoured.sh' \
-	"$(py 'edit("install.sh", "curl -fsS -m5 -o /dev/null http://$GATEWAY_PROBE", "curl -fsS -m9 -o /dev/null http://$GATEWAY_PROBE")')"
+	"$(py 'edit("install.sh", "curl -fsS -m5 -o /dev/null \\\"http://\\$GATEWAY_PROBE", "curl -fsS -m9 -o /dev/null \\\"http://\\$GATEWAY_PROBE")')"
 
 # focus-export runs the same image as the gateway, but as `tokenfuse
 # focus-export`, a subcommand, never the bare serve binary. It must stay
@@ -2868,19 +2877,322 @@ run_case "env-sources-cleanly: a default goes back to an unquoted pipe" fail \
 	"$(py 'edit("install.sh", "add_env_default TOKENFUSE_MCP_SECRET_SCOPES \"$(sq_ \x27typryx_key=tools:ask|ask_freeform|list_questions\x27)\"", "add_env_default TOKENFUSE_MCP_SECRET_SCOPES \"typryx_key=tools:ask|ask_freeform|list_questions\"")')" \
 	"writes an unquoted value the shell would act on"
 
-run_case "env-sources-cleanly: the repair stops quoting" fail \
+run_case "env-sources-cleanly: a quote inside a value is written out as it is" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "print name \"=\\047\" val \"\\047\"; fixed++; next", "print name \"=\" val; fixed++; next")')" \
-	"does not source cleanly"
+	"$(py 'edit("install.sh", "substr(v, 1, k - 1) \"\\047\\\\\\047\\047\"", "substr(v, 1, k - 1) \"\\047\"")')" \
+	"an escaped quote, as sq_ writes it"
 
-run_case "env-sources-cleanly: the repair call removed" fail \
+run_case "env-sources-cleanly: the operator's file is sourced and not the one written from it" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "repair_env_quoting .env || die", "true || die")')" \
-	"does not call repair_env_quoting"
+	"$(py 'edit("install.sh", "    . \"$ENV_TMP/settings\"\n", "    . \"./$1\"\n")')" \
+	"reading .env ran a command: a name the shell evaluates"
 
 run_case "env-sources-cleanly: a plain default added" pass \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "add_env_default ALERT_MIN_SEVERITY high\n", "add_env_default ALERT_MIN_SEVERITY high\nadd_env_default EXTRA_PLAIN value-1\n")')"
+	"$(py 'edit("install.sh", "add_env_default ALERT_MIN_SEVERITY high\n", "add_env_default ALERT_MIN_SEVERITY high\nadd_env_default EXTRA_PLAIN value-1\n"); edit("install.sh", "ENV_SETTINGS=\"\n", "ENV_SETTINGS=\"\nEXTRA_PLAIN ")')"
+
+run_case "env-sources-cleanly: the stop on a .env that is not values only removed" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "\nenv_load .env || die", "\nenv_load .env || true || die")')" \
+	"goes on when it was refused"
+
+run_case "env-sources-cleanly: status goes on with a .env that was refused" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  env_load .env \\\n    || cannot_measure", "  env_load .env \\\n    || true || cannot_measure")')" \
+	"goes on when it was refused"
+
+run_case "env-sources-cleanly: a substitution in double quotes passes" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "(two == \"(\" || two == \"[\")", "(two == \"[\")")')" \
+	"a substitution in double quotes"
+
+run_case "env-sources-cleanly: old arithmetic passes" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "(two == \"(\" || two == \"[\")", "(two == \"(\")")')" \
+	"old arithmetic"
+
+run_case "env-sources-cleanly: the closing brace of a variable is not looked for" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "[A-Za-z0-9_]*[}]/)) {", "[A-Za-z0-9_]*/)) {")')" \
+	"double quotes with a variable"
+
+run_case "env-sources-cleanly: backticks in double quotes pass" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "else if (c == \"`\") {", "else if (0) {")')" \
+	"backticks in double quotes"
+
+run_case "env-sources-cleanly: a line that is no assignment passes" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "{ fault(\"it is not NAME=value\", \"write it so, or remove it\"); next }", "next")')" \
+	"a second line that is a command"
+
+run_case "env-sources-cleanly: a second word after a value passes" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "fault(\"more than one word, outside quotes\")", "n = 0")')" \
+	"a command after a value"
+
+run_case "env-sources-cleanly: a character the shell acts on passes outside quotes" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "index(\"|&;<>()`$\\\\\", c)", "index(\"|&<>()`$\\\\\", c)")')" \
+	"a semicolon"
+
+run_case "env-sources-cleanly: a line sets a name that is no setting" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if (index(known, \" \" name \" \")) {", "if (1) {")')" \
+	"reaches a variable that is no setting"
+
+run_case "env-sources-cleanly: a NUL byte is not looked for" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if ! LC_ALL=C tr -d \x27\\000\x27 <\"$1\" | cmp -s - \"$1\"; then echo", "if false; then echo")')" \
+	"holds a NUL byte"
+
+run_case "env-sources-cleanly: the judge prints the line it refuses" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "(fix == \"\" ? \"put the value between single quotes\" : fix); bad", "$0; bad")')" \
+	"the refusal prints the value"
+
+run_case "env-sources-cleanly: the lines of a value are run together" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "val = val \"\\n\"; next }", "next }")')" \
+	"a value over three lines"
+
+run_case "env-sources-cleanly: a comment after a value is refused" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "!~ /^[ \\t]+(#.*)?\\r?$/) fault", "!~ /^[ \\t]+\\r?$/) fault")')" \
+	"a comment after a value"
+
+run_case "env-sources-cleanly: the bare value an earlier release wrote is refused" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "ENV_BARE=\" TOKENFUSE_MCP_SECRET_SCOPES \"", "ENV_BARE=\" \"")')" \
+	"does not read back the value that release left bare"
+
+run_case "env-sources-cleanly: the service's answer is taken as it came" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if public_address \"$seen\" && outside", "if [ -n \"$seen\" ] && outside")')" \
+	"the service answers an address and a command"
+
+run_case "env-sources-cleanly: this host's own list is taken as it came" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if public_address \"$one\"; then PUBLIC_IP", "if [ -n \"$one\" ]; then PUBLIC_IP")')" \
+	"list starts with something else"
+
+run_case "env-sources-cleanly: an address may be followed by more" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "=~ ^$o\\.$o\\.$o\\.$o$ ]]", "=~ ^$o\\.$o\\.$o\\.$o ]]")')" \
+	"which is not one address"
+
+run_case "env-sources-cleanly: an IPv6 address of any length passes" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "[ \"$n\" -le 7 ] ;;", "true ;;")')" \
+	"which is not one address"
+
+run_case "env-sources-cleanly: a machine with no address stops the install" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "seen=\"$(hostname -I 2>/dev/null)\" || seen=\"\"", "seen=\"$(hostname -I 2>/dev/null)\"")')" \
+	"offline with no hostname -I"
+
+run_case "env-sources-cleanly: the run's own bind is written unjudged" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "host_or_address \"$GATEWAY_BIND\" || die \"GATEWAY_BIND must be", "true || die \"GATEWAY_BIND must be")')" \
+	"nothing judged it first"
+
+run_case "env-sources-cleanly: a device's endpoint is not judged" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "host_or_address \"$WG_ENDPOINT_HOST\" \\\n", "true \\\n")')" \
+	"the preflight takes WG_ENDPOINT_HOST"
+
+run_case "env-sources-cleanly: a name with a line break is a host name" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "=~ ^[][A-Za-z0-9._:%-]+$ ]]", "=~ ^[][A-Za-z0-9._:%-]+ ]]")')" \
+	"host_or_address takes"
+
+run_case "env-sources-cleanly: a writer takes a value that closes its quote" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "door_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted\n  local tmp\n  case", "door_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted\n  local tmp\n  : || case")')" \
+	"door_env_set writes a value that closes its own quote"
+
+run_case "env-sources-cleanly: a check carries a key's value" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "\\\"\\$WARDRYX_ADMIN\\\"", "\\x27$WARDRYX_ADMIN\\x27")')" \
+	"with the value of \$WARDRYX_ADMIN in it"
+
+run_case "env-sources-cleanly: a comment in the judge changes" pass \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "# A faulty line is judged once, and", "# A line with a fault is judged once, and")')"
+
+run_case "root-temp-files: the first device's key goes to a name in /tmp again" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "2>\"$device_tmp/said\" ); then", "2>\"/tmp/issue-device.$$\" ); then")')" \
+	"wrote through a link planted"
+
+run_case "root-temp-files: a name beside a file mktemp made" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "  cat \"$tmp\" >.env || die", "  cp \"$tmp\" \"$tmp.n\"; cat \"$tmp\" >.env || die")')" \
+	"writes beside the file mktemp made"
+
+run_case "root-temp-files: the first device's step leaves its directory" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "      cat \"$device_tmp/said\" >&2\n      rm -rf \"$device_tmp\"; device_tmp=\"\"\n", "      cat \"$device_tmp/said\" >&2\n")')" \
+	"leaves a file behind"
+
+run_case "root-temp-files: a failed first device says nothing" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "      sed \x27s/^/   /\x27 \"$device_tmp/said\" >&2\n", "")')" \
+	"does not show what the console said"
+
+run_case "root-temp-files: another private directory is not a fault" pass \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "    device_tmp=\"$(mktemp -d)\" || die", "    device_tmp=\"$(mktemp -d \"${TMPDIR:-/tmp}/device.XXXXXXXX\")\" || die")')"
+
+run_case "env-sources-cleanly: a line joined to the next by a backslash passes" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if (two == \"\") { fault(", "if (0) { fault(")')" \
+	"a dollar joined to a substitution on the next line"
+
+run_case "env-sources-cleanly: a variable nothing above sets is guessed" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if (!(v in vals)) {", "if (0) {")')" \
+	"whose value cannot be told from the file"
+
+run_case "env-sources-cleanly: a link is followed" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  if [ -L \"$1\" ]; then echo \"it is a link", "  if false; then echo \"it is a link")')" \
+	"a link is refused without saying so"
+
+run_case "env-sources-cleanly: another user's file is read" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if [ \"$owner\" != 0 ] && [ \"$owner\" != \"$EUID\" ]; then", "if false; then")')" \
+	"a .env of another user is read"
+
+run_case "env-sources-cleanly: the preflight does not judge .env" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "firewall rule.\"\nenv_preflight\n", "firewall rule.\"\n")')" \
+	"does not judge .env in its preflight"
+
+run_case "env-sources-cleanly: the preflight does not judge the two addresses" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "    env_addresses \"Nothing was changed.\" )", "    true )")')" \
+	"the preflight takes WG_ENDPOINT_HOST"
+
+run_case "env-sources-cleanly: the installer's own image may be set in .env" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "ENV_SETTINGS=\"\n", "ENV_SETTINGS=\"\nBUSYBOX_IMAGE ")')" \
+	"ENV_SETTINGS names BUSYBOX_IMAGE"
+
+run_case "env-sources-cleanly: a setting compose reads is not in the list" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "WARDRYX_SIGNAL_EVENTS_MAX_AGE WG_BIND WG", "WARDRYX_SIGNAL_EVENTS_MAX_AGE WG")')" \
+	"WG_BIND is a setting"
+
+run_case "env-sources-cleanly: the private copy is left behind" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  rm -rf \"$ENV_TMP\"\n  ENV_TMP=\"\"\n", "  ENV_TMP=\"\"\n")')" \
+	"leaves its private copy behind"
+
+run_case "env-sources-cleanly: a private address from outside is taken" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", " && outside_address \"$seen\"; then", "; then")')" \
+	"which the internet cannot see"
+
+run_case "env-sources-cleanly: a placeholder endpoint is not marked" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "[ \"$1\" = 1 ] || printf \x27%s\\n\x27 \"$WG_PLACEHOLDER\" >>.env", ":")')" \
+	"that the endpoint is a placeholder"
+
+run_case "env-sources-cleanly: an endpoint the operator set is rewritten" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  grep -qxF -- \"$WG_PLACEHOLDER\" .env || return 0\n  tmp=", "  tmp=")')" \
+	"an endpoint the operator set to loopback is rewritten"
+
+run_case "env-sources-cleanly: the settings are sourced in the caller's locale" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  local rc=0 LC_ALL=C\n", "  local rc=0\n")')" \
+	"does not source the settings in the C locale"
+
+run_case "env-sources-cleanly: the name is not compared with the open file" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if [ \"$open\" != \"$named\" ]; then", "if false; then")')" \
+	"in place of the one that was opened is read"
+
+run_case "env-sources-cleanly: a file others can write is read" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if [ $((8#$mode & 8#022)) -ne 0 ]; then", "if false; then")')" \
+	"a .env others can write"
+
+run_case "env-sources-cleanly: a file that cannot be read is refused with no reason" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "[ -n \"$ENV_FAULTS\" ] || ENV_FAULTS=", "true || ENV_FAULTS=")')" \
+	"is refused with no reason"
+
+run_case "env-sources-cleanly: the CR of a line end stays in the value" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "        if (c == \"\\r\" && i == n) break\n", "")')" \
+	"lines that end in CR LF"
+
+run_case "env-sources-cleanly: a byte order mark is not taken off" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "      $0 = substr($0, 4)\n", "")')" \
+	"a byte order mark before a comment"
+
+run_case "env-sources-cleanly: a setting behind a byte order mark is read past" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "\\r?$/) { fault(\"a byte", "\\r?$/ && 0) { fault(\"a byte")')" \
+	"a byte order mark stands before the first setting"
+
+run_case "env-sources-cleanly: a check reads a line of .env with its CR" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  v=\"${v%$\x27\\r\x27}\"   # a file with CR LF line ends\n", "")')" \
+	"with its quote or its CR"
+
+run_case "env-sources-cleanly: a refusal names a piece of a password" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", " \" \" v \" \")) ? \"$\" v : \"a $NAME\" }", " \" \" v \" \")) ? \"$\" v : \"$\" v }")')" \
+	"says 'sekret'"
+
+run_case "env-sources-cleanly: a quoted default may hold a quote" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  case \"$value\" in \"\x27\"*", "  : || case \"$value\" in \"\x27\"*")')" \
+	"add_env_default writes a value"
+
+run_case "env-sources-cleanly: the answers are not judged when they are given" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "then env_quotable ALERT_TO", "then : ALERT_TO")')" \
+	"does not judge the notification answers when"
+
+run_case "env-sources-cleanly: typed_set_env takes a quote" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "typed_set_env() { # NAME VALUE: replace or add NAME in .env, single-quoted\n  local tmp\n  case", "typed_set_env() { # NAME VALUE: replace or add NAME in .env, single-quoted\n  local tmp\n  : || case")')" \
+	"typed_set_env writes a value that closes its own quote"
+
+run_case "env-sources-cleanly: the operator's own endpoint is called a placeholder" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "    grep -qxF -- \"$WG_PLACEHOLDER\" .env || return 0\n    note", "    note")')" \
+	"is called a placeholder"
+
+run_case "env-sources-cleanly: the environment's mail settings are not judged first" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "2>/dev/null || env_quotable ALERT_TO", "2>/dev/null || : ALERT_TO")')" \
+	"notification settings in its preflight"
+
+run_case "root-temp-files: a device is issued with loopback as its endpoint" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "elif loopback_host \"${WG_ENDPOINT_HOST:-}\"; then", "elif false; then")')" \
+	"could reach nothing but itself"
+
+run_case "root-temp-files: a run cut short leaves the device's key" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "rc=$?; rm -rf ${ENV_TMP:+\"$ENV_TMP\"} ${device_tmp:+\"$device_tmp\"}; {", "rc=$?; {")')" \
+	"when the run is cut short"
+
+run_case "volumes-are-reowned: a plain file in a folder's place is not explained" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "[ ! -d \"/vol/$$d\" ]; then", "false; then")')" \
+	"does not say what to do about it"
+
+run_case "slo-signal-is-wired: every agent is only the ones with a scheme" fail \
+	'./scripts/slo-signal-is-wired.sh' \
+	"$(py 'edit("install.sh", "\x27agent://*\x27) target=\x27*\x27 ;; esac", "\x27*\x27) target=\x27agent://*\x27 ;; esac")')" \
+	"one whose id has no agent:// included"
 
 run_case "felyx-through-the-gateway: the base URL points past the gateway" fail \
 	'./scripts/felyx-through-the-gateway.sh' \
@@ -3273,7 +3585,7 @@ run_case "finops: its stream cannot be read by the chain verifier" fail \
 
 run_case "finops: its data volume has no owner" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
+	"$(py 'edit("compose.yaml", "        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
 	"does not chown /vol/costcrew"
 
 run_case "finops: the one-shot stops waiting for init-volumes" fail \
@@ -3324,7 +3636,7 @@ json.dump(d, open(p, "w"), indent=2)')" \
 # The bus gates see the add-on's preparer as a preparer, and still judge it.
 run_case "bus-has-a-writer: the add-on's data volume is prepared by nobody" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
+	"$(py 'edit("compose.yaml", "        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
 	"no chown line there names /vol/costcrew"
 
 run_case "bus-has-a-writer: the add-on's stream is given to no one it runs as" fail \
@@ -3336,7 +3648,7 @@ run_case "bus-has-a-writer: the add-on's stream is given to no one it runs as" f
 # re-owned by init-volumes, and the wg container's socket group is the console's gid.
 run_case "bus-has-a-writer: the console's state volume is not re-owned" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R 10001:10001 /vol/consolestate\n", "")')" \
+	"$(py 'edit("compose.yaml", "        chown -R -h 10001:10001 /vol/consolestate\n", "")')" \
 	"no chown line there names /vol/consolestate"
 
 run_case "bus-has-a-writer: the wg socket's group is not the console's" fail \
@@ -3489,6 +3801,11 @@ edit("docs/invariants/2.md", "from empty", "starting empty")')"
 
 # Rewording a comment, or adding a statement after the call, changes nothing the
 # gate is about.
+run_case "bind-is-honoured: an empty bind in .env is no address" fail \
+	'./scripts/bind-is-honoured.sh' \
+	"$(py 'edit("install.sh", "  GATEWAY_BIND=\"${GATEWAY_BIND:-127.0.0.1}\"\n", "")')" \
+	"for GATEWAY_BIND=,"
+
 run_case "bind-is-honoured: the probe function's comment is reworded" pass \
 	'./scripts/bind-is-honoured.sh' \
 	"$(py 'edit("install.sh", "# A function, called again after every", "# It is a function, called again after every")')"
@@ -5698,6 +6015,21 @@ run_case "images-are-digest-pinned: the installer names a digest compose does no
 	"$(py 'edit_all("install.sh", "0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd", "1111111111111111111111111111111111111111111111111111111111111111")')" \
 	"pinned to a digest compose.yaml does not run"
 
+run_case "images-are-digest-pinned: the installer runs its helper by tag" fail \
+	'./scripts/images-are-digest-pinned.sh' \
+	"$(py 'edit("install.sh", "probe() { docker run --rm --network \"$NET\" \"$BUSYBOX_IMAGE\"", "probe() { docker run --rm --network \"$NET\" alpine:3")')" \
+	"docker run names its image as alpine:3"
+
+run_case "images-are-digest-pinned: the helper image is not the one compose runs" fail \
+	'./scripts/images-are-digest-pinned.sh' \
+	"$(py 'edit("install.sh", "BUSYBOX_IMAGE=busybox:1.36@sha256:7", "BUSYBOX_IMAGE=busybox:1.36@sha256:8")')" \
+	"which compose.yaml does not run"
+
+run_case "images-are-digest-pinned: CI runs the helper by tag" fail \
+	'./scripts/images-are-digest-pinned.sh' \
+	"$(py 'edit(".github/workflows/install.yml", "--network agent-stack_callbacks \"$BUSYBOX\"", "--network agent-stack_callbacks busybox:1.36")')" \
+	"busybox is named by tag only"
+
 run_case "images-are-digest-pinned: no image line left to judge" fail \
 	'./scripts/images-are-digest-pinned.sh' \
 	"$(py 'edit_all("compose.yaml", "    image: ", "    imagex: ")')" \
@@ -6266,23 +6598,53 @@ run_case "profiles-off-are-removed: a comment beside the profile table is not a 
 
 run_case "volumes-are-reowned: the gateway's traces are re-owned without -R, so its old journal stays uid 10001" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "chown -R 20010:10001 /vol/traces", "chown 20010:10001 /vol/traces")')" \
+	"$(py 'edit("compose.yaml", "chown -R -h 20010:10001 /vol/traces", "chown 20010:10001 /vol/traces")')" \
 	"tokenfuse-gateway (uid 20010) writes traces"
 
 run_case "volumes-are-reowned: typryx's ledger volume is never re-owned" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R 20005:10001 /vol/typryx; chmod 0775 /vol/typryx\n", "        chmod 0775 /vol/typryx\n")')" \
+	"$(py 'edit("compose.yaml", "        chown -R -h 20005:10001 /vol/typryx; chmod 0775 /vol/typryx\n", "        chmod 0775 /vol/typryx\n")')" \
 	"typryx (uid 20005) writes typryxdata"
 
 run_case "volumes-are-reowned: a comment in init-volumes is not a fault" pass \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n", "        # a comment about the cloud volume is not a fault\n        chown -R 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n")')" \
+	"$(py 'edit("compose.yaml", "        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n", "        # a comment about the cloud volume is not a fault\n        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n")')" \
 	""
+
+run_case "volumes-are-reowned: a recursive chown may follow a link" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "chown -R -h 20013:10001 /vol/cloud", "chown -R 20013:10001 /vol/cloud")')" \
+	"has no -h"
+
+run_case "volumes-are-reowned: a planted folder link is left for the chown" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        if [ -L /vol/traces/gateway-openai ]; then rm -f /vol/traces/gateway-openai; fi\n", "")')" \
+	"does not finish with a link planted at /vol/traces/gateway-openai"
+
+run_case "volumes-are-reowned: a door's folder is opened by its path again" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "( cd /vol/traces/gateway-bedrock && pwd -P | grep -x \x27.*/traces/gateway-bedrock\x27 >/dev/null && chmod 0775 . )", "chmod 0775 /vol/traces/gateway-bedrock")')" \
+	"follows a link planted at /vol/traces/gateway-bedrock"
+
+run_case "volumes-are-reowned: the folder entered is not compared with its name" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "cd /vol/focus/gateway && pwd -P | grep -x \x27.*/focus/gateway\x27 >/dev/null &&", "cd /vol/focus/gateway &&")')" \
+	"follows a link planted at /vol/focus/gateway"
+
+run_case "volumes-are-reowned: a link on the bus is not removed" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        find /vol/events -maxdepth 1 -type l -print -exec rm -f {} +\n", "")')" \
+	"follows a link planted at /vol/events/"
+
+run_case "volumes-are-reowned: a link among the checkpoints is not removed" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        find /vol/checkpoints -maxdepth 1 -type l -print -exec rm -f {} +\n", "")')" \
+	"follows a link planted at /vol/checkpoints/"
 
 # A failed chown stops the one-shot (check F of volumes-are-reowned.sh, CLAUDE.md invariant 72).
 run_case "volumes-are-reowned: init-volumes goes on past a failed chown" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R 20101 /vol/keyryx && chmod 0700 /vol/keyryx\n")')" \
+	"$(py 'edit("compose.yaml", "        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R -h 20101 /vol/keyryx && chmod 0700 /vol/keyryx\n")')" \
 	"init-volumes goes on past a failed chown (call"
 
 run_case "volumes-are-reowned: costcrew-init goes on past a failed chown" fail \
@@ -6292,7 +6654,7 @@ run_case "volumes-are-reowned: costcrew-init goes on past a failed chown" fail \
 
 run_case "volumes-are-reowned: a chown and its chmod on two lines still stop the body (must pass)" pass \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R 20101 /vol/keyryx\n        chmod 0700 /vol/keyryx\n")')" \
+	"$(py 'edit("compose.yaml", "        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R -h 20101 /vol/keyryx\n        chmod 0700 /vol/keyryx\n")')" \
 	""
 
 run_case "record-plane-is-on-by-default: an unset WITH_RECORD turns the record plane off again" fail \
@@ -6558,17 +6920,17 @@ run_case "console-proofs: the archive directory is open to other" fail \
 
 run_case "console-proofs: the archive directory is owned by another plane" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R 10002:10001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R -h 10002:10001 /vol/events/wardryx-policy-archive;")')" \
 	"want wardryx's uid"
 
 run_case "console-proofs: the archive directory is in a group the console is not in" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R 20001:20001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R -h 20001:20001 /vol/events/wardryx-policy-archive;")')" \
 	"not a group the console runs in"
 
 run_case "console-proofs: the archive is given away without a recursive chown" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R 20001:10001 /vol/events/wardryx-policy-archive;", "chown 20001:10001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown 20001:10001 /vol/events/wardryx-policy-archive;")')" \
 	"a version in the archive is owned by"
 
 run_case "console-proofs: versions an earlier wardryx wrote stay 0600" fail \
@@ -6928,7 +7290,7 @@ run_case "costcrew-reads-spend: init-volumes stops making a door's folder" fail 
 
 run_case "costcrew-reads-spend: a door's folder is closed to other users" fail \
 	"$CRS" \
-	"$(py 'edit("compose.yaml", "chmod 0755 /vol/focus/gateway /vol/focus/gateway-openai", "chmod 0750 /vol/focus/gateway /vol/focus/gateway-openai")')" \
+	"$(py 'edit("compose.yaml", "/focus/gateway-openai\x27 >/dev/null && chmod 0755 .", "/focus/gateway-openai\x27 >/dev/null && chmod 0750 .")')" \
 	"which costcrew (outside the bus group) cannot read"
 
 run_case "costcrew-reads-spend: a new file every window" fail \

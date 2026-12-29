@@ -232,9 +232,11 @@ else:
     elif first_use is not None and first_call > first_use:
         note(f"install.sh:{first_use + 1} uses $GATEWAY_PROBE before gateway_probe_resolve is called (line {first_call + 1})")
     sources = [i for i in range(len(lines)) if not is_comment(i)
-               and re.match(r"^\s*(?:\.|source)\s+\S*\.env\S*\s*$", lines[i])]
+               and re.match(r"^\s*env_load\s+\.env\b", lines[i])]
+    # The statement may go on over the next line.
+    sources = [next(j for j in range(i, len(lines)) if not lines[j].endswith("\\")) for i in sources]
     if not sources:
-        note("install.sh never sources .env, so this gate measured nothing about a re-run: if the box's bind is now read some other way, teach this gate that way")
+        note("install.sh never loads .env, so this gate measured nothing about a re-run: if the box's bind is now read some other way, teach this gate that way")
     elif first_call is not None and first_call > sources[0]:
         note(f"install.sh reads .env (line {sources[0] + 1}) before gateway_probe_resolve has ever been called (line {first_call + 1}): until then GATEWAY_PROBE is unset, and under `set -u` any use in between stops the run")
     for i in sources:
@@ -275,6 +277,7 @@ else:
 
         for bind, want in (("127.0.0.1", "127.0.0.1"), ("0.0.0.0", "127.0.0.1"),
                            ("192.168.1.10", "192.168.1.10"), ("::1", "[::1]"),
+                           ("", "127.0.0.1"),  # an empty GATEWAY_BIND= in .env is loopback, as compose.yaml reads it
                            ("fd7a:115c:a1e0::1", "[fd7a:115c:a1e0::1]")):
             got = probe(bind)
             if got != want:

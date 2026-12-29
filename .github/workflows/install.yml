@@ -26,6 +26,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The helper image the steps run, by the digest compose.yaml runs (CLAUDE.md invariant 44).
+env:
+  BUSYBOX: busybox:1.36@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
+
 jobs:
   install:
     runs-on: ubuntu-24.04
@@ -187,7 +191,7 @@ jobs:
       - name: "a guest the stack calls back, named before the re-run"
         if: matrix.profile == 'default'
         run: |
-          sudo docker run -d --name ci-callee --network agent-stack_callbacks busybox:1.36 \
+          sudo docker run -d --name ci-callee --network agent-stack_callbacks "$BUSYBOX" \
             sh -c 'mkdir -p /www && echo ci-callee >/www/marker.txt && exec httpd -f -p 8790 -h /www' >/dev/null
           printf '# a guest of this run\nci-callee\n' | sudo tee /opt/agent-stack/guests.txt >/dev/null
           printf '# the call back this run checks\nci-callee ci-callee:8790\n' | sudo tee /opt/agent-stack/guest-callbacks.txt >/dev/null
@@ -210,7 +214,7 @@ jobs:
       - name: "a call back reaches its guest from core, and a guest cannot use it"
         if: matrix.profile == 'default'
         run: |
-          probe() { sudo docker run --rm --network "$1" busybox:1.36 sh -c "$2" 2>&1; }
+          probe() { sudo docker run --rm --network "$1" "$BUSYBOX" sh -c "$2" 2>&1; }
           code() { probe "$1" "wget -S -q -T5 -O /dev/null $2" | awk '/^  HTTP\//{c=$2} END{print c+0}'; }
           sudo cat /opt/agent-stack/guest-door/callback/Caddyfile
           sudo grep -qE "^	@core remote_ip $(sudo docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' agent-stack_core | sed 's/ *$//')\$" /opt/agent-stack/guest-door/callback/Caddyfile \
@@ -298,9 +302,9 @@ jobs:
           grep -qx '/v1/chat/completions Bearer ci-caller-provider-key' "$DOOR_IN/seen.txt" \
             || { echo "::error::the upstream did not receive the caller's own Authorization on /v1/chat/completions"; exit 1; }
           [ "$(grep -c . "$DOOR_IN/seen.txt")" = 1 ] || { echo "::error::a refused call reached the upstream"; exit 1; }
-          sudo docker run --rm -v agent-stack_events:/e:ro busybox:1.36 grep -q identity_mismatch /e/tokenfuse-openai.ndjson \
+          sudo docker run --rm -v agent-stack_events:/e:ro "$BUSYBOX" grep -q identity_mismatch /e/tokenfuse-openai.ndjson \
             || { echo "::error::the door's refusal did not reach its own stream, tokenfuse-openai.ndjson"; exit 1; }
-          if sudo docker run --rm -v agent-stack_events:/e:ro busybox:1.36 grep -q 'ci.invalid/brume' /e/tokenfuse.ndjson; then
+          if sudo docker run --rm -v agent-stack_events:/e:ro "$BUSYBOX" grep -q 'ci.invalid/brume' /e/tokenfuse.ndjson; then
             echo "::error::the door's events reached the gateway's stream"; exit 1
           fi
 
@@ -326,7 +330,7 @@ jobs:
           echo "$logs" | tail -6
           grep -q 'focus-export: gateway-openai: wrote /var/lib/stack/focus/gateway-openai/focus-gateway-openai.csv' <<<"$logs" \
             || { echo "::error::focus-export wrote no export for the OpenAI door"; exit 1; }
-          csv="$(sudo docker run --rm -v agent-stack_focus:/f:ro busybox:1.36 cat /f/gateway-openai/focus-gateway-openai.csv)"
+          csv="$(sudo docker run --rm -v agent-stack_focus:/f:ro "$BUSYBOX" cat /f/gateway-openai/focus-gateway-openai.csv)"
           head -c 600 <<<"$csv"; echo
           # The admitted call, not the refused ones beside it: a row for this agent, not blocked,
           # with a billed cost above zero. A blocked row costs 0 and would match the agent alone.
@@ -340,7 +344,7 @@ jobs:
           echo "the door's export bills agent://ci.invalid/flint/one $billed USD"
           python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0 else 1)' "$billed" \
             || { echo "::error::the door's export carries no admitted, billed call for the agent"; exit 1; }
-          files="$(sudo docker run --rm -v agent-stack_focus:/f:ro busybox:1.36 sh -c 'ls -A /f/gateway /f/gateway-openai')"
+          files="$(sudo docker run --rm -v agent-stack_focus:/f:ro "$BUSYBOX" sh -c 'ls -A /f/gateway /f/gateway-openai')"
           echo "$files"
           if grep -q '\.partial' <<<"$files"; then echo "::error::focus-export left a partial file beside the export"; exit 1; fi
           # The console, the README's way, with an owner from the environment (no .env line).
@@ -553,7 +557,7 @@ jobs:
           open="$(mcp)"
           grep -q '"isError":false' <<<"$open" || { echo "::error::the grant did not end the hold: $open"; exit 1; }
           [ "$started" = "$(sudo docker inspect --format '{{.State.StartedAt}}' "$(sudo docker compose ps -q wardryx)")" ] || { echo "::error::the grant needed a restart"; exit 1; }
-          sudo docker run --rm -v agent-stack_events:/e:ro busybox:1.36 grep -F '"policy_updated"' /e/wardryx.ndjson >/dev/null || { echo "::error::the grant left no policy_updated"; exit 1; }
+          sudo docker run --rm -v agent-stack_events:/e:ro "$BUSYBOX" grep -F '"policy_updated"' /e/wardryx.ndjson >/dev/null || { echo "::error::the grant left no policy_updated"; exit 1; }
           sudo env STACK_DIR=/opt/agent-stack "$GITHUB_WORKSPACE/install.sh" agent-list | tee "$RUNNER_TEMP/agent-list.log"
           grep -q 'tool hold: on' "$RUNNER_TEMP/agent-list.log" || { echo "::error::agent-list does not say the hold is on"; exit 1; }
           grep -q 'a rehearsal in CI' "$RUNNER_TEMP/agent-list.log" || { echo "::error::agent-list does not show the grant and its reason"; exit 1; }
@@ -582,7 +586,7 @@ jobs:
             "$GITHUB_WORKSPACE/docs/evidence/agent-token-audience/measure.sh" 2>&1 | tee agent-tokens.log ||
             { date -u; sudo docker compose logs --no-color --timestamps tokenfuse-mcp-broker; exit 1; }
           # The D3(b) log check: wardryx refused no agent token during this run.
-          n="$(sudo docker run --rm -v agent-stack_events:/e:ro busybox:1.36 sh -c 'grep -cE "agent_token_(proof_invalid|invalid|required)|agent_contradicts_token" /e/wardryx.ndjson || true')"
+          n="$(sudo docker run --rm -v agent-stack_events:/e:ro "$BUSYBOX" sh -c 'grep -cE "agent_token_(proof_invalid|invalid|required)|agent_contradicts_token" /e/wardryx.ndjson || true')"
           [ "$n" = 0 ] || { echo "::error::wardryx logged $n agent-token refusal(s) during the run"; exit 1; }
           echo "wardryx refused no agent token during this run"
 
@@ -646,7 +650,7 @@ jobs:
 
       - name: "agents network: no direct internet, the gateway reachable"
         run: |
-          probe() { sudo docker run --rm --network "$1" busybox:1.36 sh -c "$2" >/dev/null 2>&1; }
+          probe() { sudo docker run --rm --network "$1" "$BUSYBOX" sh -c "$2" >/dev/null 2>&1; }
           if probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
             echo "positive control: a container on the edge network reaches example.com"
           else
@@ -673,7 +677,7 @@ jobs:
       # shared network, so ping by name is the reach test, with the gateway as its positive control.
       - name: "guests network: the doors through guest-door, no plane, no internet"
         run: |
-          probe() { sudo docker run --rm --network "$1" busybox:1.36 sh -c "$2" >/dev/null 2>&1; }
+          probe() { sudo docker run --rm --network "$1" "$BUSYBOX" sh -c "$2" >/dev/null 2>&1; }
           members="$(sudo docker network inspect --format '{{range .Containers}}{{.Name}} {{end}}' agent-stack_guests)"
           for m in $members; do
             case "$m" in agent-stack-guest-door-1|ci-callee) ;; *) echo "::error::$m is on the guests network: guest-door is the only thing of the stack there"; exit 1 ;; esac
@@ -685,7 +689,7 @@ jobs:
           done
           # A name a guest takes is asked by no door: it shares no network with one. On the tree
           # before guest-door, the broker and the gateway resolved this alias of a guest's.
-          sudo docker run -d --name ci-shadow --network agent-stack_guests --network-alias ci-shadow-name busybox:1.36 sleep 300 >/dev/null
+          sudo docker run -d --name ci-shadow --network agent-stack_guests --network-alias ci-shadow-name "$BUSYBOX" sleep 300 >/dev/null
           trap 'sudo docker rm -f ci-shadow >/dev/null 2>&1 || true' EXIT
           probe agent-stack_guests 'nslookup ci-shadow-name 127.0.0.11' || { echo "::error::the shadow name does not resolve on the guests network, so the doors' miss below would prove nothing"; exit 1; }
           cd /opt/agent-stack
@@ -693,13 +697,13 @@ jobs:
             id="$(sudo docker compose ps -q "$door" 2>/dev/null || true)"
             id="${id%%$'\n'*}"
             [ -n "$id" ] || continue
-            if sudo docker run --rm --network "container:$id" busybox:1.36 nslookup ci-shadow-name 127.0.0.11 >/dev/null 2>&1; then
+            if sudo docker run --rm --network "container:$id" "$BUSYBOX" nslookup ci-shadow-name 127.0.0.11 >/dev/null 2>&1; then
               echo "::error::$door resolves a name a guest took on the guests network"; exit 1
             fi
             echo "$door does not see a name a guest takes"
           done
           cd - >/dev/null
-          c="$(sudo docker run --rm --network agent-stack_guests busybox:1.36 sh -c 'wget -S -q -T5 -O /dev/null http://tokenfuse-gateway:4100/v1/runs' 2>&1 | awk '/^  HTTP\//{c=$2} END{print c+0}')"
+          c="$(sudo docker run --rm --network agent-stack_guests "$BUSYBOX" sh -c 'wget -S -q -T5 -O /dev/null http://tokenfuse-gateway:4100/v1/runs' 2>&1 | awk '/^  HTTP\//{c=$2} END{print c+0}')"
           [ "$c" = 404 ] || { echo "::error::a guest asking for the gateway's /v1/runs got $c, not guest-door's own 404"; exit 1; }
           echo "an administrative route of the gateway is answered 404 by guest-door"
           if probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
@@ -743,7 +747,7 @@ jobs:
       # route to the internet. The positive control is the edge network, as above.
       - name: "browser policy network: wardryx reachable, nothing else"
         run: |
-          probe() { sudo docker run --rm --network "$1" busybox:1.36 sh -c "$2" >/dev/null 2>&1; }
+          probe() { sudo docker run --rm --network "$1" "$BUSYBOX" sh -c "$2" >/dev/null 2>&1; }
           if probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
             echo "positive control: a container on the edge network reaches example.com"
           else
@@ -782,7 +786,7 @@ jobs:
           # CI's identity is no box's business: its grant is a file of its own, read at wardryx's start.
           sudo sh -c "cat '$GITHUB_WORKSPACE/.github/ci-tool-grant.yaml' >>policy.yaml"
           sudo docker compose restart wardryx
-          for _ in $(seq 1 30); do sudo docker run --rm --network agent-stack_core busybox:1.36 wget -q -T2 -O /dev/null http://wardryx:8090/readyz && break; sleep 1; done
+          for _ in $(seq 1 30); do sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -q -T2 -O /dev/null http://wardryx:8090/readyz && break; sleep 1; done
           [ "$(sudo docker compose exec -T tokenfuse-mcp-broker printenv TOKENFUSE_WARDRYX_URL)" = http://wardryx:8090 ] \
             || { echo "::error::without the risk signal the broker does not ask wardryx directly"; exit 1; }
           mkey="$(sudo sed -n "s/^TOKENFUSE_MCP_KEYS='\{0,1\}\([^:']*\):.*/\1/p" .env | head -1)"
@@ -915,7 +919,7 @@ jobs:
           mkey="$(sudo sed -n "s/^TOKENFUSE_MCP_KEYS='\{0,1\}\([^:']*\):.*/\1/p" .env | head -1)"
           ask='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ask","arguments":{"template":"eval.outcome_met","state":{"task":"2+2","final_answer":"4"}},"_meta":{"typryx/key":"{{secret:typryx_key}}"}}}'
           mcp() { curl -s -m 20 -X POST http://127.0.0.1:4200/mcp -H 'content-type: application/json' -H 'X-Fuse-Mcp-Upstream: typryx' -H "x-fuse-key: $mkey" -H 'x-fuse-agent-id: agent://local.invalid/install-check' -H "x-fuse-run-id: $1" -d "$ask"; }
-          taint_events() { sudo docker run --rm -v agent-stack_events:/e:ro busybox:1.36 sh -c 'grep dependency_failed /e/tokenfuse-mcp.ndjson | grep -c "taint gate" || true'; }
+          taint_events() { sudo docker run --rm -v agent-stack_events:/e:ro "$BUSYBOX" sh -c 'grep dependency_failed /e/tokenfuse-mcp.ndjson | grep -c "taint gate" || true'; }
           [ "$(sudo docker compose exec -T tokenfuse-mcp-broker printenv TOKENFUSE_MCP_TAINT_FAILMODE)" = closed ] || { echo "::error::the running broker is not closed"; exit 1; }
           a="$(mcp ci-closed-answered)"
           echo "answered: $(cut -c1-120 <<<"$a")"
@@ -994,7 +998,7 @@ jobs:
           # ci-callee, the guest called back since the re-run, stays named: guest-callbacks.txt names it.
           trap 'sudo docker rm -f ci-guest ci-stranger ci-impostor >/dev/null 2>&1 || true; printf "ci-callee\n" | sudo tee /opt/agent-stack/guests.txt >/dev/null' EXIT
           st() { sudo env STACK_DIR=/opt/agent-stack ./install.sh status >"$RUNNER_TEMP/$1.log" 2>&1; }
-          sudo docker run -d --name ci-guest --network agent-stack_guests busybox:1.36 sleep 900 >/dev/null
+          sudo docker run -d --name ci-guest --network agent-stack_guests "$BUSYBOX" sleep 900 >/dev/null
           printf '# a guest of this run\nci-callee\nci-guest\n' | sudo tee /opt/agent-stack/guests.txt >/dev/null
           st guest || { cat "$RUNNER_TEMP/guest.log"; echo "::error::status failed with a named guest on the guests network"; exit 1; }
           grep -E '^   note  ci-guest ' "$RUNNER_TEMP/guest.log"
@@ -1002,14 +1006,14 @@ jobs:
             || { echo "::error::status does not name the guest as one"; exit 1; }
           grep -qE '^   note  ci-callee +running +a guest on agent-stack_callbacks, called back as named in guest-callbacks\.txt' "$RUNNER_TEMP/guest.log" \
             || { cat "$RUNNER_TEMP/guest.log"; echo "::error::status does not name the guest called back as one"; exit 1; }
-          sudo docker run -d --name ci-stranger --network agent-stack_guests busybox:1.36 sleep 900 >/dev/null
+          sudo docker run -d --name ci-stranger --network agent-stack_guests "$BUSYBOX" sleep 900 >/dev/null
           if st stranger; then echo "::error::status passed with an unnamed container on the guests network"; exit 1; fi
           grep -qE '^   FAIL  ci-stranger +running +unknown container on agent-stack_guests$' "$RUNNER_TEMP/stranger.log" \
             || { cat "$RUNNER_TEMP/stranger.log"; echo "::error::status does not call the unnamed container a stranger"; exit 1; }
           sudo docker rm -f ci-stranger >/dev/null
           # A guest that answers to a plane's name on the guests network could be handed the
           # gateway's call to that plane, so status fails it even when guests.txt names it.
-          sudo docker run -d --name ci-impostor --network agent-stack_guests --network-alias wardryx busybox:1.36 sleep 900 >/dev/null
+          sudo docker run -d --name ci-impostor --network agent-stack_guests --network-alias wardryx "$BUSYBOX" sleep 900 >/dev/null
           printf 'ci-callee\nci-guest\nci-impostor\n' | sudo tee /opt/agent-stack/guests.txt >/dev/null
           if st impostor; then echo "::error::status passed with a named guest that answers to wardryx"; exit 1; fi
           grep -qE "^   FAIL  ci-impostor +running +a guest on agent-stack_guests that answers to wardryx, a name of this stack's own" "$RUNNER_TEMP/impostor.log" \
@@ -1068,7 +1072,7 @@ jobs:
           running | diff "$RUNNER_TEMP/swap-before.txt" - || { echo "::error::a stopped run touched a running container"; exit 1; }
           installed | diff "$RUNNER_TEMP/files-before.txt" - || { echo "::error::a stopped run installed a file"; exit 1; }
           sudo cmp "$file" "$RUNNER_TEMP/policy.broken" || { echo "::error::a stopped run changed policy.yaml"; exit 1; }
-          sudo docker run --rm --network agent-stack_core busybox:1.36 wget -q -T5 -O /dev/null http://wardryx:8090/healthz || { echo "::error::wardryx does not answer after a stopped run"; exit 1; }
+          sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -q -T5 -O /dev/null http://wardryx:8090/healthz || { echo "::error::wardryx does not answer after a stopped run"; exit 1; }
           sudo cp -p "$RUNNER_TEMP/policy.good" "$file"
 
       # CLAUDE.md invariant 92: each other agent gets a key of its own with AGENT_NAMES, bound to that agent
@@ -1528,7 +1532,7 @@ jobs:
 
       - name: the certified keys before
         run: |
-          sudo docker run --rm --network agent-stack_core busybox:1.36 wget -qO- http://keyryx:4340/v1/keys >"$RUNNER_TEMP/keys-before.json"
+          sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -qO- http://keyryx:4340/v1/keys >"$RUNNER_TEMP/keys-before.json"
           n="$(python3 -c 'import json,sys; print(sum(k["name"] == "vouchryx" for k in json.load(open(sys.argv[1]))["keys"]))' "$RUNNER_TEMP/keys-before.json")"
           echo "vouchryx keys: $n"
           [ "$n" -ge 1 ] || { echo "::error::custody holds no vouchryx key, so the count below would measure nothing"; exit 1; }
@@ -1559,7 +1563,7 @@ jobs:
           count() { # FILE: "all live" of vouchryx's keys; live is neither retired, revoked nor expired
             python3 -c 'import json,sys; v=[k for k in json.load(open(sys.argv[1]))["keys"] if k["name"] == "vouchryx"]; print(len(v), sum(k.get("state") not in ("retired", "revoked", "expired") for k in v))' "$1"
           }
-          sudo docker run --rm --network agent-stack_core busybox:1.36 wget -qO- http://keyryx:4340/v1/keys >"$RUNNER_TEMP/keys-after.json"
+          sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -qO- http://keyryx:4340/v1/keys >"$RUNNER_TEMP/keys-after.json"
           read -r n live <<<"$(count "$RUNNER_TEMP/keys-after.json")"
           echo "vouchryx keys: $KEYS_BEFORE before, $n after, $live of them live"
           [ "$live" -ge 1 ] && [ "$live" -le 4 ] || { echo "::error::custody holds $live live vouchryx keys, outside one to four"; exit 1; }
@@ -1568,7 +1572,7 @@ jobs:
           again="$(grep -cE 'Container agent-stack-[a-z0-9-]+-1  Recreate$' "$RUNNER_TEMP/again.log" || true)"
           echo "recreated by the second run: $again"
           [ "$again" = 0 ] || { echo "::error::a second run recreated something"; exit 1; }
-          sudo docker run --rm --network agent-stack_core busybox:1.36 wget -qO- http://keyryx:4340/v1/keys >"$RUNNER_TEMP/keys-again.json"
+          sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -qO- http://keyryx:4340/v1/keys >"$RUNNER_TEMP/keys-again.json"
           read -r n2 _ <<<"$(count "$RUNNER_TEMP/keys-again.json")"
           echo "vouchryx keys after the second run: $n2"
           [ "$n2" = "$n" ] || { echo "::error::the second run spent a certified key"; exit 1; }
