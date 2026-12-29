@@ -3,6 +3,7 @@
 # then edited in place by whoever runs it.
 .env
 .install-history
+.local-images
 policy.yaml
 environments/
 src/

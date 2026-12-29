@@ -28,7 +28,7 @@
 #                       a manual job, a profile and an install.sh that never
 #                       passes it, plus no COMPOSE_PROFILES line naming it
 #   profiles            the opt-in sets, from `profiles: ["name"]`
-#   builds_images       the `stack/*:dev` tags install.sh builds, from BOTH the
+#   builds_images       the `stack.invalid/*:dev` tags install.sh builds, from BOTH the
 #                       explicit `-t` lines and the `<service>:<repo>` loop
 #
 # The loop is the reason the image check exists in this shape. An image added
@@ -175,15 +175,15 @@ compare(
 
 # Both forms, because an image added to the loop is invisible to a reader that
 # only knows the explicit lines.
-images = set(re.findall(r"-t (stack/[a-z-]+:dev)", install))
+images = set(re.findall(r"-t (stack\.invalid/[a-z-]+:dev)", install))
 loop = re.search(r"for pair in ([a-z:. -]+);", install)
 if loop:
-    images |= {"stack/" + p.split(":")[0] + ":dev" for p in loop.group(1).split()}
+    images |= {"stack.invalid/" + p.split(":")[0] + ":dev" for p in loop.group(1).split()}
 compare(
     "an image it builds",
     checked.get("builds_images", []),
     sorted(images),
-    "no `-t stack/<name>:dev` and no build loop in install.sh",
+    "no `-t stack.invalid/<name>:dev` and no build loop in install.sh",
 )
 
 # What it PULLS, which since 2026-09-01 is most of the stack and is the whole

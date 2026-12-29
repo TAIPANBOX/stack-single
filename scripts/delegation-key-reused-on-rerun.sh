@@ -32,6 +32,13 @@
 # built from that one. Minted from the stale probe it would name loopback on a
 # gateway published on one other address (CLAUDE.md invariant 11).
 #
+# AND THE IMAGE THAT MINTS IS CHECKED FIRST
+#
+# The key generator runs before section 3c, so docker would pull its image there
+# with nobody asking who signed it. A fourth run has the signature refused, and
+# no key may be minted by that image (CLAUDE.md invariant 44). The same on a build from source, which
+# does not build vouchryx, and with an image from another registry that is not on the box.
+#
 # AND IT REFUSES TO REPORT OK ON NOTHING
 #
 # The slice's own anchors moved, or the stub docker was never invoked on the
@@ -82,6 +89,14 @@ if ! grep -q '^vx_issuer_resolve()' "$work/vx.sh"; then
   exit 1
 fi
 
+# The rule for an image from another registry (CLAUDE.md invariant 44), run as it is.
+sed -n '/^# image-verify: begin$/,/^# image-verify: end$/p; /^# local-images: begin$/,/^# local-images: end$/p' install.sh >"$work/images.sh"
+if ! grep -q '^image_outside()' "$work/images.sh"; then
+  echo "FAIL: install.sh has no image-verify block defining image_outside, so what mints the keys"
+  echo "      measured NOTHING."
+  exit 1
+fi
+
 mkdir -p "$work/bin"
 # A stub docker that understands only the one shape the slice actually runs:
 # `docker run --rm --user 0:0 -v <host>:/out --entrypoint vouchryx-demo <image>
@@ -91,6 +106,8 @@ mkdir -p "$work/bin"
 # that needs no network and no root.
 cat >"$work/bin/docker" <<'EOF'
 #!/usr/bin/env bash
+# No image is on this box: what the slice runs, it would pull.
+if [ "${1:-} ${2:-}" = "image inspect" ]; then exit 1; fi
 if [ "${1:-}" != run ]; then exit 0; fi
 shift
 hostdir=""
@@ -128,6 +145,12 @@ set -euo pipefail
 say()  { :; }
 note() { :; }
 die()  { printf 'die: %s\n' "$*" >&2; exit 1; }
+. "$5"
+# The signature check is images-are-verified.sh's subject. Here it passes, or refuses when told to.
+cosign_install() { :; }
+# The names of local builds are that gate's subject too.
+local_images_settle() { :; }
+image_verify() { [ -z "${STUB_VERIFY_FAILS:-}" ] || die "no signature"; }
 # install.sh's own gen, lifted ($3), so the secrets here are minted the way
 # the real run mints them and nothing reads /dev/urandom without a bound (an
 # unbounded tr never exits on macOS when SIGPIPE is ignored, as under git's
@@ -148,7 +171,7 @@ identity_env_set() {
 GATEWAY_BIND="${GATEWAY_BIND:-127.0.0.1}"
 . "$2"
 gateway_probe_resolve
-BUILD_FROM_SOURCE=""
+BUILD_FROM_SOURCE="${STUB_BUILD:-}"
 WITH_DELEGATION=1
 DELEGATION_ON=1
 WITH_DELEGATION_DEMO_ISSUER=1
@@ -168,7 +191,7 @@ cd "$sandbox" || exit 1
 : >.env
 
 run_once() {
-  PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh" "$work/vx.sh"
+  PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh" "$work/vx.sh" "$work/images.sh"
 }
 
 if ! run_once >"$work/run1.log" 2>&1; then
@@ -223,7 +246,7 @@ sandbox3="$work/box3"
 mkdir -p "$sandbox3"
 cd "$sandbox3" || exit 1
 printf 'GATEWAY_BIND=192.168.1.10\n' >.env
-if ! env -u GATEWAY_BIND NO_PRESOURCE=1 PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh" "$work/vx.sh" >"$work/run3.log" 2>&1; then
+if ! env -u GATEWAY_BIND NO_PRESOURCE=1 PATH="$work/bin:$PATH" bash "$work/run.sh" "$work/slice.sh" "$work/probe.sh" "$work/gen.sh" "$work/vx.sh" "$work/images.sh" >"$work/run3.log" 2>&1; then
   echo "FAIL: the delegation slice did not complete on a box whose .env names its bind:"
   sed 's/^/      /' "$work/run3.log"
   exit 1
@@ -240,11 +263,35 @@ if [ "$url3" != "http://192.168.1.10:4100" ]; then
   problems=$((problems + 1))
 fi
 
+# The image that mints is checked before it runs. A box of its own for each refusal.
+refused() { # N, WHAT, the refusal's words, env assignments
+  local n="$1" what="$2" words="$3"
+  shift 3
+  mkdir -p "$work/box$n"
+  cd "$work/box$n" || exit 1
+  : >.env
+  if (export "$@"; run_once) >"$work/run$n.log" 2>&1; then
+    echo "FAIL: the delegation slice went on after $what"
+    problems=$((problems + 1))
+  elif ! grep -qF "$words" "$work/run$n.log"; then
+    echo "FAIL: run $n stopped before the image was judged, so this measured NOTHING about $what"
+    problems=$((problems + 1))
+  fi
+  if [ -e delegation/signing.pem ] || [ -e delegation/idp.pem ]; then
+    echo "FAIL: a key was minted after $what"
+    problems=$((problems + 1))
+  fi
+}
+refused 4 "the signature of the image that mints its keys was refused" "no signature" STUB_VERIFY_FAILS=1
+refused 5 "an image from another registry, not on the box, was named to mint" "is not on this box" VOUCHRYX_IMAGE=registry.example/x
+refused 6 "that signature was refused on a build from source" "no signature" STUB_VERIFY_FAILS=1 STUB_BUILD=1
+
 if [ "$problems" -gt 0 ]; then
   echo
-  echo "$problems problem(s). See CLAUDE.md invariants 15 and 11."
+  echo "$problems problem(s). See CLAUDE.md invariants 15, 11 and 44."
   exit 1
 fi
 
 echo "OK: signing.pem, idp.pem, VOUCHRYX_REVOKE_KEYS and VOUCHRYX_TRUSTED_ISSUERS are all"
-echo "    unchanged across a second run of the delegation section, and its origin follows the bind in .env."
+echo "    unchanged across a second run of the delegation section, and its origin follows the bind in .env,"
+echo "    and no key is minted by an image whose signature was refused."

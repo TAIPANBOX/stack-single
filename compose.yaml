@@ -1083,8 +1083,9 @@ services:
     command: ["mcp-broker"]
     environment:
       TOKENFUSE_MCP_ADDR: 0.0.0.0:4200
-      # The default upstream is not used; a request names one with
-      # `X-Fuse-Mcp-Upstream`. `scopyx` is whichever of scopyx and scopyx-browser
+      # A request names its upstream with `X-Fuse-Mcp-Upstream`. One that names
+      # none goes to the first name in alphabetical order, `scopyx`, whether or
+      # not this box runs it: name one. `scopyx` is whichever of scopyx and scopyx-browser
       # the box runs (they bind the same name; never both). On a box with only
       # one of the planes, the other upstream is simply never called.
       TOKENFUSE_MCP_UPSTREAMS: typryx=http://typryx:4320/mcp,scopyx=http://scopyx:4300

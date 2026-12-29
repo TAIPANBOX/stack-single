@@ -40,7 +40,7 @@
 # runs no JavaScript, which is right for most boxes and wrong for agents that
 # read pages assembled in the browser.
 #
-#   WITH_BROWSER=1 ./install.sh           # also builds stack/scopyx-browser:dev
+#   WITH_BROWSER=1 ./install.sh           # also builds stack.invalid/scopyx-browser:dev
 #   WITH_RECORD=0 ./install.sh            # turns the record plane off (on by default, from the pinned image)
 #   WITH_TYPED=1 ./install.sh             # pulls AND starts the typed plane (stub backend)
 #   TYPED_MODE=jev TYPED_JEV_KEY_FILE=/path/to/key ./install.sh
@@ -2985,13 +2985,30 @@ COSIGN_VERSION="v3.1.3"
 COSIGN_SHA256_amd64="4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71"
 # shellcheck disable=SC2034 # read by name, as ${!want}, in cosign_install below
 COSIGN_SHA256_arm64="c5d324e091826b0d7a78eb16fef316450b4eb9aaec045611c08ba06f5e73220a"
-# A signature is accepted only from the release workflow of a TAIPANBOX repository
-# (release.yml), or from stack-k8s's tunnel image workflow (tunnel-images.yml, stack-caddy
-# and stack-wg), run on a version tag and signed through GitHub's own OIDC issuer. Nothing
-# wider: not another workflow file, not a branch, not another organisation. Since 1.15.0
-# the console comes from genaryx's own release.yml, so stack-k8s's console-image.yml signs
-# nothing this launcher runs and is no longer accepted.
-TAIPANBOX_SIGNER='^https://github\.com/TAIPANBOX/(?:[A-Za-z0-9._-]+/\.github/workflows/release\.yml|stack-k8s/\.github/workflows/tunnel-images\.yml)@refs/tags/v[0-9][A-Za-z0-9._+-]*$'
+# A signature is accepted only from the workflow of the image's OWN repository, run on a
+# version tag and signed through GitHub's own OIDC issuer. One line an image: its name under
+# ghcr.io/taipanbox/, the TAIPANBOX repository that owns it, and the workflow file there that
+# signs it. One identity for the whole account would let the release workflow of any
+# repository sign for the gateway. An image with no line here is refused, so a new one is
+# added here first. stack-k8s keeps the same table in policy/image-policy.yaml.
+IMAGE_SIGNERS='
+agent-conform agent-stack-go release.yml
+costcrew costcrew release.yml
+genaryx genaryx release.yml
+heraldyx heraldyx release.yml
+idryx idryx release.yml
+keyryx keyryx release.yml
+mockryx mockryx release.yml
+scopyx scopyx release.yml
+stack-caddy stack-k8s tunnel-images.yml
+stack-wg stack-k8s tunnel-images.yml
+tokenfuse tokenfuse release.yml
+tokenfuse-control-plane tokenfuse release.yml
+trailryx-node trailryx release.yml
+typryx typryx release.yml
+vouchryx vouchryx release.yml
+wardryx wardryx release.yml
+'
 TAIPANBOX_ISSUER='https://token.actions.githubusercontent.com'
 
 cosign_install() {
@@ -3027,15 +3044,38 @@ cosign_install() {
   mv -f "$dest.download" "$dest"
 }
 
+# The one identity REF may be signed by, as the regexp cosign takes. 1: no signer is known for
+# this image. 2: its name can be ours, and it names no whole digest. The name is the path, never the
+# tag, and it matches a line of the table whole.
+image_signer_for() { # REF
+  local name repo wf
+  [[ "$1" =~ ^ghcr\.io/taipanbox/[a-z0-9._-]+([:@].*)?$ ]] || return 1
+  [[ "$1" =~ ^ghcr\.io/taipanbox/([a-z0-9._-]+)(:[A-Za-z0-9_][A-Za-z0-9._-]*)?@sha256:[0-9a-f]{64}$ ]] || return 2
+  while read -r name repo wf; do
+    [ "$name" = "${BASH_REMATCH[1]}" ] || continue
+    printf '^https://github\\.com/TAIPANBOX/%s/\\.github/workflows/%s@refs/tags/v[0-9][A-Za-z0-9._+-]*$\n' "$repo" "${wf//./\\.}"
+    return 0
+  done <<<"$IMAGE_SIGNERS"
+  return 1
+}
+
 image_verify() {
-  local ref="$1" out why name
+  local ref="$1" out why name signer rc=0
   name="${ref%%@*}"
+  signer="$(image_signer_for "$ref")" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) die "$ref names no digest (ghcr.io/taipanbox/<name>:<tag>@sha256:<64 hex>), so a signature on it would not say which bytes run. It was not pulled and the stack was not started. If a line in .env sets it, add the digest or remove the line" ;;
+    *) die "no signer is known for $name, so it was not pulled and the stack was not started. This installer runs only the images it can hold to their own repository's release workflow. If a line in .env sets it, remove that line" ;;
+  esac
   # cosign's stderr is kept, so a refusal can say whether the image has no signature or
   # cosign could not reach the services that check one.
-  if ! out="$("$STACK_DIR/bin/cosign" verify --certificate-identity-regexp "$TAIPANBOX_SIGNER" --certificate-oidc-issuer "$TAIPANBOX_ISSUER" "$ref" 2>&1 >/dev/null)"; then
+  if ! out="$("$STACK_DIR/bin/cosign" verify --certificate-identity-regexp "$signer" --certificate-oidc-issuer "$TAIPANBOX_ISSUER" "$ref" 2>&1 >/dev/null)"; then
     why="$(grep -i -m1 'error' <<<"$out" || printf '%s' "${out%%$'\n'*}")"
-    if grep -qiE 'no matching signatures|no signatures found' <<<"$out"; then
-      die "$name has no signature from a TAIPANBOX release workflow for its digest, so it was not pulled and the stack was not started"
+    if grep -qiE 'no matching CertificateIdentity' <<<"$out"; then
+      die "$name is signed, but not by the release workflow of its own repository, so it was not pulled and the stack was not started. cosign said: $why"
+    elif grep -qiE 'no matching signatures|no signatures found' <<<"$out"; then
+      die "$name has no signature from the release workflow of its own repository for its digest, so it was not pulled and the stack was not started"
     elif grep -qiE 'tuf|trusted root|trusted_root' <<<"$out"; then
       die "could not reach the Sigstore trust root at tuf-repo-cdn.sigstore.dev, so $name was not checked and was not pulled. This install needs outbound HTTPS to tuf-repo-cdn.sigstore.dev (see README, \"What the install needs from the network\"). cosign said: $why"
     elif grep -qi 'ghcr.io' <<<"$out"; then
@@ -3045,6 +3085,19 @@ image_verify() {
     fi
   fi
   note "signature verified: $name"
+}
+
+# An image compose names that is not on ghcr.io, so no signature of ours is on it. busybox and
+# postgres are the tree's own, pinned by digest in compose.yaml. Anything else is the operator's
+# (a local build, a line in .env, compose.override.yaml) and runs only when it is on this box
+# already: put there on purpose, never pulled by this run on the word of one line. The names of
+# images built here have a rule of their own (the local-images block).
+image_outside() { # REF
+  [[ ! "$1" =~ ^(busybox|postgres):[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || return 0
+  if image_local_check "$1"; then return 0; fi
+  docker image inspect "$1" >/dev/null 2>&1 \
+    || die "$1 is not one of ours and is not on this box, so nobody checked it. It was not pulled and the stack was not started. If you chose it, run: docker pull $1. If not, remove the line that names it from .env or compose.override.yaml"
+  note "$1 is not one of ours, so its signature is not checked. It runs because it is on this box already"
 }
 # image-verify: end
 
@@ -6591,10 +6644,130 @@ fi
 # pull. Both are small next to what used to be here.
 #
 # BUILD_FROM_SOURCE=1 restores the old path in full, for the two cases a
-# registry does not serve: a change that is not released yet, and a box that
-# cannot reach ghcr.io. It is the same escape hatch, and the same name, that
-# stack-k8s/cloud/*/deploy-*.sh carries.
+# registry does not serve: a change that is not released yet, and a plane of
+# your own checkout. It still needs ghcr.io: the console's build starts from
+# engine images there, and the planes it does not build run as published. It is
+# the same escape hatch, and the same name, that stack-k8s/cloud/*/deploy-*.sh carries.
 BUILD_FROM_SOURCE="${BUILD_FROM_SOURCE:-}"
+
+# local-images: begin
+# The images BUILD_FROM_SOURCE builds, and the .env line that points compose at each: the variable, then the name.
+# Without these lines a build compiles every plane and then runs the PUBLISHED ones anyway, which is the worst of
+# both: the wait is paid and the change being tested is not what runs.
+#
+# Each is built as `stack.invalid/<name>:dev`. Until 1.24.0 it was `stack/<name>:dev`, which is also a name on Docker
+# Hub: with the image gone, or never built, docker pulls whatever somebody put there, checked by nobody. .invalid is
+# a domain that never resolves (RFC 6761), so docker runs the image that is on this box or fails, now and when a
+# person starts a profile later (CLAUDE.md invariant 44).
+#
+# An image counts as built here only when its id is the one this installer recorded right after its own build, in
+# .local-images (root's, 0600). Its name says nothing: an image under an old `stack/<name>:dev` may be the one docker
+# fetched from Docker Hub, so it is never given the new name, and never removed either. A line that names an image
+# with no such record leaves .env, so compose goes back to the published image it pins and section 3c checks that
+# one. A build from source points the line at the new name instead, which nothing can answer for until it is built.
+# Only the exact names this installer writes are touched: another value is the operator's. What compose makes of
+# the file, however a line is spelled, is judged by image_local_check before anything runs.
+#
+# One asymmetry worth the line: the published gateway and control plane are two images, and the local build is one
+# carrying both binaries. The `command:` entries need no switch because stack-k8s/images/tokenfuse.Dockerfile
+# installs the gateway under BOTH names, `tokenfuse` and `tokenfuse-gateway`, so the one compose names resolves.
+LOCAL_IMAGES='
+WARDRYX_IMAGE wardryx
+IDRYX_IMAGE idryx
+HERALDYX_IMAGE heraldyx
+SCOPYX_IMAGE scopyx
+SCOPYX_BROWSER_IMAGE scopyx-browser
+TOKENFUSE_IMAGE tokenfuse
+TOKENFUSE_CLOUD_IMAGE tokenfuse
+CONSOLE_IMAGE genaryx
+TRAILRYX_IMAGE trailryx
+CADDY_IMAGE caddy
+WG_IMAGE wg
+'
+# An image compose resolved, when it bears a name of the table. 1: it bears none. It dies on the older
+# `stack/<name>:dev`, with Docker Hub's host before it or not: that name can be pulled, and no record is ever kept
+# under it. Under the present name only the recorded id counts. A build from source passes a name nothing here
+# answers to (the browser, not built), because docker cannot fetch it either.
+image_local_check() { # REF
+  local var name old="" host="${1%%/*}"
+  host="${host,,}"
+  if [[ "$1" =~ ^([^/]+/)?stack/([a-z-]+):dev(@.*)?$ ]]; then
+    case "${BASH_REMATCH[1]:+$host}" in
+      ""|docker.io|*.docker.io|docker.io:*|*.docker.io:*) old="${BASH_REMATCH[2]}" ;;
+    esac
+  fi
+  while read -r var name; do
+    [ -n "$var" ] || continue
+    if [ "$old" = "$name" ] || [ "$old" = genaryx-console ]; then
+      die "$1 is the name an earlier version gave an image it built here, and it is also a name on Docker Hub, so nothing says whose image it is. It was not used and the stack was not started. Remove the line that names it from .env or compose.override.yaml and run again, with BUILD_FROM_SOURCE=1 if you want a build of your own"
+    fi
+    [ "$1" = "stack.invalid/$name:dev" ] || continue
+    if local_image_is_ours "$name"; then
+      note "$name runs from the image this box built"
+      return 0
+    fi
+    if docker image inspect "$1" >/dev/null 2>&1; then
+      die "$1 is on this box, and it is not the image this installer recorded when it built $name. It was not used and the stack was not started. Remove it (docker rmi $1) and the line that names it in .env, or build it again with BUILD_FROM_SOURCE=1 (the browser: WITH_BROWSER=1 too)"
+    fi
+    [ -z "${BUILD_FROM_SOURCE:-}" ] || return 0
+    die "$1 is a build that is not on this box. The stack was not started. Remove the line that names it from .env or compose.override.yaml, or build it with BUILD_FROM_SOURCE=1 (the browser: WITH_BROWSER=1 too)"
+  done <<<"$LOCAL_IMAGES"
+  return 1
+}
+# The ghcr.io images a Dockerfile names (a base, a copy out of one, an ARG's default) end up in what it builds, so
+# each is held to its own repository's signature before the build pulls it.
+build_bases_verify() { # DOCKERFILE
+  local img bases
+  bases="$(grep -v '^[[:space:]]*#' "$1" | grep -oiE "ghcr\.io/[^][:space:],\"'}]+" | sort -u)" || bases=""
+  [ -n "$bases" ] || return 0
+  cosign_install
+  while read -r img; do image_verify "$img"; done <<<"$bases"
+}
+local_image_built() { # NAME: right after its `docker build`, the id of what was built, recorded
+  local id rec="$STACK_DIR/.local-images"
+  id="$(docker image inspect --format '{{.Id}}' "stack.invalid/$1:dev" 2>/dev/null)" || id=""
+  [ -n "$id" ] || die "docker does not show the image it just built, stack.invalid/$1:dev"
+  if ! ( umask 077
+    { grep -v "^$1 " "$rec" 2>/dev/null || true; printf '%s %s\n' "$1" "$id"; } | sort >"$rec.new" ) \
+    || ! mv -f "$rec.new" "$rec"; then
+    die "could not record in $rec that this box built $1"
+  fi
+}
+local_image_is_ours() { # NAME: the image under its name is the one the record holds
+  local id
+  id="$(docker image inspect --format '{{.Id}}' "stack.invalid/$1:dev" 2>/dev/null)" && [ -n "$id" ] || return 1
+  grep -qxF -- "$1 $id" "$STACK_DIR/.local-images" 2>/dev/null
+}
+local_images_settle() {
+  local var name cur want
+  while read -r var name; do
+    [ -n "$var" ] || continue
+    want="stack.invalid/$name:dev"
+    # The last line, which is the one compose takes, without its quotes.
+    cur="$(sed -n "s/^$var=//p" "$STACK_DIR/.env" | tail -1)"
+    cur="${cur#[\'\"]}"
+    cur="${cur%[\'\"]}"
+    case "$cur" in
+      "stack/$name:dev"|"$want") ;;
+      stack/genaryx-console:dev) [ "$var" = CONSOLE_IMAGE ] || continue ;; # the console's tag before 1.15.0
+      "") # no line yet: a build writes one, as it always has, and leaves an empty one alone
+        [ -n "$BUILD_FROM_SOURCE" ] || continue
+        if grep -q "^$var=" "$STACK_DIR/.env"; then continue; fi
+        ;;
+      *) continue ;;
+    esac
+    if local_image_is_ours "$name"; then
+      [ "$cur" = "$want" ] || typed_set_env "$var" "$want"
+    elif [ -n "$BUILD_FROM_SOURCE" ]; then
+      [ "$cur" = "$want" ] || typed_set_env "$var" "$want"
+      note "$name was not built, so what runs it does not start until it is (the browser: WITH_BROWSER=1). $var names $want, which no registry has"
+    else
+      typed_forget_env "$var"
+      note "$var named $cur, and this box has no record of building it, so the line left .env and the published image runs. For a build of your own, run BUILD_FROM_SOURCE=1 ./install.sh"
+    fi
+  done <<<"$LOCAL_IMAGES"
+}
+# local-images: end
 
 # The image definitions, fetched ONLY on the build path (CLAUDE.md invariant 76). Every image this
 # launcher runs is published, so the ordinary path reads nothing of stack-k8s, and a tarball of its
@@ -6661,17 +6834,21 @@ if [ -n "$BUILD_FROM_SOURCE" ]; then
   for pair in wardryx:wardryx idryx:idryx heraldyx:heraldyx scopyx:scopyx; do
     name="${pair%%:*}"; repo="${pair##*:}"
     note "building $name"
+    build_bases_verify stack-k8s/images/go-service.Dockerfile
     docker build -q -f stack-k8s/images/go-service.Dockerfile \
-      --build-arg SERVICE="$name" --build-arg SRC="./$repo" -t "stack/$name:dev" . >/dev/null \
+      --build-arg SERVICE="$name" --build-arg SRC="./$repo" -t "stack.invalid/$name:dev" . >/dev/null \
       || die "image build failed: $name"
+    local_image_built "$name"
   done
   if [ -n "${WITH_BROWSER:-}" ]; then
     [ -f "$SRC_DIR/stack-k8s/images/scopyx-browser.Dockerfile" ] \
       || die "WITH_BROWSER is set but the stack-k8s tarball has no images/scopyx-browser.Dockerfile"
     note "building scopyx-browser (about 1GB, and slow: it installs chromium)"
+    build_bases_verify stack-k8s/images/scopyx-browser.Dockerfile
     docker build -q -f stack-k8s/images/scopyx-browser.Dockerfile \
-      --build-arg SRC=./scopyx -t stack/scopyx-browser:dev . >/dev/null \
+      --build-arg SRC=./scopyx -t stack.invalid/scopyx-browser:dev . >/dev/null \
       || die "image build failed: scopyx-browser"
+    local_image_built scopyx-browser
   fi
   if [ -n "$BUILD_FROM_SOURCE" ]; then
     [ -f "$SRC_DIR/stack-k8s/images/trailryx.Dockerfile" ] \
@@ -6682,23 +6859,29 @@ if [ -n "$BUILD_FROM_SOURCE" ]; then
     # and unlike go-service.Dockerfile, which is where the SRC form came from.
     # Built with the wrong context it dies at `cargo build` with "could not
     # find Cargo.toml in /src", ten minutes in.
+    build_bases_verify stack-k8s/images/trailryx.Dockerfile
     docker build -q -f stack-k8s/images/trailryx.Dockerfile \
-      -t stack/trailryx:dev ./trailryx >/dev/null \
+      -t stack.invalid/trailryx:dev ./trailryx >/dev/null \
       || die "image build failed: trailryx"
+    local_image_built trailryx
   fi
   note "building tokenfuse (gateway + cloud)"
-  docker build -q -f stack-k8s/images/tokenfuse.Dockerfile -t stack/tokenfuse:dev ./tokenfuse >/dev/null \
+  build_bases_verify stack-k8s/images/tokenfuse.Dockerfile
+  docker build -q -f stack-k8s/images/tokenfuse.Dockerfile -t stack.invalid/tokenfuse:dev ./tokenfuse >/dev/null \
     || die "image build failed: tokenfuse"
+  local_image_built tokenfuse
   if [ -d genaryx-a360 ]; then
     note "building the console (four languages, it hosts the tools it runs)"
     # genaryx's own root Dockerfile, the one its release builds the published image from (v0.1.0 and
     # later); its four tools arrive as named build contexts, the checkouts cloned above. The stack-k8s
     # console.Dockerfile it replaced is no longer read.
+    build_bases_verify genaryx-a360/Dockerfile
     docker build -q -f genaryx-a360/Dockerfile \
       --build-context qryx=./qryx --build-context mockryx=./mockryx \
       --build-context verdryx=./verdryx --build-context engram=./engram \
-      -t stack/genaryx:dev genaryx-a360 >/dev/null \
+      -t stack.invalid/genaryx:dev genaryx-a360 >/dev/null \
       || die "image build failed: console"
+    local_image_built genaryx
   fi
 fi
 
@@ -6706,11 +6889,15 @@ fi
 # everything else in 3c and built here only when the operator asked to build.
 if [ -n "$BUILD_FROM_SOURCE" ]; then
   note "building caddy (TLS for the console)"
-  docker build -q -f stack-k8s/images/caddy.Dockerfile -t stack/caddy:dev stack-k8s >/dev/null \
+  build_bases_verify stack-k8s/images/caddy.Dockerfile
+  docker build -q -f stack-k8s/images/caddy.Dockerfile -t stack.invalid/caddy:dev stack-k8s >/dev/null \
     || die "image build failed: caddy"
+  local_image_built caddy
   note "building wg (the operator's tunnel)"
-  docker build -q -f stack-k8s/images/wg.Dockerfile -t stack/wg:dev stack-k8s >/dev/null \
+  build_bases_verify stack-k8s/images/wg.Dockerfile
+  docker build -q -f stack-k8s/images/wg.Dockerfile -t stack.invalid/wg:dev stack-k8s >/dev/null \
     || die "image build failed: wg"
+  local_image_built wg
 fi
 cd "$STACK_DIR"
 
@@ -7039,35 +7226,9 @@ add_env_default CONSOLE_REVOKE_KEY "$(gen 40)"
 # compose's own `${VOUCHRYX_TRUSTED_ISSUERS:-}` treats its absence exactly
 # like an empty value.
 
-# When the operator asked to build, compose has to be pointed at what was
-# built. Without these nine lines a BUILD_FROM_SOURCE install compiles every
-# plane and then runs the PUBLISHED ones anyway, which is the worst of both:
-# the wait is paid and the change being tested is not what runs.
-#
-# `add_env_default`, so a box that already carries an override keeps it.
-#
-# One asymmetry worth the line: the published gateway and control plane are two
-# images, and the local build is one carrying both binaries. The `command:`
-# entries need no switch because stack-k8s/images/tokenfuse.Dockerfile installs
-# the gateway under BOTH names, `tokenfuse` and `tokenfuse-gateway`, so the one
-# compose names resolves either way.
-if [ -n "$BUILD_FROM_SOURCE" ]; then
-  add_env_default WARDRYX_IMAGE          stack/wardryx:dev
-  add_env_default IDRYX_IMAGE            stack/idryx:dev
-  add_env_default HERALDYX_IMAGE         stack/heraldyx:dev
-  add_env_default SCOPYX_IMAGE           stack/scopyx:dev
-  add_env_default SCOPYX_BROWSER_IMAGE   stack/scopyx-browser:dev
-  add_env_default TOKENFUSE_IMAGE        stack/tokenfuse:dev
-  add_env_default TOKENFUSE_CLOUD_IMAGE  stack/tokenfuse:dev
-  # console-dev-tag: a .env from 1.14.x or earlier names the old local tag, which add_env_default never rewrites,
-  # so compose would go on running the stale console built before 1.15.0. That exact line, and no other, moves.
-  sed -i 's#^CONSOLE_IMAGE=stack/genaryx-console:dev$#CONSOLE_IMAGE=stack/genaryx:dev#' .env \
-    || die "could not move CONSOLE_IMAGE in .env to the console's new local tag"
-  add_env_default CONSOLE_IMAGE          stack/genaryx:dev
-  add_env_default TRAILRYX_IMAGE         stack/trailryx:dev
-  add_env_default CADDY_IMAGE            stack/caddy:dev
-  add_env_default WG_IMAGE               stack/wg:dev
-fi
+# What BUILD_FROM_SOURCE built, or a line an earlier version left, settled in .env before any image is used
+# (the local-images block in section 2).
+local_images_settle
 
 # Out of this shell's memory now that it is on disk at 0600.
 SMTP_PASS=""
@@ -7461,10 +7622,22 @@ posture and README says so."
   # Deliberately no `-kid`: vouchryx signs with the key's own RFC 7638
   # thumbprint, never a label a keygen run was given, so naming one here would
   # only mislabel a file nothing reads by that name.
+  #
+  # This runs before section 3c pulls and checks the images, so the image is checked here first: docker
+  # would otherwise pull it for this run with nobody asking who signed it (invariant 44).
+  VX_KEYGEN_IMAGE="${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd}"
+  # A build from source is no exception: it does not build vouchryx.
+  vx_keygen_image_check() { # IMAGE
+    case "$1" in
+      ghcr.io/*) cosign_install; image_verify "$1" ;;
+      *) image_outside "$1" ;;
+    esac
+  }
   if [ ! -f delegation/signing.pem ]; then
     note "vouchryx: minting a signing key"
+    vx_keygen_image_check "$VX_KEYGEN_IMAGE"
     docker run --rm --user 0:0 -v "$STACK_DIR/delegation:/out" \
-        --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd}" \
+        --entrypoint vouchryx-demo "$VX_KEYGEN_IMAGE" \
         keygen -out /out/signing >/dev/null \
       || die "could not mint vouchryx's signing key"
     chown 20002:20002 delegation/signing.pem delegation/signing.jwks.json
@@ -7480,8 +7653,9 @@ posture and README says so."
   if [ -z "$VOUCHRYX_TRUSTED_ISSUERS" ] && [ -n "${WITH_DELEGATION_DEMO_ISSUER:-}" ]; then
     if [ ! -f delegation/idp.pem ]; then
       note "vouchryx: minting a demo issuer (WITH_DELEGATION_DEMO_ISSUER=1, never for production)"
+      vx_keygen_image_check "$VX_KEYGEN_IMAGE"
       docker run --rm --user 0:0 -v "$STACK_DIR/delegation:/out" \
-          --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd}" \
+          --entrypoint vouchryx-demo "$VX_KEYGEN_IMAGE" \
           keygen -out /out/idp -kid stack-single-demo-idp >/dev/null \
         || die "could not mint the demo issuer key"
       chown 20002:20002 delegation/idp.pem delegation/idp.jwks.json
@@ -7523,9 +7697,19 @@ vx_doors_issuer_check
 # exist until section 3 has written it. Asked any earlier, compose refuses the
 # whole file over the `:?` variables it is right to demand.
 #
-# Nothing is pulled when the operator asked to build instead: section 2 already
-# produced the `stack/*:dev` tags, and pulling published images on top of them
-# would download what this box was told not to use.
+# Nothing is pulled here when the operator asked to build instead: section 2 already
+# produced the local images, and compose fetches the published ones it still needs
+# when it starts them. Every one of those is checked here first, all the same.
+every_image() { # each image compose can name, every profile on
+  # '*' is every profile, one that only compose.override.yaml has included. The names stay beside it for a
+  # compose that does not know it. The two lists are the same on Compose 2.26.1 and 5.8.1 (measured 2026-12-29).
+  local p every=(--profile '*')
+  for p in $PROFILES_INSTALLED $PROFILES_OPERATOR; do every+=(--profile "$p"); done
+  GATEWAY_CLIENT_KEYS="${GATEWAY_CLIENT_KEYS:-not-written-before-section-3e:none}" "${COMPOSE[@]}" "${every[@]}" config --images 2>/dev/null | sort -u
+}
+drill_image() { # the fire drills' image, which no list below names (invariant 74)
+  GATEWAY_CLIENT_KEYS="${GATEWAY_CLIENT_KEYS:-not-written-before-section-3e:none}" "${COMPOSE[@]}" config --images mockryx-drill 2>/dev/null | head -1
+}
 if [ -z "$BUILD_FROM_SOURCE" ]; then
   say "pulling published images"
   # Invariant 44: the cosign binary that checks our images is fetched and checked first.
@@ -7553,6 +7737,7 @@ if [ -z "$BUILD_FROM_SOURCE" ]; then
   # named so that `config --images` resolves the same set docker will run.
   [ "$DOOR_ON" != 1 ] || profiles+=(--profile openai-door)
   pulled=0
+  checked=""
   # The client keys are written in section 3e, after this pull, and compose refuses
   # to render a file whose gateway has none. So a first install gives this READ of
   # the configuration a stand-in that is never written anywhere or started with;
@@ -7565,6 +7750,13 @@ if [ -z "$BUILD_FROM_SOURCE" ]; then
         note "pulling $img"
         docker pull -q "$img" >/dev/null || die "could not pull $img"
         pulled=$((pulled + 1))
+        checked="$checked$img
+"
+        ;;
+      ?*)
+        image_outside "$img"
+        checked="$checked$img
+"
         ;;
     esac
   done < <(GATEWAY_CLIENT_KEYS="${GATEWAY_CLIENT_KEYS:-not-written-before-section-3e:none}" "${COMPOSE[@]}" "${profiles[@]}" config --images 2>/dev/null | sort -u)
@@ -7572,22 +7764,48 @@ if [ -z "$BUILD_FROM_SOURCE" ]; then
   # passes, so the list above never names it, and `docker compose run --rm mockryx-drill` would pull an image nobody
   # checked. Named on its own, compose resolves its image without its profile (measured on Compose 2.26.1 and 5.6.1,
   # 2026-11-08), so it is checked and pulled here like every other image of ours, and nothing is started.
-  drill_img="$(GATEWAY_CLIENT_KEYS="${GATEWAY_CLIENT_KEYS:-not-written-before-section-3e:none}" "${COMPOSE[@]}" config --images mockryx-drill 2>/dev/null | head -1)"
+  drill_img="$(drill_image)"
   [ -n "$drill_img" ] || die "compose resolved no image for mockryx-drill. Is compose.yaml the one this installer shipped?"
   if [[ "$drill_img" == ghcr.io/* ]]; then
     image_verify "$drill_img"
     note "pulling $drill_img (the fire drills, run by a person)"
     docker pull -q "$drill_img" >/dev/null || die "could not pull $drill_img"
     pulled=$((pulled + 1))
+    checked="$checked$drill_img
+"
   else
-    note "mockryx-drill runs $drill_img, which is not one of ours, so its signature is not checked (MOCKRYX_IMAGE in .env)"
+    image_outside "$drill_img"
   fi
+  # The images of the profiles this run does not start. A person starts some of them later with
+  # `docker compose --profile P up -d`, and section 5 re-ups a running one, and compose would pull each with nobody
+  # asking who signed it. So each is checked here, by the digest compose will pull, and none is pulled.
+  optional="$(every_image)" || optional=""
+  [ -n "$optional" ] || die "compose named no image with every profile on, so the optional ones were not checked. Is compose.yaml the one this installer shipped?"
+  while read -r img; do
+    if grep -qxF -- "$img" <<<"$checked"; then continue; fi
+    case "$img" in
+      ghcr.io/*) image_verify "$img" ;;
+      ?*) image_outside "$img" ;;
+    esac
+  done <<<"$optional"
   # A pull loop that pulled nothing is the failure this catches, and it is not
   # hypothetical: `config --images` printing an empty list, or every line
   # missing the `ghcr.io/` prefix after a rename, both leave every plane absent
   # while every line above still reads as success.
   [ "$pulled" -gt 0 ] || die "no ghcr.io image was pulled; compose named none. Is compose.yaml the one this installer shipped?"
   note "pulled $pulled published image(s); nothing was compiled"
+else
+  # A build from source holds what it did not build to the same table, before any of it runs: compose pulls those
+  # by the digest checked here. Everything it built has to be the image it recorded.
+  cosign_install
+  named="$(every_image)" || named=""
+  [ -n "$named" ] || die "compose named no image with every profile on, so none was looked at. Is compose.yaml the one this installer shipped?"
+  while read -r img; do
+    case "$img" in
+      ghcr.io/*) image_verify "$img" ;;
+      ?*) image_outside "$img" ;;
+    esac
+  done < <(printf '%s\n%s\n' "$named" "$(drill_image)" | sort -u)
 fi
 
 # ---- 3c. policy.yaml, read by the wardryx this run starts ---------------------

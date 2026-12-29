@@ -21,8 +21,10 @@ Rekor transparency log or Fulcio, because the inclusion proof travels with the
 signature. Blocking either host did not stop the check. Blocking the trust root
 host or the registry did.
 
-`BUILD_FROM_SOURCE=1` builds the planes locally. It pulls no published image and
-checks no signature, so it does not fetch cosign either.
+`BUILD_FROM_SOURCE=1` builds the planes locally, and needs the same hosts. The planes it does
+not build (vouchryx and keyryx among them) run as published, and the console's build starts
+from engine images on `ghcr.io`. Each of those is held to its own repository's signature
+first, so this path fetches cosign too.
 
 ## Compose profiles: what a re-run does to each one
 
@@ -49,17 +51,40 @@ that build and nothing else.
 The images this project publishes (`ghcr.io/taipanbox/...`) are also signed,
 keyless, by the release workflow that built them, and carry a provenance
 attestation. Before the installer pulls one of them it checks that signature
-against the release workflows of the TAIPANBOX repositories, and the two stack-k8s image workflows, on a version tag. The installer fetches a pinned cosign release,
+against the release workflow of that image's own repository, on a version tag: a
+gateway image signed by another TAIPANBOX repository is refused. An image with no
+known signer is refused too. The images of the profiles this run does not start are
+checked and not pulled, so a profile you start later pulls bytes that were checked.
+The installer fetches a pinned cosign release,
 checks its SHA-256 before anything can run it, and refuses to start the stack
 if one of our images does not verify. The refusal names the image and stops
 before anything is pulled further or started.
+
+An image you name yourself in `.env` or `compose.override.yaml`:
+
+- one of ours needs its digest (`ghcr.io/taipanbox/<name>:<tag>@sha256:...`). A tag alone
+  is refused, because a tag can move after the check;
+- one from another organisation on `ghcr.io` is refused, on the box or not, because no
+  signer is known for it. Give it a name of your own (`docker tag`) if you mean to run it;
+- one from another registry, or with a name of your own, runs only when it is on the box
+  already. Build it there, or `docker pull` it yourself first. The installer never pulls
+  it, and says that its signature is not checked;
+- `stack/<name>:dev`, the name earlier versions gave a local build, is refused however the
+  line is written, because it is also a name on Docker Hub.
 
 What this does not do:
 
 - Third-party images (`busybox`, `postgres`) are pinned by digest but are not
   signature-checked. Nothing here verifies who published them.
 - `BUILD_FROM_SOURCE=1` builds the planes on your own box. Nothing built that way
-  is signed or checked. It is your choice to make, and the installer says so.
+  is signed. The published images beside it, and those a build starts from, are checked like
+  any other. It is your choice to make, and the installer says so. In `.env`
+  such an image is named `stack.invalid/<name>:dev`, a name no registry can answer for,
+  so a build that is missing fails to start and is never fetched from Docker Hub. The
+  installer records the id of each image it builds, and a later run keeps only those. An image under such a name with another id stops the install. A line
+  that names any other build is dropped, and the pinned image is checked and used. Versions
+  before 1.24.0 kept no record, so on such a box run `BUILD_FROM_SOURCE=1` again if you want
+  your own build. The older images stay on the box, unused.
 - A digest says which bytes a box runs. It does not say those bytes are safe.
   The signature says which release workflow built them.
 - A `*_IMAGE` line in `.env` replaces a pin for that service, and a pin in

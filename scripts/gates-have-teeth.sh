@@ -1019,6 +1019,11 @@ run_case "delegation-key-reused-on-rerun: the signing key is minted on every run
 	"$(py 'edit("install.sh", "if [ ! -f delegation/signing.pem ]; then", "if true; then")')" \
 	"regenerated the signing key"
 
+run_case "delegation-key-reused-on-rerun: a refused signature still mints a key" fail \
+	'./scripts/delegation-key-reused-on-rerun.sh' \
+	"$(py 'edit("install.sh", "ghcr.io/*) cosign_install; image_verify \"$1\" ;;", "ghcr.io/*) cosign_install ;;")')" \
+	"a key was minted after the signature of the image that mints its keys was refused"
+
 # The origin the delegation plane is told to check a hand-off proof against has
 # to follow the bind in .env on a re-run, not the one the run started with.
 run_case "delegation-key-reused-on-rerun: the delegation origin is minted from a stale probe" fail \
@@ -5714,17 +5719,232 @@ run_case "images-are-verified: a refused signature does not stop the install" fa
 
 run_case "images-are-verified: the signer accepts any identity" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "TAIPANBOX/(?:", "(?:")')" \
+	"$(py 'edit("install.sh", "TAIPANBOX/%s/", "[^@]*%.0s/")')" \
+	"accepts a sibling repository"
+
+run_case "images-are-verified: one signer for the whole account again" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "--certificate-identity-regexp \"$signer\"", "--certificate-identity-regexp \x27^https://github\\.com/TAIPANBOX/[A-Za-z0-9._-]+/\\.github/workflows/(release|tunnel-images)\\.yml@refs/tags/v[0-9][A-Za-z0-9._+-]*$\x27")')" \
+	"a gateway image signed by wardryx's release workflow was pulled"
+
+run_case "images-are-verified: a row names another image's repository" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "tokenfuse tokenfuse release.yml", "tokenfuse wardryx release.yml")')" \
+	"the signer of tokenfuse accepts a sibling repository"
+
+run_case "images-are-verified: an image with no row is waved through" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    *) die \"no signer is known for $name,", "    *) return 0; die \"no signer is known for $name,")')" \
+	"an image with no signer here, was pulled"
+
+run_case "images-are-verified: compose runs an image with no row" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v", "ghcr.io/taipanbox/heraldyx-next:v")')" \
+	"heraldyx-next:v0.10.1 has no signer"
+
+run_case "images-are-verified: a name is matched by its beginning" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "[ \"$name\" = \"${BASH_REMATCH[1]}\" ] || continue", "[[ \"${BASH_REMATCH[1]}\" == \"$name\"* ]] || continue")')" \
+	"answers for a name that only starts like a row"
+
+run_case "images-are-verified: a name is matched by a row it begins" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "[ \"$name\" = \"${BASH_REMATCH[1]}\" ] || continue", "[[ \"$name\" == \"${BASH_REMATCH[1]}\"* ]] || continue")')" \
+	"answers for a name a row only starts with"
+
+run_case "images-are-verified: the name is read from the tag" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "[ \"$name\" = \"${BASH_REMATCH[1]}\" ] || continue", "[ \"$name\" = \"${BASH_REMATCH[1]}\" ] || [ \":$name\" = \"${BASH_REMATCH[2]}\" ] || continue")')" \
+	"answers for a tag that is another image's name"
+
+run_case "images-are-verified: a row's name is taken as a pattern" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "([a-z0-9._-]+)(:", "([^:@]+)(:"); edit("install.sh", "taipanbox/[a-z0-9._-]+([:@]", "taipanbox/[^:@]+([:@]"); edit("install.sh", "[ \"$name\" = \"${BASH_REMATCH[1]}\" ] || continue", "[[ \"$name\" == ${BASH_REMATCH[1]} ]] || continue")')" \
+	"answers for a glob"
+
+run_case "images-are-verified: the environment replaces the table" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "done <<<\"$IMAGE_SIGNERS\"\n", "done <<<\"${SIGNERS:-$IMAGE_SIGNERS}\"\n"); edit("scripts/images-are-verified.sh", "nosuchimage wardryx release.yml\")", "nosuchimage wardryx release.yml\", SIGNERS=\"nosuchimage wardryx release.yml\")")')" \
+	"answers for a name with no row"
+
+run_case "images-are-verified: a reference with no digest is accepted" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "@sha256:[0-9a-f]{64}$ ]] || return 2", "(@sha256:[0-9a-f]{64})?$ ]] || return 2")')" \
+	"an image of ours named by tag alone was pulled"
+
+run_case "images-are-verified: a second table is written further down" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  profiles=()\n", "  profiles=()\n  IMAGE_SIGNERS=\"$IMAGE_SIGNERS\"\n")')" \
+	"set in more than one place"
+
+run_case "images-are-verified: cosign is run outside the one mapping" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  profiles=()\n", "  profiles=()\n  \"$STACK_DIR/bin/cosign\" verify --certificate-identity-regexp . x\n")')" \
+	"in a place other than image_verify"
+
+run_case "images-are-verified: the optional profiles are not checked" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  done <<<\"$optional\"\n", "  done <<<\"\"\n")')" \
+	"did not check costcrew exactly once"
+
+run_case "images-are-verified: the operator's profiles are left out of the optional check" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "for p in $PROFILES_INSTALLED $PROFILES_OPERATOR; do every", "for p in $PROFILES_INSTALLED; do every")')" \
+	"did not check costcrew exactly once"
+
+run_case "images-are-verified: the key generator runs an unchecked image" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      vx_keygen_image_check \"$VX_KEYGEN_IMAGE\"\n", "")')" \
+	"runs vouchryx's key generator from an image whose signature was not checked first"
+
+run_case "images-are-verified: another registry's image is waved through" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  docker image inspect \"$1\" >/dev/null 2>&1 \\\n    || die \"$1 is not one of ours", "  true \\\n    || die \"$1 is not one of ours")')" \
+	"which is not ours and not on the box, did not stop the install"
+
+run_case "images-are-verified: a local build keeps its Docker Hub name in .env" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    want=\"stack.invalid/$name:dev\"", "    want=\"stack/$name:dev\"")')" \
+	"still names an image docker would pull from Docker Hub"
+
+run_case "images-are-verified: a missing local build keeps its line in .env" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      typed_forget_env \"$var\"\n      note", "      note")')" \
+	"was not put back to the published pin"
+
+run_case "images-are-verified: the local names are never settled" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "\nlocal_images_settle\n", "\n")')" \
+	"does not settle the local names"
+
+run_case "images-are-verified: a line the installer never wrote is rewritten" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      \"stack/$name:dev\"|\"$want\") ;;", "      stack/*:dev|\"$want\") ;;")')" \
+	"a line the installer never writes was changed"
+
+run_case "images-are-verified: an image name goes into .env beside the settling" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "\nlocal_images_settle\n", "\nlocal_images_settle\nadd_env_default MOCKRYX_IMAGE stack/mockryx:dev\n")')" \
+	"beside the one place that settles them"
+
+run_case "images-are-verified: a built image has no row in the table of local names" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "SCOPYX_BROWSER_IMAGE scopyx-browser\n", "")')" \
+	"builds scopyx-browser and the table of local names has no row for it"
+
+run_case "images-are-verified: a build from source takes any image name" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      ?*) image_outside \"$img\" ;;\n    esac\n  done < <(printf", "      ?*) ;;\n    esac\n  done < <(printf")')" \
+	"on a build from source, did not stop the install"
+
+run_case "images-are-verified: a made-up local name passes for a build" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    [ \"$1\" = \"stack.invalid/$name:dev\" ] || continue\n", "    [[ \"$1\" == stack.invalid/*:dev ]] || continue\n    [ -n \"${BUILD_FROM_SOURCE:-}\" ] && return 0\n")')" \
+	"stack.invalid/x:dev, on a build from source, did not stop the install"
+
+run_case "images-are-verified: an image with no record is renamed as built here" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    esac\n    if local_image_is_ours \"$name\"; then", "    esac\n    if docker image inspect \"stack/$name:dev\" >/dev/null 2>&1; then docker tag \"stack/$name:dev\" \"$want\"; typed_set_env \"$var\" \"$want\"\n    elif local_image_is_ours \"$name\"; then")')" \
+	"an image was given another name"
+
+run_case "images-are-verified: a tag is taken as evidence of a build" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  grep -qxF -- \"$1 $id\" \"$STACK_DIR/.local-images\" 2>/dev/null\n", "  true\n")')" \
+	"HERALDYX_IMAGE names an image this box has no record of building"
+
+run_case "images-are-verified: the recorded id is not compared" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "grep -qxF -- \"$1 $id\" \"$STACK_DIR/.local-images\"", "grep -q -- \"^$1 \" \"$STACK_DIR/.local-images\"")')" \
+	"an image whose id is not the recorded one runs as built here"
+
+run_case "images-are-verified: a build leaves no record" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    local_image_built scopyx-browser\n", "")')" \
+	"builds scopyx-browser and records no image id for it"
+
+run_case "images-are-verified: an image is built under a Docker Hub name again" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "-t stack.invalid/caddy:dev", "-t stack/caddy:dev")')" \
+	"builds an image under a name docker would pull from Docker Hub"
+
+run_case "images-are-verified: the record is readable by everyone" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  if ! ( umask 077\n    { grep -v \"^$1 \"", "  if ! ( umask 022\n    { grep -v \"^$1 \"")')" \
+	"is not root's alone"
+
+run_case "images-are-verified: the installer's own profiles are left out of the optional check" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "for p in $PROFILES_INSTALLED $PROFILES_OPERATOR; do every", "for p in $PROFILES_OPERATOR; do every")')" \
+	"did not check typryx exactly once"
+
+run_case "images-are-verified: a profile only the override file has is not seen" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "local p every=(--profile \x27*\x27)", "local p every=()")')" \
+	"did not check agent-conform exactly once"
+
+run_case "images-are-verified: an older local name compose resolved is waved through" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    if [ \"$old\" = \"$name\" ] || [ \"$old\" = genaryx-console ]; then", "    if false; then")')" \
+	"is not refused as a Docker Hub name"
+
+run_case "images-are-verified: Docker Hub's host before an older local name hides it" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      \"\"|docker.io|*.docker.io|docker.io:*|*.docker.io:*) old", "      \"\") old")')" \
+	"is not refused as a Docker Hub name"
+
+run_case "images-are-verified: a local name is accepted without its record" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    if docker image inspect \"$1\" >/dev/null 2>&1; then\n      die \"$1 is on this box, and", "    if false; then\n      die \"$1 is on this box, and")')" \
+	"a build from source: an image under a local name that is not the recorded one did not stop the install"
+
+run_case "images-are-verified: a build from source checks no published image" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      ghcr.io/*) image_verify \"$img\" ;;\n      ?*) image_outside \"$img\" ;;\n    esac\n  done < <(printf", "      ghcr.io/*) ;;\n      ?*) image_outside \"$img\" ;;\n    esac\n  done < <(printf")')" \
+	"a build from source did not check the published wardryx exactly once"
+
+run_case "images-are-verified: a build starts from an image nobody checked" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    build_bases_verify genaryx-a360/Dockerfile\n", "")')" \
+	"builds genaryx-a360/Dockerfile without checking"
+
+run_case "images-are-verified: the bases of a build are read and not checked" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  while read -r img; do image_verify \"$img\"; done <<<\"$bases\"", "  :")')" \
+	"a base of a build signed by a sibling did not stop the install"
+
+run_case "images-are-verified: an odd name is refused for a missing digest" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  [[ \"$1\" =~ ^ghcr\\.io/taipanbox/[a-z0-9._-]+([:@].*)?$ ]] || return 1", "  [[ \"$1\" == ghcr.io/taipanbox/* ]] || return 1")')" \
+	"is refused for another reason than its name"
+
+run_case "delegation-key-reused-on-rerun: an image from another registry mints a key" fail \
+	'./scripts/delegation-key-reused-on-rerun.sh' \
+	"$(py 'edit("install.sh", "      *) image_outside \"$1\" ;;\n    esac\n  }", "      *) ;;\n    esac\n  }")')" \
+	"a key was minted after an image from another registry"
+
+run_case "delegation-key-reused-on-rerun: a build from source mints with an unchecked image" fail \
+	'./scripts/delegation-key-reused-on-rerun.sh' \
+	"$(py 'edit("install.sh", "ghcr.io/*) cosign_install; image_verify \"$1\" ;;", "ghcr.io/*) [ -n \"${BUILD_FROM_SOURCE:-}\" ] || { cosign_install; image_verify \"$1\"; } ;;")')" \
+	"a key was minted after that signature was refused on a build from source"
+
+run_case "images-are-verified: any busybox passes as the pinned one" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "=~ ^(busybox|postgres):", "=~ (busybox|postgres):")')" \
+	"evil/busybox"
+
+run_case "images-are-verified: the issuer is another one" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "TAIPANBOX_ISSUER=\x27https://token.actions.githubusercontent.com\x27", "TAIPANBOX_ISSUER=\x27https://accounts.example.com\x27")')" \
 	"not the pinned value"
 
 run_case "images-are-verified: the signer accepts a signer from another workflow file" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "/\\.github/workflows/release\\.yml|", "/\\.github/workflows/[^@]+|")')" \
-	"accepts a signer from another workflow file"
+	"$(py 'edit("install.sh", "/workflows/%s@refs", "/workflows/[^@]+%.0s@refs")')" \
+	"accepts another workflow file"
 
 run_case "images-are-verified: the signer refuses the release workflow" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "/\\.github/workflows/release\\.yml|", "/\\.github/workflows/release-x\\.yml|")')" \
+	"$(py 'edit("install.sh", "mockryx mockryx release.yml", "mockryx mockryx release-x.yml")')" \
 	"refuses the release identity"
 
 run_case "images-are-verified: a refused fetch of cosign names no host" fail \
@@ -5739,12 +5959,12 @@ run_case "images-are-verified: an unreachable Sigstore trust root is not named" 
 
 run_case "images-are-verified: a missing signature is reported as having some" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "die \x22$name has no signature from a TAIPANBOX release workflow", "die \x22$name has no signed release from a TAIPANBOX release workflow")')" \
+	"$(py 'edit("install.sh", "die \x22$name has no signature from the release workflow", "die \x22$name has no signed release from the release workflow")')" \
 	"is not reported as having none"
 
 run_case "images-are-verified: the signer accepts a branch ref" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "@refs/tags/v[0-9][A-Za-z0-9._+-]*$", "@refs/[^@]*$")')" \
+	"$(py 'edit("install.sh", "%s@refs/tags/v[0-9][A-Za-z0-9._+-]*$", "%s@refs/[^@]*$")')" \
 	"accepts a branch ref"
 
 run_case "images-are-verified: the verify call skips the transparency log" fail \
@@ -5759,7 +5979,7 @@ run_case "images-are-verified: a cosign binary with the wrong bytes is installed
 
 run_case "images-are-verified: a third-party image goes to cosign" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "      ghcr.io/*)", "      *)")')" \
+	"$(py 'edit("install.sh", "      ghcr.io/*)\n        # Every", "      *)\n        # Every")')" \
 	"for the check to sit in"
 
 run_case "images-are-verified: no image-verify block left to judge" fail \
@@ -5900,6 +6120,18 @@ run_case "no-secret-on-argv: an evidence script passes its enrolment secret on a
 	'./scripts/no-secret-on-argv.sh' \
 	"$(py 'edit("docs/evidence/agent-token-audience/measure.sh", "\"$agent\" \"$htu_token\" \"$AUDIENCE\"", "\"$agent\" \"$ENROL_SECRET\" \"$htu_token\" \"$AUDIENCE\"")')" \
 	"a secret is expanded on a line that runs an argument-carrying program"
+
+# The two readers of a broker answer: a broker that could not reach its tool server says so over HTTP 200, and
+# the evidence run read that as success for as long as it named no upstream.
+run_case "agent-token evidence: an empty list passes for a list of tools" fail \
+	'./docs/evidence/agent-token-audience/measure.sh --readers' \
+	"$(py 'edit("docs/evidence/agent-token-audience/measure.sh", "any(t[\"name\"]==\"ask\" for t in tools)", "True")')" \
+	"listed: an empty list: got yes, want no"
+
+run_case "agent-token evidence: an upstream error passes for an answered call" fail \
+	'./docs/evidence/agent-token-audience/measure.sh --readers' \
+	"$(py 'edit("docs/evidence/agent-token-audience/measure.sh", ",\"upstream error\")", ")")')" \
+	"answered: an upstream nobody reached: got yes, want no"
 
 # ---- 1.4.0: the broker line (invariant 48), the re-run allow-list (53), every profile (50), re-owned volumes (49),
 # the record plane on by default (51), and the costcrew stream's directory (52). Each fault is planted and the
@@ -7171,7 +7403,7 @@ run_case "console-image: the preview key is asked of the first image compose lis
 
 run_case "console-assure: a box built from source keeps the old console tag" fail \
 	"$CAT" \
-	"$(py 'edit("install.sh", "  sed -i '"'"'s#^CONSOLE_IMAGE=stack/genaryx-console:dev$#CONSOLE_IMAGE=stack/genaryx:dev#'"'"' .env \\\n    || die \"could not move CONSOLE_IMAGE in .env to the console'"'"'s new local tag\"\n", "")')" \
+	"$(py 'edit("install.sh", "      stack/genaryx-console:dev) [ \"$var\" = CONSOLE_IMAGE ] || continue ;; # the console\x27s tag before 1.15.0\n", "")')" \
 	"keeps its old console"
 
 run_case "console-assure: the Keys comment is reworded (must pass)" pass \
