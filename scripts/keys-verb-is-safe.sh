@@ -837,8 +837,8 @@ def _():
         f.write("export TRAILRYX_KEYRYX_KID='old'\n")
     b.env_lines.append("export TRAILRYX_KEYRYX_KID='old'")
     b.env_lines = [l for l in b.env_lines if "TRAILRYX_KEYRYX_KID" not in l]
-    rc, out = b.run("keys", "rotate", "trailryx-root", "--why", "щоквартальна зміна", LC_ALL="C")
-    if rc != 0 or "щоквартальна зміна" not in b.journal():
+    rc, out = b.run("keys", "rotate", "trailryx-root", "--why", "τριμηνιαία αλλαγή", LC_ALL="C")
+    if rc != 0 or "τριμηνιαία αλλαγή" not in b.journal():
         fail(f"a pin set twice: ended {rc}: {tail(out)}")
     b.settled("a pin set twice", "trailryx-root")
     if b.run("keys", "resume", LC_ALL="en_US.UTF-8")[0] != 0:
