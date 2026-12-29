@@ -109,11 +109,27 @@ Feature: Images are pinned by digest, and ours are verified before anything star
     # -> gates-have-teeth.sh "images-are-verified: the local names are never settled"
     # -> gates-have-teeth.sh "images-are-verified: a line the installer never wrote is rewritten"
 
+  Scenario: An older local name is refused however the line in .env is written
+    Given a line compose reads as stack/wardryx:dev, with a comment, spaces, quotes, export or docker.io before it
+    When the installer runs, with BUILD_FROM_SOURCE or without
+    Then it stops, says to remove the line, and never advises a docker pull
+    # -> gates-have-teeth.sh "images-are-verified: an older local name compose resolved is waved through"
+    # -> gates-have-teeth.sh "images-are-verified: Docker Hub's host before an older local name hides it"
+
+  Scenario: A build from source holds what it did not build to the same signatures
+    Given BUILD_FROM_SOURCE=1 and a published image signed by a sibling repository
+    When the installer reaches that image, or a build that starts from it, or a key it would mint
+    Then it stops before the image runs
+    # -> gates-have-teeth.sh "images-are-verified: a build from source checks no published image"
+    # -> gates-have-teeth.sh "images-are-verified: a build starts from an image nobody checked"
+    # -> gates-have-teeth.sh "delegation-key-reused-on-rerun: a build from source mints with an unchecked image"
+
   Scenario: An image is taken as built here only on the installer's own record
     Given an image under an older local name, which docker may have fetched from Docker Hub
     When the installer finds no record of building it
     Then it is given no other name and the published image is used
     # -> gates-have-teeth.sh "images-are-verified: an image with no record is renamed as built here"
+    # -> gates-have-teeth.sh "images-are-verified: a local name is accepted without its record"
     # -> gates-have-teeth.sh "images-are-verified: a tag is taken as evidence of a build"
     # -> gates-have-teeth.sh "images-are-verified: the recorded id is not compared"
     # -> gates-have-teeth.sh "images-are-verified: a build leaves no record"

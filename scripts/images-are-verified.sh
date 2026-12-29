@@ -276,8 +276,10 @@ printf '%s' "${STUB_CURL_BYTES:-}" > "$out"
 SH
 
 # docker: logs each pull to STUB_LOG. `compose ... config --images` answers from the
-# files core, optional and drill in STUB_COMPOSE: optional only when a profile is
-# named. `image inspect` knows the one reference in STUB_LOCAL, and the "REF ID" lines of
+# files in STUB_COMPOSE: core always, optional for --profile egress (one a person starts), typed for
+# --profile typed (one the installer starts), override for --profile '*' (one only compose.override.yaml
+# has), drill for the drill named on its own. An old compose knows no '*', so no name stands for another.
+# `image inspect` knows the one reference in STUB_LOCAL, and the "REF ID" lines of
 # STUB_IMAGES.
 cat > "$scratch/bin/docker" <<'SH'
 #!/usr/bin/env bash
@@ -288,8 +290,11 @@ case "$1" in
   compose)
     case "$*" in
       *"config --images mockryx-drill") cat "$STUB_COMPOSE/drill" ;;
-      *"--profile egress "*"config --images") cat "$STUB_COMPOSE/core" "$STUB_COMPOSE/optional" ;;
-      *"config --images") cat "$STUB_COMPOSE/core" ;;
+      *"config --images")
+        cat "$STUB_COMPOSE/core"
+        for p in "egress optional" "typed typed" "* override"; do
+          case "$*" in *"--profile ${p% *} "*) cat "$STUB_COMPOSE/${p#* }" ;; esac
+        done ;;
     esac ;;
 esac
 SH
@@ -575,6 +580,8 @@ section() { # NAME, env assignments: a fresh box, run once; its output in $out, 
 compose_names() { # CORE_EXTRA OPTIONAL_EXTRA DRILL
   { img tokenfuse:v1; echo; img wardryx:v1; echo; echo "busybox:1.36@sha256:$hex"; echo "postgres:16-alpine@sha256:$hex"; [ -z "$1" ] || echo "$1"; } > "$STUB_COMPOSE/core"
   { img costcrew:v1; echo; img scopyx:v1; echo; [ -z "$2" ] || echo "$2"; } > "$STUB_COMPOSE/optional"
+  { img typryx:v1; echo; } > "$STUB_COMPOSE/typed"
+  { img agent-conform:v1; echo; } > "$STUB_COMPOSE/override"
   echo "${3:-$(img mockryx:v1)}" > "$STUB_COMPOSE/drill"
 }
 stopped() { # WHAT, NOT_PULLED: the run stopped, and NOT_PULLED was never pulled
@@ -585,10 +592,10 @@ stopped() { # WHAT, NOT_PULLED: the run stopped, and NOT_PULLED was never pulled
 compose_names "" "" ""
 section good STUB_LOCAL=
 if [ "$rc" -ne 0 ]; then fail "every image is signed by its own repository, yet section 3c stopped: $(tail -1 <<<"$out")"; fi
-for n in tokenfuse wardryx mockryx costcrew scopyx; do
+for n in tokenfuse wardryx mockryx costcrew scopyx typryx agent-conform; do
   [ "$(grep -cF "verify $(img "$n:v1")" "$STUB_LOG")" = 1 ] || fail "section 3c did not check $n exactly once"
 done
-for n in costcrew scopyx; do
+for n in costcrew scopyx typryx agent-conform; do
   if grep -qF "pull $(img "$n:v1")" "$STUB_LOG"; then fail "section 3c pulled $n, whose profile this run does not start"; fi
 done
 if grep -qE 'verify (busybox|postgres)' "$STUB_LOG"; then fail "a third-party image went to cosign"; fi
@@ -607,12 +614,18 @@ for ref in "$(img nosuchimage:v1)" "ghcr.io/otherorg/wardryx:v1@sha256:$hex"; do
   stopped "$ref, an image with no signer here," "$ref"
   grep -qF 'no signer is known for' <<<"$out" || fail "an image with no signer is not reported as one: $(grep '!!' <<<"$out" | head -1)"
 done
+for ref in "ghcr.io/taipanbox/x/wardryx:v1@sha256:$hex" "ghcr.io/taipanbox/Wardryx:v1@sha256:$hex"; do
+  compose_names "$ref" "" ""
+  section odd-name STUB_LOCAL="$ref"
+  stopped "$ref, a name no image of ours has," "$ref"
+  grep -qF 'no signer is known for' <<<"$out" || fail "$ref is refused for another reason than its name: $(grep '!!' <<<"$out" | head -1)"
+done
 compose_names "ghcr.io/taipanbox/wardryx:v2.10.1" "" ""
 section undigested STUB_LOCAL=
 stopped "an image of ours named by tag alone" "ghcr.io/taipanbox/wardryx:v2.10.1"
 grep -qF 'names no digest' <<<"$out" || fail "a reference with no digest is not reported as one: $(grep '!!' <<<"$out" | head -1)"
 
-for ref in "registry.example/gateway:v1@sha256:$hex" "GHCR.IO/taipanbox/tokenfuse:v1@sha256:$hex" "stack/tokenfuse:dev" "evil/busybox:1.36@sha256:$hex" "busybox:latest"; do
+for ref in "registry.example/gateway:v1@sha256:$hex" "GHCR.IO/taipanbox/tokenfuse:v1@sha256:$hex" "stack/x:dev" "registry.example/stack/tokenfuse:dev" "evil/busybox:1.36@sha256:$hex" "busybox:latest"; do
   compose_names "$ref" "" ""
   section elsewhere STUB_LOCAL=
   stopped "$ref, which is not ours and not on the box," "$ref"
@@ -632,19 +645,132 @@ for ref in "stack/scopyx-browser:dev" "stack/x:dev" "stack.invalid/x:dev"; do
   stopped "$ref, a local name of an optional profile that is not on the box," "$ref"
 done
 
-# The build path pulls and checks no published image, but a name from outside is no more welcome there.
+# A build from source pulls nothing here, and holds what it did not build to the same table.
 compose_names "stack.invalid/tokenfuse:dev" "stack.invalid/scopyx-browser:dev" "registry.example/mockryx:v1"
-section build STUB_BUILD=1 STUB_LOCAL="stack.invalid/tokenfuse:dev"
+echo "stack.invalid/tokenfuse:dev sha256:built" > "$scratch/images.built"
+echo "tokenfuse sha256:built" > "$scratch/stack/.local-images"
+section build STUB_BUILD=1 STUB_IMAGES="$scratch/images.built"
 [ "$rc" -ne 0 ] || fail "a build from source ran with a drill image from another registry"
-compose_names "stack.invalid/tokenfuse:dev" "stack.invalid/scopyx-browser:dev" ""
-section build STUB_BUILD=1 STUB_LOCAL="stack.invalid/tokenfuse:dev"
+compose_names "stack.invalid/tokenfuse:dev
+
+" "stack.invalid/scopyx-browser:dev" ""
+section build STUB_BUILD=1 STUB_IMAGES="$scratch/images.built"
 [ "$rc" -eq 0 ] || fail "a build from source without the browser stopped: $(tail -1 <<<"$out")"
-[ ! -s "$STUB_LOG" ] || fail "a build from source went to cosign or pulled an image: $(head -1 "$STUB_LOG")"
+if grep -q '^pull ' "$STUB_LOG"; then fail "a build from source pulled an image: $(grep '^pull ' "$STUB_LOG" | head -1)"; fi
+for n in tokenfuse wardryx mockryx costcrew scopyx typryx agent-conform; do
+  [ "$(grep -cF "verify $(img "$n:v1")" "$STUB_LOG")" = 1 ] || fail "a build from source did not check the published $n exactly once"
+done
+if ! grep -qE '^ *cosign_install$' <<<"$(awk '/^# ---- 3c\. the images, pulled/{f=1} /^# ---- 3c\. policy\.yaml/{f=0} f&&/^else$/{e=1} f&&e' install.sh)"; then
+  fail "a build from source checks signatures and never installs cosign"
+fi
+for n in wardryx mockryx typryx; do
+  section build-sibling STUB_BUILD=1 STUB_IMAGES="$scratch/images.built" STUB_SIGNED_BY="$n=vouchryx"
+  stopped "a build from source beside a published $n signed by a sibling" "$(img "$n:v1")"
+done
 for ref in "stack/x:dev" "stack.invalid/x:dev" "stack/scopyx-browser:dev"; do
   compose_names "stack.invalid/tokenfuse:dev" "$ref" ""
-  section build-made-up STUB_BUILD=1 STUB_LOCAL="stack.invalid/tokenfuse:dev"
+  section build-made-up STUB_BUILD=1 STUB_IMAGES="$scratch/images.built"
   stopped "$ref, on a build from source," "$ref"
 done
+
+# An image under a local name counts by the recorded id, never by the name, on both paths.
+for build in 1 ""; do
+  what="${build:+a build from source}"; what="${what:-a run on published images}"
+  compose_names "" "stack.invalid/scopyx-browser:dev" ""
+  echo "stack.invalid/scopyx-browser:dev sha256:stranger" > "$scratch/images.built"
+  for rec in "" "scopyx-browser sha256:built"; do
+    printf '%s\n' "$rec" > "$scratch/stack/.local-images"
+    section stranger STUB_BUILD="$build" STUB_IMAGES="$scratch/images.built"
+    stopped "$what: an image under a local name that is not the recorded one" "stack.invalid/scopyx-browser:dev"
+    grep -qF 'docker rmi stack.invalid/scopyx-browser:dev' <<<"$out" && grep -qF 'WITH_BROWSER=1' <<<"$out" \
+      || fail "$what: the refusal of a local image with no record names no way out: $(grep '!!' <<<"$out" | head -1)"
+  done
+  echo "scopyx-browser sha256:stranger" > "$scratch/stack/.local-images"
+  section recorded STUB_BUILD="$build" STUB_IMAGES="$scratch/images.built"
+  [ "$rc" -eq 0 ] || fail "$what: an image this box built and recorded stopped the install: $(tail -1 <<<"$out")"
+done
+rm -f "$scratch/stack/.local-images"
+
+# The older local names, however they are written, name an image on Docker Hub.
+hub_refused() { # WHAT REF: stopped, never pulled, and nobody is told to pull it
+  stopped "$1" "$2"
+  grep -qF 'also a name on Docker Hub' <<<"$out" && grep -qF 'BUILD_FROM_SOURCE=1' <<<"$out" || fail "$1 is not refused as a Docker Hub name: $(grep '!!' <<<"$out" | head -1)"
+  if grep -qF 'docker pull' <<<"$out"; then fail "$1: the refusal advises the very download it stops"; fi
+}
+# Section 3c, run on one of them; every other name and host goes to its judge directly.
+for build in 1 ""; do
+  compose_names "" "stack/wardryx:dev" ""
+  for here in "stack/wardryx:dev" ""; do
+    section hub STUB_BUILD="$build" STUB_LOCAL="$here"
+    hub_refused "stack/wardryx:dev (build '$build', on the box '${here:+yes}')" "stack/wardryx:dev"
+  done
+done
+sed -n '/^# local-images: begin/,/^# local-images: end/p' install.sh > "$scratch/pull-local.sh"
+cat > "$scratch/judge.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+die() { printf 'die %s\n' "$*"; exit 1; }
+note() { :; }
+STACK_DIR="$SCRATCH/stack"
+export PATH="$SCRATCH/bin:$PATH"
+. "$SCRATCH/block.sh"
+. "$SCRATCH/pull-local.sh"
+while read -r ref; do
+  export STUB_LOCAL="$ref"
+  why="$(image_outside "$ref")" || true
+  printf '%s\t%s\n' "$ref" "${why:-taken}"
+done
+SH
+refs="$(for n in $(sed -nE 's/^[A-Z_]+_IMAGE ([a-z-]+)$/\1/p' "$scratch/pull.sh" | sort -u) genaryx-console; do echo "stack/$n:dev"; done)
+$(for h in docker.io index.docker.io registry-1.docker.io DOCKER.IO docker.io:443; do echo "$h/stack/wardryx:dev"; done)
+stack/wardryx:dev@sha256:$hex"
+[ "$(wc -l <<<"$refs")" -ge 16 ] || fail "fewer than 16 older names were made, so they measured NOTHING"
+judged="$(bash "$scratch/judge.sh" <<<"$refs" 2>&1)"
+[ "$(wc -l <<<"$judged")" -eq "$(wc -l <<<"$refs")" ] || fail "the older names were not all judged: $(tail -1 <<<"$judged")"
+while IFS=$'\t' read -r ref why; do
+  case "$why" in
+    *"docker pull"*) fail "$ref: the refusal advises the very download it stops" ;;
+    *"also a name on Docker Hub"*"BUILD_FROM_SOURCE=1"*) ;;
+    *) fail "$ref is not refused as a Docker Hub name: $why" ;;
+  esac
+done <<<"$judged"
+
+# The bases a build pulls from ghcr.io end up in the image it makes, so they are held too.
+cat > "$scratch/bases.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+die() { printf '!! %s\n' "$*" >&2; exit 1; }
+note() { :; }
+STACK_DIR="$SCRATCH/stack"
+export PATH="$SCRATCH/bin:$PATH"
+. "$SCRATCH/block.sh"
+cosign_install() { :; }
+. "$SCRATCH/pull-local.sh"
+build_bases_verify "$SCRATCH/Dockerfile"
+SH
+printf '%s\n' "FROM golang:1 AS a" "FROM $(img wardryx:v1) AS w" "from --platform=linux/amd64 $(img tokenfuse:v1) AS t" \
+  "COPY --chown=1:1 --from=$(img trailryx-node:v1) /a /b" "RUN --mount=type=bind,from=$(img idryx:v1),target=/x true" "ARG BASE=$(img keyryx:v1)" "# ghcr.io/taipanbox/nosuchimage:v1" > "$scratch/Dockerfile"
+: > "$STUB_LOG"
+if ! out="$(bash "$scratch/bases.sh" 2>&1)"; then fail "the bases of a build, each signed by its own repository, were refused: $(tail -1 <<<"$out")"; fi
+for n in wardryx tokenfuse trailryx-node idryx keyryx; do
+  [ "$(grep -cF "verify $(img "$n:v1")" "$STUB_LOG")" = 1 ] || fail "$n, a base of a build, was not checked exactly once"
+done
+if STUB_SIGNED_BY=tokenfuse=wardryx bash "$scratch/bases.sh" >/dev/null 2>&1; then fail "a base of a build signed by a sibling did not stop the install"; fi
+python3 - <<'PY' || problems=$((problems + 1))
+import re
+s = open("install.sh").read()
+builds = [m for m in re.finditer(r"^\s*docker build .*?-f (\S+)", s, re.M)]
+bad = 0
+for m in builds:
+    before = s[:m.start()].rstrip().split("\n")
+    if not any(l.strip() == "build_bases_verify " + m.group(1) for l in before[-3:]):
+        print(f"FAIL: install.sh builds {m.group(1)} without checking the ghcr.io images it starts from")
+        bad = 1
+if len(builds) < 7:
+    print("FAIL: fewer than 7 builds were read from install.sh, so their bases measured NOTHING")
+    bad = 1
+raise SystemExit(bad)
+PY
 
 # ---- L: the names of images built on the box -----------------------------------
 # Every name the installer builds, read from its own `docker build -t` lines and its loop.
@@ -747,6 +873,49 @@ settle "" "" "$own" "the operator's own lines"
 [ "$(cat "$scratch/box/.env")" = "$own" ] || fail "a line the installer never writes was changed: $(tr '\n' ' ' < "$scratch/box/.env")"
 settle "" "" "OTHER=kept" "a stock box"
 [ "$(cat "$scratch/box/.env")" = "OTHER=kept" ] || fail "a box that never built from source had its .env changed"
+
+# Every way compose reads the same line. What counts is the image it resolves, so real compose is asked.
+if ! docker compose version >/dev/null 2>&1; then
+  fail "no docker compose here, so the spellings of an older name in .env measured NOTHING"
+else
+  mkdir -p "$scratch/real"
+  printf 'services:\n  wardryx:\n    image: ${WARDRYX_IMAGE:-%s}\n' "$(img wardryx:v1)" > "$scratch/real/compose.yaml"
+  resolved() { (cd "$scratch/real" && cp "$scratch/box/.env" .env && env -u WARDRYX_IMAGE docker compose -f compose.yaml config --images 2>/dev/null); }
+  hub='^([A-Za-z0-9.-]*[Dd][Oo][Cc][Kk][Ee][Rr]\.[Ii][Oo]/)?stack/wardryx:dev$'
+  while IFS= read -r line; do
+    line="$(printf '%b' "$line")"
+    printf '%s\n' "$line" > "$scratch/box/.env"
+    ref="$(resolved)"
+    [[ "$ref" =~ $hub ]] || fail "compose reads no Docker Hub name in '$line' ('$ref'), so this spelling measured NOTHING"
+    for build in 1 ""; do
+      fresh_box
+      printf '%s sha256:stranger\n' "$ref" > "$STUB_IMAGES"
+      printf '%s\n' "$line" > "$scratch/box/.env"
+      STUB_BUILD="$build" bash "$scratch/settle.sh" >/dev/null 2>&1 || fail "'$line' (build '$build') could not be settled"
+      now="$(resolved)"
+      # Settled into a name docker cannot pull or the published pin: nothing is left to refuse.
+      case "$now" in "stack.invalid/wardryx:dev"|"$(img wardryx:v1)") continue ;; esac
+      compose_names "$now" "" ""
+      section spelling STUB_BUILD="$build" STUB_IMAGES="$STUB_IMAGES"
+      hub_refused "'$line' (build '$build')" "$now"
+    done
+  done <<'TXT'
+WARDRYX_IMAGE=stack/wardryx:dev
+WARDRYX_IMAGE=stack/wardryx:dev 
+WARDRYX_IMAGE=stack/wardryx:dev # mine
+WARDRYX_IMAGE=stack/wardryx:dev\r
+export WARDRYX_IMAGE=stack/wardryx:dev
+WARDRYX_IMAGE = stack/wardryx:dev
+  WARDRYX_IMAGE=stack/wardryx:dev
+WARDRYX_IMAGE="stack/wardryx:dev" # mine
+WARDRYX_IMAGE='stack/wardryx:dev' # mine
+WARDRYX_IMAGE: stack/wardryx:dev
+N=wardryx\nWARDRYX_IMAGE=stack/${N}:dev
+WARDRYX_IMAGE=docker.io/stack/wardryx:dev
+WARDRYX_IMAGE=index.docker.io/stack/wardryx:dev
+WARDRYX_IMAGE=registry-1.docker.io/stack/wardryx:dev
+TXT
+fi
 if ! awk '/^local_images_settle$/{a=NR} /^# ---- 3b\. delegation/{b=NR} END{exit !(a&&b&&a<b)}' install.sh; then
   fail "install.sh does not settle the local names before the first image of this run is used"
 fi

@@ -1021,8 +1021,8 @@ run_case "delegation-key-reused-on-rerun: the signing key is minted on every run
 
 run_case "delegation-key-reused-on-rerun: a refused signature still mints a key" fail \
 	'./scripts/delegation-key-reused-on-rerun.sh' \
-	"$(py 'edit("install.sh", "{ cosign_install; image_verify \"$1\"; }", "cosign_install")')" \
-	"a key was minted by an image whose signature was refused"
+	"$(py 'edit("install.sh", "ghcr.io/*) cosign_install; image_verify \"$1\" ;;", "ghcr.io/*) cosign_install ;;")')" \
+	"a key was minted after the signature of the image that mints its keys was refused"
 
 # The origin the delegation plane is told to check a hand-off proof against has
 # to follow the bind in .env on a re-run, not the one the run started with.
@@ -5759,7 +5759,7 @@ run_case "images-are-verified: the name is read from the tag" fail \
 
 run_case "images-are-verified: a row's name is taken as a pattern" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "([a-z0-9._-]+)(:", "([^:@]+)(:"); edit("install.sh", "[ \"$name\" = \"${BASH_REMATCH[1]}\" ] || continue", "[[ \"$name\" == ${BASH_REMATCH[1]} ]] || continue")')" \
+	"$(py 'edit("install.sh", "([a-z0-9._-]+)(:", "([^:@]+)(:"); edit("install.sh", "taipanbox/[a-z0-9._-]+([:@]", "taipanbox/[^:@]+([:@]"); edit("install.sh", "[ \"$name\" = \"${BASH_REMATCH[1]}\" ] || continue", "[[ \"$name\" == ${BASH_REMATCH[1]} ]] || continue")')" \
 	"answers for a glob"
 
 run_case "images-are-verified: the environment replaces the table" fail \
@@ -5834,17 +5834,17 @@ run_case "images-are-verified: a built image has no row in the table of local na
 
 run_case "images-are-verified: a build from source takes any image name" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "      *) image_is_local \"$img\" || image_outside \"$img\" ;;", "      *) ;;")')" \
+	"$(py 'edit("install.sh", "      ?*) image_outside \"$img\" ;;\n    esac\n  done < <(printf", "      ?*) ;;\n    esac\n  done < <(printf")')" \
 	"on a build from source, did not stop the install"
 
 run_case "images-are-verified: a made-up local name passes for a build" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "    [ \"$1\" != \"stack.invalid/$name:dev\" ] || return 0", "    [[ \"$1\" != stack.invalid/*:dev ]] || return 0")')" \
+	"$(py 'edit("install.sh", "    [ \"$1\" = \"stack.invalid/$name:dev\" ] || continue\n", "    [[ \"$1\" == stack.invalid/*:dev ]] || continue\n    [ -n \"${BUILD_FROM_SOURCE:-}\" ] && return 0\n")')" \
 	"stack.invalid/x:dev, on a build from source, did not stop the install"
 
 run_case "images-are-verified: an image with no record is renamed as built here" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "    if local_image_is_ours \"$name\"; then", "    if docker image inspect \"stack/$name:dev\" >/dev/null 2>&1; then docker tag \"stack/$name:dev\" \"$want\"; typed_set_env \"$var\" \"$want\"\n    elif local_image_is_ours \"$name\"; then")')" \
+	"$(py 'edit("install.sh", "    esac\n    if local_image_is_ours \"$name\"; then", "    esac\n    if docker image inspect \"stack/$name:dev\" >/dev/null 2>&1; then docker tag \"stack/$name:dev\" \"$want\"; typed_set_env \"$var\" \"$want\"\n    elif local_image_is_ours \"$name\"; then")')" \
 	"an image was given another name"
 
 run_case "images-are-verified: a tag is taken as evidence of a build" fail \
@@ -5871,6 +5871,61 @@ run_case "images-are-verified: the record is readable by everyone" fail \
 	'./scripts/images-are-verified.sh' \
 	"$(py 'edit("install.sh", "  if ! ( umask 077\n    { grep -v \"^$1 \"", "  if ! ( umask 022\n    { grep -v \"^$1 \"")')" \
 	"is not root's alone"
+
+run_case "images-are-verified: the installer's own profiles are left out of the optional check" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "for p in $PROFILES_INSTALLED $PROFILES_OPERATOR; do every", "for p in $PROFILES_OPERATOR; do every")')" \
+	"did not check typryx exactly once"
+
+run_case "images-are-verified: a profile only the override file has is not seen" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "local p every=(--profile \x27*\x27)", "local p every=()")')" \
+	"did not check agent-conform exactly once"
+
+run_case "images-are-verified: an older local name compose resolved is waved through" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    if [ \"$old\" = \"$name\" ] || [ \"$old\" = genaryx-console ]; then", "    if false; then")')" \
+	"is not refused as a Docker Hub name"
+
+run_case "images-are-verified: Docker Hub's host before an older local name hides it" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      \"\"|docker.io|*.docker.io|docker.io:*|*.docker.io:*) old", "      \"\") old")')" \
+	"is not refused as a Docker Hub name"
+
+run_case "images-are-verified: a local name is accepted without its record" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    if docker image inspect \"$1\" >/dev/null 2>&1; then\n      die \"$1 is on this box, and", "    if false; then\n      die \"$1 is on this box, and")')" \
+	"a build from source: an image under a local name that is not the recorded one did not stop the install"
+
+run_case "images-are-verified: a build from source checks no published image" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "      ghcr.io/*) image_verify \"$img\" ;;\n      ?*) image_outside \"$img\" ;;\n    esac\n  done < <(printf", "      ghcr.io/*) ;;\n      ?*) image_outside \"$img\" ;;\n    esac\n  done < <(printf")')" \
+	"a build from source did not check the published wardryx exactly once"
+
+run_case "images-are-verified: a build starts from an image nobody checked" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    build_bases_verify genaryx-a360/Dockerfile\n", "")')" \
+	"builds genaryx-a360/Dockerfile without checking"
+
+run_case "images-are-verified: the bases of a build are read and not checked" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  while read -r img; do image_verify \"$img\"; done <<<\"$bases\"", "  :")')" \
+	"a base of a build signed by a sibling did not stop the install"
+
+run_case "images-are-verified: an odd name is refused for a missing digest" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  [[ \"$1\" =~ ^ghcr\\.io/taipanbox/[a-z0-9._-]+([:@].*)?$ ]] || return 1", "  [[ \"$1\" == ghcr.io/taipanbox/* ]] || return 1")')" \
+	"is refused for another reason than its name"
+
+run_case "delegation-key-reused-on-rerun: an image from another registry mints a key" fail \
+	'./scripts/delegation-key-reused-on-rerun.sh' \
+	"$(py 'edit("install.sh", "      *) image_outside \"$1\" ;;\n    esac\n  }", "      *) ;;\n    esac\n  }")')" \
+	"a key was minted after an image from another registry"
+
+run_case "delegation-key-reused-on-rerun: a build from source mints with an unchecked image" fail \
+	'./scripts/delegation-key-reused-on-rerun.sh' \
+	"$(py 'edit("install.sh", "ghcr.io/*) cosign_install; image_verify \"$1\" ;;", "ghcr.io/*) [ -n \"${BUILD_FROM_SOURCE:-}\" ] || { cosign_install; image_verify \"$1\"; } ;;")')" \
+	"a key was minted after that signature was refused on a build from source"
 
 run_case "images-are-verified: any busybox passes as the pinned one" fail \
 	'./scripts/images-are-verified.sh' \

@@ -205,8 +205,8 @@ no token.
 The console runs genaryx's own release image, `ghcr.io/taipanbox/genaryx:v0.1.0`
 (pinned by digest), signed by genaryx's release workflow and checked before it is pulled, like
 every image here. `BUILD_FROM_SOURCE=1` builds it from genaryx's own `Dockerfile` instead,
-which pulls the engine images it copies (wardryx, tokenfuse, trailryx-node) by digest and checks
-no signature: that is the operator's choice of a local build. A `CONSOLE_IMAGE` in `.env` that
+which pulls the engine images it copies (wardryx, tokenfuse, trailryx-node) by digest, each checked
+against its own repository's signature before the build. A `CONSOLE_IMAGE` in `.env` that
 names the older `genaryx-console` image is refused, because no signer is
 known for that name.
 
