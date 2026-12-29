@@ -547,7 +547,7 @@ run_case "tool-hold-is-seeded: all gives no warning" fail \
 	"prints no warning"
 run_case "tool-hold-is-seeded: status prints no line" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "  journal_status\n  tool_hold_status\n", "  journal_status\n")')" \
+	"$(py 'edit("install.sh", "  keys_unfinished\n  tool_hold_status\n", "  keys_unfinished\n")')" \
 	"status prints no line"
 run_case "tool-hold-is-seeded: nothing reads what wardryx loaded" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
