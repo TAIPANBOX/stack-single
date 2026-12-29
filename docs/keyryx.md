@@ -96,7 +96,7 @@ that is not finished. It changes nothing.
 `keys rotate` takes `wardryx-approval`, `trailryx-root` or `keyryx.delegation-root`. It asks custody for
 a new key, waits until that key signs (custody publishes it 2 minutes before), moves the pins, recreates
 or restarts the planes that hold the key, checks each, and waits until the witness's signed head covers
-custody's announcement. It takes 3 to 8 minutes. The old key stays published, so what it signed is still checked.
+custody's announcement. It takes 2 to 5 minutes, and a revocation 1 to 3. The old key stays published, so what it signed is still checked.
 vouchryx's own keys are not rotated by hand: it asks for a new one every 36 hours.
 
 `keys revoke` takes a kid from the list, of a key that signs, waits or is retired. The key leaves every set
