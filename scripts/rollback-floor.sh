@@ -451,6 +451,9 @@ version_line="$(grep -E '^x-stack-version: ' compose.yaml)"
 # Section 1 asks tree_is_beside (invariant 84) whether a tree is beside the script, so the harness carries it.
 TREE_BESIDE="$(sed -n '/^tree_tmp_valid() {/,/^}/p; /^tree_is_beside() {/,/^}/p' install.sh)"
 [ -n "$TREE_BESIDE" ] || { echo "FAIL: install.sh has no tree_is_beside(); section 1 cannot be lifted"; exit 1; }
+# It takes the lock a key change holds, and keeps .keys-history through the copy (invariant 99).
+KEYS_BLOCK="$(sed -n '/^# keys: begin$/,/^# keys: end$/p' install.sh)"
+[ -n "$KEYS_BLOCK" ] || { echo "FAIL: install.sh has no '# keys:' block; section 1 cannot be lifted"; exit 1; }
 tree_case() { # NAME DIR: runs section 1 as DIR/install-slice.sh
 	cases=$((cases + 1))
 	case_name="$1"
@@ -458,6 +461,7 @@ tree_case() { # NAME DIR: runs section 1 as DIR/install-slice.sh
 		cat "$SANDBOX/section1.head"
 		printf '%s\n' "$BLOCK"
 		printf '%s\n' "$TREE_BESIDE"
+		printf '%s\n' "$KEYS_BLOCK"
 		printf 'COMPOSE=(docker compose)\nrollback_floor_check\n'
 		printf '%s\n' "$SECTION1"
 		printf 'printf "section 1 ended in %%s\\n" "$PWD"\n'

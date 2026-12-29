@@ -21,6 +21,29 @@ Feature: A key is rotated or revoked from the box with one command
     Then every plane that holds the set starts again and no set on the box holds the key
     # -> gates-have-teeth.sh "keys-verb: a revocation leaves the verifier running"
     # -> gates-have-teeth.sh "keys-verb: a revocation forgets the doors"
+    # -> gates-have-teeth.sh "keys-verb: a set that still holds the revoked key counts as clean"
+
+  Scenario: a key is taken away while policy.yaml is broken
+    Given wardryx would not start again with the policy.yaml on the box
+    When the owner revokes a key it accepts
+    Then wardryx is left running, and the key is called refused only after wardryx has read its keys again
+    # -> gates-have-teeth.sh "keys-verb: wardryx is restarted on a policy.yaml it refuses"
+    # -> gates-have-teeth.sh "keys-verb: a read that failed is taken for a read"
+
+  Scenario: the witness knows the root
+    Given the witness compares its pin with every key custody serves for the root
+    When the root is rotated or one of its keys is revoked
+    Then the pin is that whole set, retired keys included
+    # -> gates-have-teeth.sh "keys-verb: the witness is pinned to the pair that signs"
+
+  Scenario: custody says no over a change it made
+    Given custody made a new key, and did not write its announcement or did not rotate the other half
+    When the change goes on
+    Then custody is asked again until it owes nothing, and a change it never announces is closed as that
+    # -> gates-have-teeth.sh "keys-verb: one 409 over a half that has not moved ends it"
+    # -> gates-have-teeth.sh "keys-verb: a key that signs is asked for again"
+    # -> gates-have-teeth.sh "keys-verb: an announcement that never comes blocks the next rotation"
+    # -> gates-have-teeth.sh "keys-verb: a revocation custody has begun is not asked for again"
 
   Scenario: the change is on the record
     Given custody announces the change and the witness signs a head over the stream
@@ -28,24 +51,26 @@ Feature: A key is rotated or revoked from the box with one command
     Then the change is not called done
     # -> gates-have-teeth.sh "keys-verb: a change ends without the witness"
     # -> gates-have-teeth.sh "keys-verb: a witness entry nobody signed yet counts"
+    # -> gates-have-teeth.sh "keys-verb: a revocation ends without the witness"
 
   Scenario: the change stops half way
     Given the run was cut off after any one of its steps
     When the owner runs `./install.sh keys resume`
-    Then it does what is left, and asks custody for nothing twice
+    Then it does what is left, and custody makes no key twice
     # -> gates-have-teeth.sh "keys-verb: custody is asked before the journal knows"
-    # -> gates-have-teeth.sh "keys-verb: a rotation that waits is asked for again"
     # -> gates-have-teeth.sh "keys-verb: half a root is taken for the whole"
     # -> gates-have-teeth.sh "keys-verb: a journal line that cannot be read is skipped"
 
   Scenario: something on the box is not well
-    Given a plane that does not start, a policy.yaml wardryx refuses, a full disk, or a compose override
+    Given a plane that does not start or does not do its work, a full disk, or a compose override
     When a key is changed
     Then the change stops with what is wrong and stays open, and what was running keeps running
     # -> gates-have-teeth.sh "keys-verb: a plane that keeps restarting counts as running"
     # -> gates-have-teeth.sh "keys-verb: a pin an override replaces counts as in place"
-    # -> gates-have-teeth.sh "keys-verb: wardryx is restarted on a policy.yaml it refuses"
     # -> gates-have-teeth.sh "keys-verb: a full disk at the last line is not noticed"
+    # -> gates-have-teeth.sh "keys-verb: what wardryx read is not looked at"
+    # -> gates-have-teeth.sh "keys-verb: a set without the key that signs counts as published"
+    # -> gates-have-teeth.sh "keys-verb: a seal that signs nothing counts as signed"
 
   Scenario: two runs at once
     Given a key change is running
@@ -53,6 +78,20 @@ Feature: A key is rotated or revoked from the box with one command
     Then it is refused and changes nothing
     # -> gates-have-teeth.sh "keys-verb: two key changes run at once"
     # -> gates-have-teeth.sh "keys-verb: an install runs beside a key change"
+    # -> gates-have-teeth.sh "keys-verb: the lock goes through a link"
+
+  Scenario: an install through a pipe over a box
+    Given the piped script hands over to the install.sh of the tree it verified
+    When that one takes the lock
+    Then nobody holds it, and the install goes on
+    # -> gates-have-teeth.sh "keys-verb: a piped install locks out its own child"
+
+  Scenario: an install over a box with a key change that is open
+    Given the tree it copies can hold the journal of another box
+    When the install runs, or the owner asks for the status
+    Then the journal is this box's own and the open change is named
+    # -> gates-have-teeth.sh "keys-verb: a copied tree brings the journal of another box"
+    # -> gates-have-teeth.sh "keys-verb: status does not name an open change"
 
   Scenario: what was typed is wrong
     Given a name nobody has, a kid with a slash in it, or no reason

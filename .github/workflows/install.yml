@@ -1478,9 +1478,13 @@ jobs:
           keys rotate keyryx.delegation-root --why ci
           after="$(active keyryx.delegation-root)"
           for kid in ${before//,/ }; do case ",$after," in *",$kid,"*) bad "a half of the root still signs with $kid" ;; esac; done
-          [ "$(pin VOUCHRYX_KEYRYX_ROOT_PIN)" = "$after" ] && [ "$(pin KEYRYX_WITNESS_DELEGATION_ROOT_PIN)" = "$after" ] || bad "a pin of the root is not the pair that signs"
+          [ "$(pin VOUCHRYX_KEYRYX_ROOT_PIN)" = "$after" ] || bad "vouchryx's pin of the root is not the pair that signs"
+          # The witness compares its pin with the whole set custody serves, retired keys included, for equality.
+          served="$(custody /v1/jwks/keyryx.delegation-root | python3 -c 'import json,sys; print(",".join(sorted(k["kid"] for k in json.load(sys.stdin)["keys"])))')"
+          [ "$(tr ',' '\n' <<<"$served" | wc -l)" = 4 ] || bad "custody does not serve the new pair and the retired one: $served"
+          [ "$(pin KEYRYX_WITNESS_DELEGATION_ROOT_PIN)" = "$served" ] || bad "the witness's pin is not the set custody serves"
           [ "$(runs_with vouchryx "VOUCHRYX_KEYRYX_ROOT_PIN=$after")" = yes ] || bad "vouchryx does not run with the new pin"
-          [ "$(runs_with keyryx-witness "KEYRYX_WITNESS_DELEGATION_ROOT_PIN=$after")" = yes ] || bad "the witness does not run with the new pin"
+          [ "$(runs_with keyryx-witness "KEYRYX_WITNESS_DELEGATION_ROOT_PIN=$served")" = yes ] || bad "the witness does not run with the new pin"
           if keys revoke "${after#*,}" --why ci; then bad "a kid keyryx's command line does not take was taken"; fi
 
       - name: the approval key, then its retired key and a key of vouchryx taken away
@@ -1497,12 +1501,18 @@ jobs:
           case "$(sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -qO- http://vouchryx:4310/.well-known/jwks.json)" in *"$kid"*) bad "vouchryx still serves the revoked key" ;; esac
           keys list
 
-      - name: an install over the box passes every check and moves no pin
+      # The parent of a piped install runs its tree's install.sh as a child, and the child takes the lock.
+      - name: a piped install over the box passes every check and moves no pin
         run: |
           . "$RUNNER_TEMP/lib.sh"
           pins="$(pin TRAILRYX_KEYRYX_KID) $(pin VOUCHRYX_KEYRYX_ROOT_PIN) $(pin KEYRYX_WITNESS_DELEGATION_ROOT_PIN)"
-          sudo env STACK_DIR=$STACK_DIR ./install.sh 2>&1 | tee "$RUNNER_TEMP/again.log"
-          grep -q "every check passed" "$RUNNER_TEMP/again.log" || bad "an install over the box did not pass every check"
+          git archive --format=tar --prefix=stack-single/ HEAD | gzip -n >"$RUNNER_TEMP/main.tar.gz"
+          sudo env STACK_DIR="$STACK_DIR" INSTALL_FROM_MAIN=1 STACK_MAIN_TARBALL="file://$RUNNER_TEMP/main.tar.gz" bash <install.sh 2>&1 | tee "$RUNNER_TEMP/again.log"
+          grep -q "fetching main, UNSIGNED" "$RUNNER_TEMP/again.log" || bad "the install did not come through the pipe"
+          grep -q "every check passed" "$RUNNER_TEMP/again.log" || bad "a piped install over the box did not pass every check"
+          [ "$(sudo stat -c '%a %U' "$STACK_DIR/.keys-lock")" = "600 root" ] || bad "the lock is not 600 root"
+          sudo env STACK_DIR="$STACK_DIR" bash -s -- keys list <install.sh | tee "$RUNNER_TEMP/piped-list.txt"
+          [ "$(grep -c ' agree ' "$RUNNER_TEMP/piped-list.txt")" = 3 ] || bad "keys list through a pipe does not show three pins that agree"
           [ "$pins" = "$(pin TRAILRYX_KEYRYX_KID) $(pin VOUCHRYX_KEYRYX_ROOT_PIN) $(pin KEYRYX_WITNESS_DELEGATION_ROOT_PIN)" ] || bad "an install moved a pin"
           grep -q 'no key change is unfinished' <<<"$(keys resume)" || bad "a change is left open"
           echo "the journal:"; sudo cat "$STACK_DIR/.keys-history"
@@ -1545,7 +1555,7 @@ jobs:
         run: |
           cd /opt/agent-stack
           # The previous tag may have no journal, and a stopped run must not start one either.
-          snap() { sudo sh -c 'sha256sum .env policy.yaml compose.yaml; cat .install-history 2>/dev/null | sha256sum; ls -a | sha256sum'; }
+          snap() { sudo sh -c 'sha256sum .env policy.yaml compose.yaml; cat .install-history 2>/dev/null | sha256sum; ls -a | grep -vx .keys-lock | sha256sum'; }
           snap >"$RUNNER_TEMP/before.txt"
           # shellcheck disable=SC2046
           sudo docker inspect --format '{{.Name}} {{.Image}} {{.State.StartedAt}} {{.RestartCount}}' $(sudo docker ps -aq) | sort >"$RUNNER_TEMP/ps-before.txt"

@@ -104,7 +104,7 @@ STUB
   grep -q -- '--rc=3' <<<"$none" || fail "C. a set with no ES384 key was not refused with exit 3"
   grep -q 'ES384' <<<"$none" || fail "C. the refusal for no ES384 key gives no reason naming ES384"
   two="$(run_kid "$TWO_ES")"
-  grep -q -- '--rc=3' <<<"$two" || fail "C. a set with two ES384 keys was not refused (a rotation must be done on purpose, by deleting the pin)"
+  grep -q -- '--rc=3' <<<"$two" || fail "C. a set with two ES384 keys was not refused (which of the two signs is not in the set: keys rotate writes the pin)"
   shape="$(run_kid "$BAD_SHAPE")"
   grep -q -- '--rc=3' <<<"$shape" || fail "C. an ES384 kid of the wrong shape was not refused"
   unreach="$(run_kid "")"

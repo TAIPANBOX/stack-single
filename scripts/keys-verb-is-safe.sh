@@ -16,8 +16,11 @@
 #        revoke    a working key, a retired one, one of vouchryx's, one half of the root
 #        refused   hostile names and kids, no reason, an older box: nothing is changed, and what was typed is
 #                  not repeated
+#        custody   answers no over a change it made, a half or an announcement it owes, as keyryx v0.2.3 does: what
+#                  is owed is counted by the announcements in its outbox, not by the keys it made
 #        stops     the witness down, a plane that does not come back, a policy.yaml wardryx refuses, a full
 #                  disk, a second run: no `good`, the box is whole, and `resume` finishes
+#        lock      a piped install, whose parent and child both reach the lock; a link in the lock's place
 #        crash     the run is killed before and after EVERY call it makes to docker, one run for each, and
 #                  `resume` ends in the same place each time
 #
@@ -88,8 +91,16 @@ def key(name, state, **kw):
 def one(name, state):
     return next((k for k in S["keys"] if k["name"] == name and k["state"] == state), None)
 
-def announce(type_, k, **prev):
+def has(type_, kid):
+    return [type_, kid] in [x[:2] for x in S["said"]]
+
+def announce(type_, k, **prev):  # False is an outbox that did not take it: 503 announce_failed, and the change stands
+    if S["mute_bus"]:
+        S["mute_bus"] -= 1
+        return False
+    S["said"].append([type_, k["kid"], k["name"]])
     S["outbox"].append([now + 7, json.dumps({"v": 1, "type": type_, "data": {"alg": k["alg"], "kid": k["kid"], "name": k["name"], **prev}}, separators=(",", ":"))])
+    return True
 
 # ---- time passes ----
 for k in S["keys"]:
@@ -151,48 +162,72 @@ def start(svc):
         else:
             c["ready"] = None
             S["refused"].append(["vouchryx", c["env"].get("VOUCHRYX_KEYRYX_ROOT_PIN")])
+    if svc == "record-seal" and S["seal_off"]:
+        c["log"] = "trailryx-node: keyryx did not sign; 1 root(s) are queued and the plane carries on\nnothing sealed here to pack yet\n"
     if svc == "wardryx" and S["policy_bad"]:
         c["down"] = True
 
 def by_id(cid):
     return next((s for s, c in S["box"].items() if c["id"] == cid), None)
 
+def refuse(op, code):
+    words = {404: "404 Not Found", 409: "409 Conflict", 500: "500 Internal Server Error", 503: "503 Service Unavailable"}
+    err("keyryx admin: custody refused the %s: %s; the reason is in custody's log\n" % (op, words[code]))
+
+# keyryx v0.2.3, internal/api/api.go: rotate, rotateRoot and revoke.
 def admin(op, arg):
     S["asked"].append([op, arg])
     if S["refuse"]:
-        err("keyryx admin: custody refused the %s: 500 Internal Server Error; the reason is in custody's log\n" % op)
+        refuse(op, 500)
+    def turn(h):
+        if S["half"] and h.endswith("ml-dsa-65"):
+            S["half"] -= 1
+            refuse(op, 500)
+        a = one(h, "active")
+        if not announce("key_rotated", key(h, "next", activate_at=now + 120), previous_kid=a["kid"]):
+            refuse(op, 503)
+    def late(h):
+        n = one(h, "next")
+        if n and not has("key_rotated", n["kid"]) and not announce("key_rotated", n, previous_kid=one(h, "active")["kid"]):
+            refuse(op, 503)
     if op == "rotate":
         hs = halves(arg)
-        if not one(hs[0], "active") and not one(hs[0], "next"):
-            err("keyryx admin: custody refused the rotate: 404 Not Found; the reason is in custody's log\n")
-        owed = [h for h in hs if S["turns"].get(h, 0) < max(S["turns"].get(x, 0) for x in hs)]
-        todo = owed or hs
-        if any(one(h, "next") for h in todo):
-            err("keyryx admin: custody refused the rotate: 409 Conflict; the reason is in custody's log\n")
-        for i, h in enumerate(todo):
-            a = one(h, "active")
-            announce("key_rotated", key(h, "next", activate_at=now + 120), previous_kid=a["kid"])
-            S["turns"][h] = S["turns"].get(h, 0) + 1
-            if S["half"] and i == 0 and len(todo) > 1:
-                S["half"] = False
-                err("keyryx admin: custody refused the rotate: 500 Internal Server Error; the reason is in custody's log\n")
+        if not one(hs[0], "active"):
+            refuse(op, 404)
+        if len(hs) == 1:
+            if one(arg, "next"):
+                late(arg)
+                refuse(op, 409)
+            turn(arg)
+        else:
+            count = {h: sum(1 for x in S["said"] if x[0] == "key_rotated" and x[2] == h) for h in hs}
+            due = [h for h in hs if count[h] < max(count.values()) and not one(h, "next")]
+            if not due and any(one(h, "next") for h in hs):
+                for h in hs:
+                    late(h)
+                refuse(op, 409)
+            for h in due or hs:
+                turn(h)
     else:
         k = next((k for k in S["keys"] if k["kid"] == arg), None)
         if not k:
-            err("keyryx admin: custody refused the revoke: 404 Not Found; the reason is in custody's log\n")
-        if k["state"] != "revoked":
-            was, name = k["state"], k["name"]
+            refuse(op, 404)
+        was, name = k["state"], k["name"]
+        if was != "revoked":
             k.update(state="revoked", revoked=now)
-            announce("key_revoked", k)
-            if was == "active" and name != "vouchryx":
-                n = one(name, "next")
-                if n:
-                    n.update(state="active", activate_at=now)
-                else:
-                    n = key(name, "active")
-                announce("key_rotated", n, previous_kid=arg)
-                if name.startswith("keyryx.delegation-root"):
-                    S["turns"][name] = S["turns"].get(name, 0) + 1
+        if was == "active" and name != "vouchryx":
+            n = one(name, "next")
+            if n:
+                n.update(state="active", activate_at=now)
+            else:
+                n = key(name, "active")
+            S["replaced"][arg] = n["kid"]
+        ok = has("key_revoked", arg) or announce("key_revoked", k)
+        n = next((x for x in S["keys"] if x["kid"] == S["replaced"].get(arg)), None)
+        if ok and n and not has("key_rotated", n["kid"]):
+            ok = announce("key_rotated", n, previous_kid=arg)
+        if not ok:
+            refuse(op, 503)
     if S["lost"]:
         S["lost"] = False
         err("keyryx admin: custody's admin socket /var/lib/keyryx/admin.sock did not answer: EOF\n")
@@ -210,17 +245,20 @@ def fetch(url):
         out(json.dumps({"keys": [{x: y for x, y in k.items() if y} for k in S["keys"]]}, separators=(",", ":")))
     m = re.match(r"http://keyryx:4340/v1/jwks/(.+)$", url)
     if m:
-        out(jwks(published(halves(m.group(1)))))
+        out(jwks([k for k in published(halves(m.group(1))) if not (S["unpublished"] and k in active(m.group(1)))]))
     if url.startswith("http://vouchryx:4310/"):
         ready = box["vouchryx"].get("ready")
         if url.endswith("/healthz"):
             out("", 0 if ready and now >= ready else 1)
-        out(jwks(published(["vouchryx"])))
+        # STALE: it still answers with the set from before, whatever its registry says.
+        out(jwks(published(["vouchryx"]) + ([k["kid"] for k in S["keys"] if k["name"] == "vouchryx" and k["state"] == "revoked"] if S["stale"] else [])))
     if url == "http://wardryx:8090/readyz":
         out("", 1 if box["wardryx"].get("down") else 0)
     out("", 1)
 
 a = args
+if a[0] == "compose" and "exec" in a and sys.stdin.read():  # compose exec reads stdin, which is the script in a piped run
+    err("stub: compose exec was handed the caller's stdin\n", 125)
 if a[:2] == ["compose", "version"]:
     out("v2\n")
 if a[0] == "compose":
@@ -254,7 +292,11 @@ if a[0] == "restart":
     start(by_id(a[1]))
     out(a[1] + "\n")
 if a[0] == "logs":
-    out(S["box"][by_id(a[3])].get("log", "started\n"))
+    svc = by_id(a[3])
+    # It reads its key sets once a minute, and each read that fails is a line. UNREAD: every one since it started.
+    if svc == "wardryx" and S["unread"]:
+        out("wardryx: approval key set from Keyryx not refreshed, keeping the set it has: timeout\nwardryx: agent-token sources not refreshed, keeping what they held: timeout\n")
+    out(S["box"][svc].get("log", "started\n"))
 if a[0] == "inspect":
     svc = by_id(a[3])
     if not svc:
@@ -271,6 +313,8 @@ if a[0] == "inspect":
     t = t.replace("{{if .State.Health}}{{.State.Health.Status}}{{else}}healthy{{end}}", "healthy")
     out(t.replace("{{.State.Status}}", "running").replace("{{.State.StartedAt}}", iso(c["started"])) + "\n")
 if a[0] == "run":
+    if "-i" in a:
+        sys.stdin.read()
     url = next((x for x in a if x.startswith("http://")), None)
     if url:
         fetch(url)
@@ -351,6 +395,7 @@ block = m.group(0)
 code = "\n".join(l for l in block.split("\n") if not l.lstrip().startswith("#"))
 
 SECRET = "SEKRET-value-no-message-may-hold"
+SECRET_KID = "S" * 43  # base64url of 32 bytes: a secret can have the shape of a kid
 NAMES = ["wardryx-approval", "trailryx-root", "keyryx.delegation-root"]
 PINS = {"TRAILRYX_KEYRYX_KID": "trailryx-root", "VOUCHRYX_KEYRYX_ROOT_PIN": "keyryx.delegation-root", "KEYRYX_WITNESS_DELEGATION_ROOT_PIN": "keyryx.delegation-root"}
 HALF = {"keyryx.delegation-root": ["keyryx.delegation-root.es384", "keyryx.delegation-root.ml-dsa-65"]}
@@ -396,8 +441,8 @@ class Box:
         for i, s in enumerate(box):
             box[s]["id"] = f"c{i}-0"
         open(self.dir + "/now", "w").write(str(t))
-        state = dict(serial=n, calls=0, keys=keys, outbox=[], witness=True, head_at=0, late=False, stuck=False, refuse=False, half=False, lost=False, mute=False,
-                     old=False, override=False, policy_bad=False, turns={}, box=box, starts=[], asked=[], refused=[])
+        state = dict(serial=n, calls=0, keys=keys, outbox=[], witness=True, head_at=0, late=False, stuck=False, refuse=False, half=0, lost=False, mute=False,
+                     old=False, override=False, policy_bad=False, mute_bus=0, unpublished=False, stale=False, unread=False, seal_off=False, said=[], replaced={}, box=box, starts=[], asked=[], refused=[])
         off = flags.pop("off", [])
         for s in off:
             del box[s]
@@ -417,6 +462,15 @@ class Box:
         s = self.get(); s["box"][svc].update(kw); self.put(s)
     def active(self, name):
         return ",".join(k["kid"] for h in HALF.get(name, [name]) for k in self.get()["keys"] if k["name"] == h and k["state"] == "active")
+    def served(self, name):  # what custody publishes for it, sorted: what keyryx's witness holds to its pin
+        return ",".join(sorted(k["kid"] for h in HALF.get(name, [name]) for k in self.get()["keys"] if k["name"] == h and k["state"] != "revoked"))
+    def want(self, pin):
+        return self.served(PINS[pin]) if pin == "KEYRYX_WITNESS_DELEGATION_ROOT_PIN" else self.active(PINS[pin])
+    def made(self, name):  # how many keys custody has made for it since the start
+        return sum(1 for k in self.get()["keys"] if k["name"] == name and k["created"] >= 1_800_000_000)
+    def later(self, seconds):
+        t = int(open(self.dir + "/now").read())
+        open(self.dir + "/now", "w").write(str(t + seconds))
     def env(self):
         return open(self.stack + "/.env").read()
     def pin(self, name):
@@ -429,7 +483,7 @@ class Box:
         return [l.split()[1] for l in self.journal().splitlines()]
     def look(self):  # everything a refused command must leave alone
         s = self.get()
-        files = {f: open(f"{self.stack}/{f}").read() for f in sorted(os.listdir(self.stack))}
+        files = {f: open(f"{self.stack}/{f}").read() for f in sorted(os.listdir(self.stack)) if f != ".keys-lock"}
         return json.dumps([files, s["keys"], s["box"], s["asked"]])
     def run(self, *args, **env):
         e = dict(PATH=f"{W}/bin:/usr/bin:/bin", WORLD=self.dir, STACK_DIR=self.stack, HOME=self.dir, TMPDIR=self.dir)
@@ -449,24 +503,29 @@ class Box:
         for pin, name in PINS.items():
             if names and name not in names:
                 continue
-            want = self.active(name)
+            want = self.want(pin)
             if self.pin(pin) != want:
-                fail(f"{what}: {pin} in .env is {self.pin(pin)}, and custody signs with {want}")
+                fail(f"{what}: {pin} in .env is {self.pin(pin)}, and it is to be {want}")
             for svc, c in s["box"].items():
                 if pin in c["env"] and c["env"][pin] != want:
-                    fail(f"{what}: {svc} runs with {pin}={c['env'][pin]}, and custody signs with {want}")
+                    fail(f"{what}: {svc} runs with {pin}={c['env'][pin]}, and it is to be {want}")
         others = [l for l in self.env_lines if l.split("=")[0] not in PINS]
         if [l for l in self.env().splitlines() if l.split("=")[0] not in PINS] != others:
             fail(f"{what}: a line of .env that is no pin was changed")
         if stat.S_IMODE(os.stat(self.stack + "/.env").st_mode) != 0o600:
             fail(f"{what}: .env has mode {oct(os.stat(self.stack + '/.env').st_mode)}")
         ids = re.findall(r" intent id=(\d+)", self.journal())
-        ends = re.findall(r" (?:good|refused) id=(\d+)", self.journal())
+        ends = re.findall(r" (?:good|refused|unannounced) id=(\d+)", self.journal())
         if not ids or sorted(ids) != sorted(ends):
             fail(f"{what}: the journal opened {ids} and closed {ends}")
-        left = [f for f in os.listdir(self.stack) if ".keys." in f or "keys-room" in f]
+        left = [f for f in os.listdir(self.stack) if ".keys." in f or "keys-room" in f or f.endswith(".kept")]
         if left:
             fail(f"{what}: a copy is left behind: {left}")
+
+def _probe_calls():  # the docker calls of one whole rotation, to find the ask among them
+    b = Box()
+    rotate(b, "trailryx-root")
+    return b.dir + "/calls"
 
 def tail(out):
     return " / ".join(l.strip() for l in out.strip().splitlines()[-6:])
@@ -487,9 +546,14 @@ def _():
         fail("static: a container's whole environment, secrets included, leaves docker")
     if not re.search(r'^if \[ "\$\{1:-\}" = keys \]; then keys_main "\$@"; fi$', src, re.M):
         fail("static: install.sh does not start `keys` on a line of its own")
-    i, j = src.find("\nenv_preflight\n"), src.find("\nrollback_floor_check\n")
-    if not 0 < i < src.find("\n  keys_lock || die", i) < j:
-        fail("static: an install does not take the lock a key change holds, so it can write an old pin back into .env")
+    # The first is for a box that has a directory: before anything that keeps what .env says, and after the piped
+    # install has handed over to its child. The second is for the directory a first install has just made.
+    calls = [m.start() for m in re.finditer(r"^keys_lock_install$", src, re.M)]
+    boot, typed, made = (src.find(x) for x in ('\ntree_bootstrap "$@"\n', "\n# typed-mode: begin\n", '\nmkdir -p "$STACK_DIR"\n'))
+    if len(calls) != 2 or not 0 < boot < calls[0] < typed < made < calls[1] < made + 200:
+        fail("static: an install does not take the lock a key change holds between its tree and the first read of .env, so it can write an old pin back")
+    if "keys_lock ||" not in block.split("keys_lock_install() {")[1].split("\n}")[0]:
+        fail("static: an install does not take the lock a key change holds")
     if not re.search(r"^      KEYRYX_WITNESS_DELEGATION_ROOT_PIN: \$\{KEYRYX_WITNESS_DELEGATION_ROOT_PIN:-\}$", open("compose.yaml").read(), re.M):
         fail("static: compose.yaml does not hand the witness its pin of the delegation root")
 
@@ -561,8 +625,10 @@ def _():
     rc, out = rotate(b, "trailryx-root")
     if rc != 0:
         fail(f"lost answer: ended {rc}: {tail(out)}")
-    if len(b.get()["asked"]) != 1:
-        fail(f"lost answer: custody had rotated and was asked again: {b.get()['asked']}")
+    if b.made("trailryx-root") != 1:
+        fail(f"lost answer: custody made {b.made('trailryx-root')} new keys")
+    if b.events() != ["intent", "asked", "good"]:
+        fail(f"lost answer: the journal reads {b.events()}")
     b.settled("lost answer", "trailryx-root")
 
 @part("rotate finishes what was begun by hand")
@@ -572,23 +638,92 @@ def _():
     rc, out = rotate(b, "trailryx-root")
     if rc != 0:
         fail(f"by hand: ended {rc}: {tail(out)}")
-    if len(b.get()["asked"]) != 1:
-        fail("by hand: a rotation that waits to sign was asked for a second time")
+    if b.made("trailryx-root") != 1:
+        fail("by hand: a rotation that waited to sign was made a second time")
     b.settled("by hand", "trailryx-root")
 
 @part("rotate a root of which one half moved")
 def _():
-    b = Box(half=True)
+    b = Box(half=99)
     was = b.active("keyryx.delegation-root").split(",")
     rc, out = rotate(b, "keyryx.delegation-root")
     if rc == 0 or b.events() != ["intent"] or "keys resume" not in out:
         fail(f"half a root: ended {rc} with {b.events()}: {tail(out)}")
+    # The half that moved signs now, so vouchryx must hold it already: the change is open, and the box works.
+    if b.pin("VOUCHRYX_KEYRYX_ROOT_PIN") != b.active("keyryx.delegation-root") or b.get()["box"]["vouchryx"]["env"]["VOUCHRYX_KEYRYX_ROOT_PIN"] != b.active("keyryx.delegation-root"):
+        fail("half a root: vouchryx is left with a pin nobody signs under while the change is open")
+    b.set(half=0)
     rc, out = b.run("keys", "resume")
     if rc != 0:
         fail(f"half a root: resume ended {rc}: {tail(out)}")
     if set(was) & set(b.active("keyryx.delegation-root").split(",")):
         fail("half a root: one half still signs with its old key")
     b.settled("half a root")
+    # Refused once, it is healed in the same run. The first half's announcement fails as well: the ask after that
+    # writes it and says 409, and only then is the other half owed.
+    for what, flags in (("one refusal", dict(half=1)), ("an announcement and then a half", dict(mute_bus=1))):
+        b = Box(**flags)
+        was = b.active("keyryx.delegation-root").split(",")
+        rc, out = rotate(b, "keyryx.delegation-root")
+        if rc != 0 or b.events() != ["intent", "asked", "good"]:
+            fail(f"half a root, {what}: ended {rc} with {b.events()}: {tail(out)}")
+        if set(was) & set(b.active("keyryx.delegation-root").split(",")):
+            fail(f"half a root, {what}: one half still signs with its old key")
+        b.settled(f"half a root, {what}")
+
+@part("custody does not announce at first")
+def _():
+    # 503 announce_failed over a key that was made: asked again while it waits, custody announces it.
+    for name, n in (("trailryx-root", 1), ("trailryx-root", 3), ("keyryx.delegation-root", 2)):
+        b = Box(mute_bus=n)
+        rc, out = rotate(b, name)
+        what = f"announced late ({name}, {n})"
+        if rc != 0 or b.events() != ["intent", "asked", "good"]:
+            fail(f"{what}: ended {rc} with {b.events()}: {tail(out)}")
+        if name == "trailryx-root" and b.made(name) != 1:
+            fail(f"{what}: custody made {b.made(name)} new keys")
+        b.settled(what, name)
+    for name in ("trailryx-root", "wardryx-approval"):
+        b = Box(mute_bus=2)
+        rc, out = revoke(b, b.active(name))
+        if rc != 0 or [x[0] for x in b.get()["said"]] != ["key_revoked", "key_rotated"]:
+            fail(f"revoked and announced late ({name}): ended {rc}, announced {b.get()['said']}: {tail(out)}")
+
+@part("custody never announces")
+def _():
+    b = Box(mute_bus=999)
+    rc, out = rotate(b, "trailryx-root")
+    if rc == 0 or b.events() != ["intent", "unannounced"] or "closed as unannounced" not in out:
+        fail(f"never announced: ended {rc} with {b.events()}: {tail(out)}")
+    b.settled("never announced", "trailryx-root")
+    # Closed, so no round without an end, and no block on the next one.
+    rc, out = b.run("keys", "resume")
+    if rc != 0 or "no key change is unfinished" not in out:
+        fail(f"never announced: resume ended {rc}: {tail(out)}")
+    b.set(mute_bus=0)
+    rc, out = rotate(b, "trailryx-root")
+    if rc != 0:
+        fail(f"never announced: the next rotation ended {rc}: {tail(out)}")
+    b.settled("never announced, the next one", "trailryx-root")
+    # The run died with the new key made and not announced, and resume came a day later: it signs by then.
+    b = Box(mute_bus=1)
+    calls = [i + 1 for i, l in enumerate(open(_probe_calls()).read().splitlines()) if '"rotate"' in l]
+    rotate(b, "trailryx-root", CRASH_AT=f"{calls[0]}:after")
+    b.later(86400)
+    rc, out = b.run("keys", "resume")
+    if b.made("trailryx-root") != 1 or b.events() != ["intent", "unannounced"]:
+        fail(f"a day later: custody made {b.made('trailryx-root')} new keys and the journal reads {b.events()}: {tail(out)}")
+    b.settled("a day later", "trailryx-root")
+    # A revocation it does not confirm: the planes let go first, and the change stays open.
+    b = Box(mute_bus=999)
+    kid = b.active("wardryx-approval")
+    rc, out = revoke(b, kid)
+    if rc == 0 or b.events() != ["intent"] or "does not confirm" not in out or b.get()["starts"] != ["wardryx"]:
+        fail(f"revoked and never announced: ended {rc} with {b.events()}, started {b.get()['starts']}: {tail(out)}")
+    b.set(mute_bus=0)
+    rc, out = b.run("keys", "resume")
+    if rc != 0 or b.events() != ["intent", "good"]:
+        fail(f"revoked and never announced: resume ended {rc} with {b.events()}: {tail(out)}")
 
 @part("custody refuses")
 def _():
@@ -632,10 +767,10 @@ def _():
         fail("revoke retired: wardryx still runs with a set that holds the revoked key")
     if b.active("wardryx-approval") != was:
         fail("revoke retired: the key that signs changed")
-    # A second time it is the same end, and custody is not asked again.
+    # A second time it is the same end, and one announcement.
     rc, out = revoke(b, kid)
-    if rc != 0 or len(b.get()["asked"]) != 1:
-        fail(f"revoke retired, twice: ended {rc}, custody asked {b.get()['asked']}")
+    if rc != 0 or [x[0] for x in b.get()["said"]] != ["key_revoked"]:
+        fail(f"revoke retired, twice: ended {rc}, custody announced {b.get()['said']}")
 
 @part("revoke a key of vouchryx")
 def _():
@@ -652,6 +787,8 @@ def _():
     if s["starts"][:1] != ["vouchryx"] or s["box"]["tokenfuse-gateway"]["started"] < s["box"]["vouchryx"]["ready"]:
         fail(f"revoke vouchryx: a door was restarted before vouchryx serves a new key: {s['starts']}")
     b.settled("revoke vouchryx", "nothing")
+    b = Box(stale=True)
+    stops("vouchryx still serves the revoked key", b, lambda: revoke(b, b.active("vouchryx")), "still holds", lambda: b.set(stale=False))
 
 @part("revoke one half of the root, then replace the other")
 def _():
@@ -667,6 +804,19 @@ def _():
     if ml in b.active("keyryx.delegation-root"):
         fail("revoke a half, then rotate: the other half was not replaced")
     b.settled("revoke a half, then rotate", "keyryx.delegation-root")
+    # The pin of the witness is the served set: a retired half that is revoked leaves it too.
+    rc, out = rotate(b, "keyryx.delegation-root")
+    b.settled("revoke a half, then rotate twice", "keyryx.delegation-root")
+    rc, out = revoke(b, next(k["kid"] for k in b.get()["keys"] if k["name"].endswith("es384") and k["state"] == "retired"))
+    if rc != 0:
+        fail(f"revoke a retired half: ended {rc}: {tail(out)}")
+    b.settled("revoke a retired half", "keyryx.delegation-root")
+    if not re.search(r"KEYRYX_WITNESS_DELEGATION_ROOT_PIN\s+agree", b.run("keys", "list")[1]):
+        fail("revoke a retired half: list does not show the witness's pin to agree")
+    env = b.env().replace(b.served("keyryx.delegation-root"), b.active("keyryx.delegation-root"))
+    open(b.stack + "/.env", "w").write(env)
+    if not re.search(r"KEYRYX_WITNESS_DELEGATION_ROOT_PIN\s+differ", b.run("keys", "list")[1]):
+        fail("list: a witness pin that is only the pair that signs is not shown to differ")
 
 @part("refused before anything changes")
 def _():
@@ -723,6 +873,18 @@ def _():
     # The witness has read the event, and an entry after its newest signed head is one it has not signed.
     b = Box(late=True)
     stops("the witness signs no head", b, lambda: rotate(b, "trailryx-root"), "the witness has not covered it", lambda: b.set(late=False), closed=["trailryx-root"])
+    b = Box(witness=False)
+    stops("the witness is down in a revocation", b, lambda: revoke(b, b.active("trailryx-root")), "the witness has not covered it", lambda: b.set(witness=True), closed=["trailryx-root"])
+
+@part("what a plane says is read")
+def _():
+    b = Box(seal_off=True)
+    stops("the seal does not sign", b, lambda: rotate(b, "trailryx-root"), "roots were not signed", lambda: (b.set(seal_off=False), subprocess.run([f"{W}/bin/docker", "restart", b.get()["box"]["record-seal"]["id"]], env=dict(os.environ, WORLD=b.dir), stdout=subprocess.DEVNULL)), closed=["trailryx-root"])
+    for op, act in (("rotate", lambda b: rotate(b, "wardryx-approval")), ("revoke", lambda b: revoke(b, b.active("wardryx-approval"))), ("revoke of vouchryx's", lambda b: revoke(b, b.active("vouchryx")))):
+        b = Box(unread=True)
+        stops(f"wardryx does not read its keys, {op}", b, lambda: act(b), "could not read its key set", lambda: b.set(unread=False))
+    b = Box(unpublished=True)
+    stops("custody does not publish the key that signs", b, lambda: rotate(b, "trailryx-root"), "does not publish", lambda: b.set(unpublished=False), closed=["trailryx-root"])
 
 @part("the new key never signs")
 def _():
@@ -750,15 +912,27 @@ def _():
     rc, out = rotate(b, "wardryx-approval")
     if rc == 0 or "policy.yaml" not in out or b.look() != was:
         fail(f"broken policy: a rotation ended {rc}: {tail(out)}")
-    # A revocation does not wait for it, and wardryx is left running.
-    def mend():
-        if b.active("wardryx-approval") == kid:
-            fail("broken policy: the key was not revoked")
-        if b.get()["starts"]:
+    # A revocation does not wait for it, and wardryx is left running: it reads its keys again every minute.
+    for name in ("wardryx-approval", "vouchryx"):
+        b = Box(policy_bad=True)
+        kid = b.active(name)
+        rc, out = revoke(b, kid)
+        if rc != 0 or b.events() != ["intent", "good"] or "no longer accepts " + kid not in out or "policy.yaml" not in out:
+            fail(f"broken policy, revoke {name}: ended {rc} with {b.events()}: {tail(out)}")
+        if "wardryx" in b.get()["starts"]:
             fail("broken policy: wardryx was restarted on a policy.yaml it refuses")
-        b.set(policy_bad=False)
-    kid = b.active("wardryx-approval")
-    stops("broken policy", b, lambda: revoke(b, kid), "policy.yaml", mend)
+        # When those reads fail the key is still good, and nothing may sound as if it were not.
+        b = Box(policy_bad=True, unread=True)
+        kid = b.active(name)
+        rc, out = revoke(b, kid)
+        if rc == 0 or "good" in b.events() or "STILL ACCEPTS " + kid not in out or "docker stop" not in out or "no longer accepts" in out:
+            fail(f"broken policy and no read, revoke {name}: ended {rc} with {b.events()}: {tail(out)}")
+        if "wardryx" in b.get()["starts"]:
+            fail("broken policy: wardryx was restarted on a policy.yaml it refuses")
+        b.set(policy_bad=False, unread=False)
+        rc, out = b.run("keys", "resume")
+        if rc != 0 or "wardryx" not in b.get()["starts"]:
+            fail(f"broken policy and no read, revoke {name}: resume ended {rc}: {tail(out)}")
 
 @part("a full disk")
 def _():
@@ -790,16 +964,101 @@ def _():
 def _():
     import fcntl
     b = Box()
-    fd = os.open(b.stack, os.O_RDONLY)
+    b.run("keys", "resume")
+    file = b.stack + "/.keys-lock"
+    if not os.path.isfile(file) or stat.S_IMODE(os.stat(file).st_mode) != 0o600:
+        return fail("a second run: the lock is not a file of mode 0600, so anybody who can open the directory can hold it")
+    fd = os.open(file, os.O_RDWR)
     fcntl.flock(fd, fcntl.LOCK_EX)
     was = b.look()
-    for args in (["keys", "rotate", "trailryx-root", "--why", "x"], ["keys", "resume"], []):
+    for args in (["keys", "rotate", "trailryx-root", "--why", "x"], ["keys", "resume"], ["keys", "revoke", SECRET_KID, "--why", "x"]):
         rc, out = b.run(*args, HELD=1)
         if rc == 0 or "another install.sh is changing this box" not in out or b.look() != was:
-            fail(f"a second run: {args or 'an install'} beside a key change ended {rc}: {tail(out)}")
+            fail(f"a second run: {args} beside a key change ended {rc}: {tail(out)}")
+        if args[1] == "revoke" and ("keyryx admin revoke <kid>" not in out or SECRET_KID in out):
+            fail(f"a second run: a revocation that waits does not say how to take the key away by hand, or repeats what was typed: {tail(out)}")
     if b.run("keys", "list", HELD=1)[0] != 0:
         fail("a second run: list waits for the lock")
     os.close(fd)
+    # A lock on the directory, which anybody can take, holds nobody up.
+    fd = os.open(b.stack, os.O_RDONLY)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    if b.run("keys", "resume", HELD=1)[0] != 0:
+        fail("a second run: a lock on the stack's directory, which any user can take, stops a key change")
+    os.close(fd)
+    for kind in ("link", "directory"):
+        b = Box()
+        victim = b.dir + "/victim"
+        open(victim, "w").write("mine\n"); os.chmod(victim, 0o644)
+        os.symlink(victim, b.stack + "/.keys-lock") if kind == "link" else os.mkdir(b.stack + "/.keys-lock")
+        rc, out = b.run("keys", "rotate", "trailryx-root", "--why", "x", HELD=1)
+        if rc == 0 or "is a link or no plain file" not in out or b.get()["asked"] or open(victim).read() != "mine\n" or stat.S_IMODE(os.stat(victim).st_mode) != 0o644:
+            fail(f"a second run: a {kind} in the lock's place ended {rc}, or was written through: {tail(out)}")
+
+# install.sh's own lines in its own order, down to the lock and no further: the rest would change the machine.
+def installer(extra=""):
+    def cut(a, b):
+        m = re.search(rf"^{re.escape(a)}$.*?^{re.escape(b)}$", src, re.M | re.S)
+        return m.group(0)
+    order = [l for l in src.replace(block, "").split("\n") if re.fullmatch(r'tree_bootstrap "\$@"|keys_lock_install|keys_lock \|\| die .*|  keys_lock \|\| die .*|keys_unfinished|mkdir -p "\$STACK_DIR"', l)]
+    body = cut("# tree-bootstrap: begin", "# tree-bootstrap: end").replace('\ntree_bootstrap "$@"\n', "\n")
+    fns = "\n".join(re.search(rf"^{f}\(\).*$", src, re.M).group(0) for f in ("say", "note"))
+    return "\n".join(["set -euo pipefail", 'STACK_DIR="${STACK_DIR:-/opt/agent-stack}"', re.search(r"^SELF=.*$", src, re.M).group(0), re.search(r'^STACK_VERSION=.*$', src, re.M).group(0), fns,
+                      'die() { printf "!! %s\\n" "$*" >&2; exit 1; }', block, body] + order + [extra, 'echo "THE INSTALL WENT ON with ${STACK_TREE_VERIFIED:-its own tree}"', ""])
+
+@part("a piped install over a box")
+def _():
+    b = Box()
+    tree = b.dir + "/tree/stack-single"
+    os.makedirs(tree)
+    open(tree + "/install.sh", "w").write(installer())
+    shutil.copy("compose.yaml", tree)
+    subprocess.run(["tar", "-czf", b.dir + "/main.tar.gz", "-C", b.dir + "/tree", "stack-single"], check=True)
+    e = dict(PATH=f"{W}/bin:/usr/bin:/bin", WORLD=b.dir, STACK_DIR=b.stack, HOME=b.dir, TMPDIR=b.dir, INSTALL_FROM_MAIN="1", STACK_MAIN_TARBALL="file://" + b.dir + "/main.tar.gz")
+    def piped():
+        return subprocess.run(["bash", "-s"], env=e, input=installer(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    r = piped()
+    if r.returncode != 0 or r.stdout.count("THE INSTALL WENT ON with main-unsigned") != 1:
+        fail(f"a piped install over a box: ended {r.returncode}: its child waits for a lock its parent holds, or never ran: {tail(r.stdout)}")
+    import fcntl
+    fd = os.open(b.stack + "/.keys-lock", os.O_RDWR)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    r = piped()
+    if r.returncode == 0 or "another install.sh is changing this box" not in r.stdout or "WENT ON" in r.stdout:
+        fail(f"a piped install beside a key change: ended {r.returncode}: {tail(r.stdout)}")
+    os.close(fd)
+
+@part("keys through a pipe")
+def _():
+    b = Box()
+    e = dict(PATH=f"{W}/bin:/usr/bin:/bin", WORLD=b.dir, STACK_DIR=b.stack, HOME=b.dir, TMPDIR=b.dir)
+    r = subprocess.run(["bash", "-s", "--", "keys", "rotate", "trailryx-root", "--why", "x"], env=e, input=src, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if r.returncode != 0 or b.events() != ["intent", "asked", "good"]:
+        fail(f"keys through a pipe: ended {r.returncode} with {b.events()}: {tail(r.stdout)}")
+    b.settled("keys through a pipe", "trailryx-root")
+
+@part("an install keeps the journal of this box")
+def _():
+    m = re.search(r'^    keys_journal_keep \|\| die.*?^    keys_journal_back \|\| die[^\n]*$', src, re.M | re.S)
+    if not m or 'cp -a "$HERE/." "$STACK_DIR/"' not in m.group(0):
+        return fail("an install copies its tree over the stack's directory without keeping .keys-history")
+    for own in ("", "own\n"):
+        for cut_off in (False, True):
+            b = Box()
+            here = b.dir + "/tree"
+            os.makedirs(here)
+            open(here + "/.keys-history", "w").write("another box\n")
+            if own:
+                open(b.stack + "/.keys-history", "w").write(own)
+            lines = m.group(0)
+            if cut_off:
+                lines = lines.split("    keys_journal_back")[0] + "\n    exit 0"
+            script = "\n".join(["set -euo pipefail", f'STACK_DIR="{b.stack}" HERE="{here}"', 'die() { echo "$*"; exit 1; }', block, lines])
+            r = subprocess.run(["bash", "-c", script], env=dict(PATH=f"{W}/bin:/usr/bin:/bin", WORLD=b.dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if cut_off:
+                subprocess.run(["bash", "-c", "\n".join([f'STACK_DIR="{b.stack}"', 'die() { echo "$*"; exit 1; }', block, "keys_lock"])], env=dict(PATH=f"{W}/bin:/usr/bin:/bin", WORLD=b.dir), check=True)
+            if r.returncode or b.journal() != own or os.path.exists(b.stack + "/.keys-history.kept"):
+                fail(f"an install over a box (own journal {own!r}, cut off {cut_off}): the journal reads {b.journal()!r}: {r.stdout}")
 
 @part("an open change")
 def _():
@@ -811,6 +1070,12 @@ def _():
         fail(f"an open change: another rotation ended {rc}: {tail(out)}")
     if "not finished" not in b.run("keys", "list")[1]:
         fail("an open change: list does not show it")
+    # An install and `status` say it in the same words.
+    said = subprocess.run(["bash", "-c", "\n".join([f'STACK_DIR="{b.stack}"', block, "keys_unfinished"])], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True).stdout
+    if "NOT FINISHED: the rotation of trailryx-root" not in said or "keys resume" not in said:
+        fail(f"an open change: an install and status do not say it: {said!r}")
+    if len(re.findall(r"^ *keys_unfinished$", src, re.M)) != 3 or "keys_unfinished" not in src.split("\nstatus_main() {")[1].split("\n}")[0]:
+        fail("an open change: status, the start of an install and its end do not each say it")
     b.set(witness=True)
     # A revocation does not wait for it, not even one of the key it was about.
     kid = b.active("trailryx-root")

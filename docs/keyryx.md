@@ -90,7 +90,8 @@ sudo ./install.sh keys resume
 ```
 
 `keys list` shows every key custody holds, with its kid, its state and since when; whether each pin
-in `.env` names the key that signs (`agree` or `differ`); custody's last announcements; and a change
+in `.env` is what it should be, `agree` or `differ` (the key that signs; for the witness every key custody still
+publishes for the root, because that is what it compares); custody's last announcements; and a change
 that is not finished. It changes nothing.
 
 `keys rotate` takes `wardryx-approval`, `trailryx-root` or `keyryx.delegation-root`. It asks custody for
@@ -113,9 +114,19 @@ rotate the root. Both commands take a reason, which goes in the journal.
 
 **If it stops half way**, run `sudo ./install.sh keys resume`. It reads what custody, `.env` and the
 containers say now and does what is left. A lost connection, a reboot, a full disk and a plane that does not
-come back all end there. Until then another rotation is refused and a revocation is not. While a change is
-running, a second one and an install are refused. The journal is `.keys-history` in the stack's directory. A line there that cannot be
+come back all end there. An install and `status` name a change that is open. Until then another rotation is refused and a revocation is not. While a change is
+running, a second one and an install are refused; a revocation that is refused for this says how to take the key
+away at custody at once. The journal is `.keys-history` in the stack's directory. A line there that cannot be
 read stops the commands and is named with its number: correct it or take it out by hand.
+
+**If custody never announces a rotation** (it answered 503, say, because its disk was full), the command asks again
+while the new key waits. When that does not help, the box still moves to the new key, and the change is closed as
+`unannounced` with an error: there is no event for the witness to cover. Rotate again once custody is well.
+
+**If wardryx does not load `policy.yaml`**, a rotation of `wardryx-approval` is refused before it starts. A revocation goes on:
+wardryx is left running, because it would not come back, and reads its keys again every minute. The command
+waits for that read and then says that the key is no longer accepted, or, when the reads fail, that it still is
+and how to stop wardryx.
 
 **By hand.** keyryx (pin `v0.2.3`) rotates and revokes only on its admin socket, inside custody's data
 directory, for root and custody's own uid. There is no network admin key: keyryx refuses to
@@ -130,7 +141,7 @@ sudo docker compose exec keyryx keyryx admin revoke <kid>
 
 This changes the key and nothing else on the box. Afterwards `keys revoke` with the same kid does
 the rest of a revocation; `keys rotate` finishes a rotation whose new key does not sign yet, and starts another
-one after that.
+one after that. After either, `keys list` shows which pins differ.
 
 Each change is announced on the bus, in custody's own stream `keyryx-custody.ndjson`:
 `key_rotated` (info) and `key_revoked` (high). heraldyx reads it, so a revocation is mailed
