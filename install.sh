@@ -4306,7 +4306,7 @@ cosign_install() {
   note "fetching cosign $COSIGN_VERSION for $arch"
   # curl names the host that failed in its own message. The file is served by github.com,
   # which redirects it to release-assets.githubusercontent.com, so either can be the one.
-  if ! fetch_err="$(curl -fsSL -o "$dest.download" "$url" 2>&1)"; then
+  if ! fetch_err="$(fetch "$dest.download" "$url" -L 2>&1)"; then
     rm -f "$dest.download"
     die "could not download cosign $COSIGN_VERSION (needs outbound HTTPS to github.com and release-assets.githubusercontent.com; see README, \"What the install needs from the network\"). curl said: ${fetch_err%%$'\n'*}"
   fi
@@ -4346,7 +4346,8 @@ image_verify() {
   esac
   # cosign's stderr is kept, so a refusal can say whether the image has no signature or
   # cosign could not reach the services that check one.
-  if ! out="$("$STACK_DIR/bin/cosign" verify --certificate-identity-regexp "$signer" --certificate-oidc-issuer "$TAIPANBOX_ISSUER" "$ref" 2>&1 >/dev/null)"; then
+  if ! cosign_retry "$STACK_DIR/bin/cosign" verify --certificate-identity-regexp "$signer" --certificate-oidc-issuer "$TAIPANBOX_ISSUER" "$ref"; then
+    out="$COSIGN_OUT"
     why="$(grep -i -m1 'error' <<<"$out" || printf '%s' "${out%%$'\n'*}")"
     if grep -qiE 'no matching CertificateIdentity' <<<"$out"; then
       die "$name is signed, but not by the release workflow of its own repository, so it was not pulled and the stack was not started. cosign said: $why"
@@ -4396,6 +4397,48 @@ image_outside() { # REF
 STACK_TREE_SIGNER_PREFIX='https://github.com/TAIPANBOX/stack-single/.github/workflows/release.yml@refs/tags/'
 STACK_TREE_ISSUER='https://token.actions.githubusercontent.com'
 STACK_TREE_ASSET='stack-single.tar.gz'
+
+# fetch: begin
+# CLAUDE.md invariants 44 and 84. A download the install depends on is tried again, and so is a signature
+# check that could not be finished, both within a time limit. Neither changes what is accepted: the hash or
+# the signature is judged after the last try, on the bytes that try left. curl's own --retry covers
+# timeouts, 408, 429 and 5xx, waits longer each time and obeys Retry-After, and --retry-connrefused a refused
+# connection. It does not cover a connection cut in the middle of a body (18, 56, 92), so those, and a
+# name or TLS failure, are tried again here. --retry-all-errors is not used: it would repeat a 404 too.
+FETCH_LIMIT=300
+fetch() { # OUT URL [CURL_OPTION ...]: what curl prints (-w) is printed once, from the try that worked
+  local out="$1" url="$2" got rc try=1 end=$((SECONDS + FETCH_LIMIT))
+  shift 2
+  while :; do
+    rc=0
+    got="$(curl -fsS --connect-timeout 20 --speed-limit 1024 --speed-time 30 --retry 4 --retry-connrefused \
+      --retry-max-time "$FETCH_LIMIT" "$@" -o "$out" "$url")" || rc=$?
+    if [ "$rc" = 0 ]; then printf '%s' "$got"; return 0; fi
+    case "$rc" in 6|7|16|18|28|35|52|55|56|92) ;; *) return "$rc" ;; esac
+    { [ "$try" -lt 4 ] && [ "$SECONDS" -lt "$end" ]; } || return "$rc"
+    sleep $((try * 2))
+    try=$((try + 1))
+  done
+}
+
+# What cosign says when it could not finish the check. A signature by another identity is an answer, never
+# retried. "no valid bundles" was seen from ghcr.io for an image that had verified minutes before.
+COSIGN_TRANSIENT='no valid bundles exist in registry|tuf|trusted root|trusted_root|dial tcp|timeout|deadline exceeded|connection reset|connection refused|broken pipe|unexpected EOF|: EOF|TLS handshake|no such host|temporary failure|too many requests|toomanyrequests|internal server error|bad gateway|service unavailable'
+cosign_retry() { # COSIGN ARG...: cosign's status; what it wrote is left in COSIGN_OUT
+  local rc try=1 end=$((SECONDS + 120))
+  while :; do
+    rc=0
+    COSIGN_OUT="$("$@" 2>&1 >/dev/null)" || rc=$?
+    [ "$rc" != 0 ] || return 0
+    if grep -qi 'no matching CertificateIdentity' <<<"$COSIGN_OUT"; then return "$rc"; fi
+    grep -qiE "$COSIGN_TRANSIENT" <<<"$COSIGN_OUT" || return "$rc"
+    { [ "$try" -lt 4 ] && [ "$SECONDS" -lt "$end" ]; } || return "$rc"
+    note "cosign could not finish the check (try $try of 4), trying again"
+    sleep $((try * 3))
+    try=$((try + 1))
+  done
+}
+# fetch: end
 
 # The one way out of this block once the temporary directory exists: it goes with the run, and the installer's
 # own EXIT trap (which narrates a crash) is left as it is.
@@ -4454,7 +4497,7 @@ tree_bootstrap() {
   chmod 0700 "$d"
   if [ "${INSTALL_FROM_MAIN:-}" = 1 ]; then
     say "fetching main, UNSIGNED: this is not a release, and no signature is checked"
-    curl -fsSL -o "$d/main.tar.gz" "${STACK_MAIN_TARBALL:-https://github.com/TAIPANBOX/stack-single/archive/refs/heads/main.tar.gz}" \
+    fetch "$d/main.tar.gz" "${STACK_MAIN_TARBALL:-https://github.com/TAIPANBOX/stack-single/archive/refs/heads/main.tar.gz}" -L \
       || tree_die "could not fetch the main branch's tree. Nothing was changed."
     tree_unpack "$d/main.tar.gz" "$d/tree"
     tree_run main-unsigned "$@"
@@ -4463,7 +4506,7 @@ tree_bootstrap() {
   base="${base%/}"
   tag="${STACK_TAG:-}"
   if [ -z "$tag" ]; then
-    latest="$(curl -fsSI -o /dev/null -w '%{redirect_url}' "$base/latest" 2>/dev/null)" \
+    latest="$(fetch "$d/latest.headers" "$base/latest" -I -w '%{redirect_url}' 2>/dev/null)" \
       || tree_die "could not ask $base/latest which release is the latest. Nothing was changed."
     tag="${latest##*/}"
   fi
@@ -4476,15 +4519,15 @@ tree_bootstrap() {
     tree_die "$base/latest names $tag, older than this script ($STACK_VERSION), so it was not used. Name a release with STACK_TAG if that is the one you mean. Nothing was changed."
   fi
   say "fetching release $tag and checking its signature"
-  curl -fsSL -o "$d/$STACK_TREE_ASSET" "$base/download/$tag/$STACK_TREE_ASSET" \
+  fetch "$d/$STACK_TREE_ASSET" "$base/download/$tag/$STACK_TREE_ASSET" -L \
     || tree_die "could not fetch $STACK_TREE_ASSET of release $tag. Nothing was changed."
-  curl -fsSL -o "$d/$STACK_TREE_ASSET.sigstore.json" "$base/download/$tag/$STACK_TREE_ASSET.sigstore.json" \
+  fetch "$d/$STACK_TREE_ASSET.sigstore.json" "$base/download/$tag/$STACK_TREE_ASSET.sigstore.json" -L \
     || tree_die "release $tag carries no signature bundle ($STACK_TREE_ASSET.sigstore.json), so its tree was not used. Nothing was changed."
   tree_cosign_install "$d" || tree_die "could not install cosign to check the release. Nothing was changed."
-  if ! got="$("$d/bin/cosign" verify-blob --bundle "$d/$STACK_TREE_ASSET.sigstore.json" \
+  if ! cosign_retry "$d/bin/cosign" verify-blob --bundle "$d/$STACK_TREE_ASSET.sigstore.json" \
         --certificate-identity "$STACK_TREE_SIGNER_PREFIX$tag" --certificate-oidc-issuer "$STACK_TREE_ISSUER" \
-        "$d/$STACK_TREE_ASSET" 2>&1)"; then
-    tree_die "the tree of release $tag does not carry a signature from this repository's release workflow on $tag, so it was not unpacked. Nothing was changed. cosign said: ${got%%$'\n'*}"
+        "$d/$STACK_TREE_ASSET"; then
+    tree_die "the tree of release $tag does not carry a signature from this repository's release workflow on $tag, so it was not unpacked. Nothing was changed. cosign said: ${COSIGN_OUT%%$'\n'*}"
   fi
   note "signature verified: $STACK_TREE_ASSET of $tag, signed by the release workflow on $tag"
   tree_unpack "$d/$STACK_TREE_ASSET" "$d/tree"
@@ -8116,8 +8159,12 @@ if [ -n "$BUILD_FROM_SOURCE" ]; then
   mkdir -p "$SRC_DIR"
   rm -rf "$SRC_DIR/stack-k8s"
   mkdir -p "$SRC_DIR/stack-k8s"
-  curl -fsSL "$REPO_TARBALL" | tar -xz -C "$SRC_DIR/stack-k8s" --strip-components=1 \
+  # To a file first: tar must not be fed a try that was cut short.
+  fetch "$SRC_DIR/stack-k8s.tar.gz" "$REPO_TARBALL" -L \
     || die "could not fetch the image definitions from stack-k8s"
+  tar -xzf "$SRC_DIR/stack-k8s.tar.gz" -C "$SRC_DIR/stack-k8s" --strip-components=1 \
+    || die "could not unpack the image definitions from stack-k8s"
+  rm -f "$SRC_DIR/stack-k8s.tar.gz"
   [ -f "$SRC_DIR/stack-k8s/images/wg.Dockerfile" ] \
     || die "the stack-k8s tarball has no images/wg.Dockerfile; the layout changed"
   cd "$SRC_DIR"

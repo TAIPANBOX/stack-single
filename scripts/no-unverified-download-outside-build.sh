@@ -84,6 +84,10 @@ while i < n:
     i += 1
 
 NET = re.compile(r"(?<![A-Za-z0-9_-])(curl|wget)(?![A-Za-z0-9_-])")
+# `fetch OUT URL` is install.sh's one download helper: the same download, to the file it names first.
+FETCH = re.compile(r'(?:^\s*|\$\(\s*|(?:&&|\|\||;|!)\s*)fetch\s+("[^"]*"|\S+)\s')
+fetch_start = next((i for i, l in enumerate(lines) if l.strip() == "# fetch: begin"), None)
+fetch_end = next((i for i, l in enumerate(lines) if l.strip() == "# fetch: end"), None)
 PIPE_TO = re.compile(r"(curl|wget)[^|;&]*\|\s*(sudo\s+)?(tar|sh|bash|zsh|dash|unzip|gunzip|gzip|zcat|bzcat|xzcat|python3?|perl|ruby|xargs)\b")
 OUTFILE = re.compile(r"(\s-o\s+\S+|\s--output\s+\S+|\s-O(\s+\S+)?(\s|$)|>\s*\S+)")
 GIT = re.compile(r"\bgit\s+(clone|pull|fetch)\b")
@@ -98,7 +102,11 @@ for lineno, text, last in stmts:
     if re.search(r"\bgit\s+(clone|pull|fetch)\b", text):
         bad.append((lineno, text, "a git clone, pull or fetch outside BUILD_FROM_SOURCE: nothing checks what it brings"))
         continue
-    if not NET.search(text):
+    if fetch_start is not None and fetch_end is not None and fetch_start < lineno - 1 < fetch_end:
+        # the helper itself: what it fetches is judged where it is called
+        continue
+    called = FETCH.search(text)
+    if not NET.search(text) and not called:
         continue
     if "docker run" in text and "--network" in text:
         # a throwaway container on the stack's own network asking a service of the stack by name: not the internet
@@ -115,7 +123,11 @@ for lineno, text, last in stmts:
         if target in ("/dev/null", "-", "&1", "&2") or target.startswith("&"):
             continue
         outs.append(target.strip('"').strip("'"))
+    if called:
+        outs.append(called.group(1).strip('"'))
     if not outs:
+        continue
+    if outs == ["$d/latest.headers"] and "%{redirect_url}" in text:
         continue
     # exception 1: cosign
     if '"$dest.download"' in " ".join(outs) or "$dest.download" in " ".join(outs):

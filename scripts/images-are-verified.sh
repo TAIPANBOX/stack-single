@@ -226,6 +226,8 @@ trap 'rm -rf "$scratch"' EXIT INT TERM
 mkdir -p "$scratch/bin" "$scratch/stack/bin"
 
 awk '/^# image-verify: begin/{f=1} f{print} /^# image-verify: end/{f=0}' install.sh > "$scratch/block.sh"
+# the download and retry helpers cosign_install and image_verify call
+sed -n '/^# fetch: begin$/,/^# fetch: end$/p' install.sh >> "$scratch/block.sh"
 if [ ! -s "$scratch/block.sh" ]; then
   echo "FAIL: the image-verify block could not be lifted, so the behaviour was not measured."
   exit 1
@@ -260,6 +262,9 @@ for line in sys.stdin:
         print(path + ": OK")
 sys.exit(1 if bad else 0)
 SHIM
+
+# sleep: the retries of a failed download wait for nothing here.
+printf '#!/usr/bin/env bash\nexit 0\n' > "$scratch/bin/sleep"
 
 # curl: writes the bytes in STUB_CURL_BYTES to the file named by -o.
 cat > "$scratch/bin/curl" <<'SH'

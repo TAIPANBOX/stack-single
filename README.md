@@ -98,7 +98,9 @@ you cloned is the one you chose.
 ## What the install needs from the network
 
 Outbound HTTPS to GitHub, the Sigstore trust root and `ghcr.io`, among others; a
-step that cannot reach one stops there and names the host. The table of hosts is
+step that cannot reach one stops there and names the host. A download that is cut
+or a signature check that could not finish is tried again a few times first; a
+file that is not there, or a signature that does not check, is refused. The table of hosts is
 in [docs/install.md](docs/install.md#what-the-install-needs-from-the-network).
 
 ## Checking an installed box again: `./install.sh status`

@@ -7590,9 +7590,36 @@ run_case "mem-limit: one plane is given more room (must pass)" pass \
 # invariant 84: a piped install runs the latest release's tree, only behind its signature.
 PTV='./scripts/piped-tree-is-verified.sh'
 
+# A cut download and an unfinished signature check are tried again, within limits (CLAUDE.md invariants 44, 84).
+DAR=./scripts/downloads-are-retried.sh
+run_case "downloads-are-retried: a connection cut in a body is not tried again" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "6|7|16|18|28|", "6|7|16|28|")')" \
+	"cut-tree: it did not pass"
+run_case "downloads-are-retried: a 404 is tried again" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "6|7|16|18|28|", "6|7|16|18|22|28|")')" \
+	"gone-bundle: bundle was asked"
+run_case "downloads-are-retried: another identity is tried again" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "<<<\"$COSIGN_OUT\"; then return \"$rc\"; fi", "<<<\"$COSIGN_OUT\"; then :; fi")')" \
+	"image-wrong-identity: verify was asked"
+run_case "downloads-are-retried: a registry with no bundle for a moment ends the install" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "COSIGN_TRANSIENT=\x27no valid bundles exist in registry|", "COSIGN_TRANSIENT=\x27")')" \
+	"image-empty-then-good: it did not pass"
+run_case "downloads-are-retried: a download goes round the helper" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "# image-verify: end\n", "curl -fsSL -o /tmp/x https://example.invalid/x\n# image-verify: end\n")')" \
+	"a download does not go through fetch"
+run_case "no-download-outside-build: a fetch to a file with no check" fail \
+	./scripts/no-unverified-download-outside-build.sh \
+	"$(py 'edit("install.sh", "# image-verify: end\n", "fetch \"$STACK_DIR/x\" https://example.invalid/x -L\n# image-verify: end\n")')" \
+	"not one of the named exceptions"
+
 run_case "piped-tree: the signature is checked after the tree is unpacked" fail \
 	"$PTV" \
-	"$(py 'edit("install.sh", "  if ! got=\"$(\"$d/bin/cosign\" verify-blob", "  tree_unpack \"$d/$STACK_TREE_ASSET\" \"$d/tree\"\n  exec env STACK_TREE_VERIFIED=\"$tag\" STACK_TREE_TMP=\"$d\" bash \"$TREE_ROOT/install.sh\" </dev/null\n  if ! got=\"$(\"$d/bin/cosign\" verify-blob")')" \
+	"$(py 'edit("install.sh", "  if ! cosign_retry \"$d/bin/cosign\" verify-blob", "  tree_unpack \"$d/$STACK_TREE_ASSET\" \"$d/tree\"\n  exec env STACK_TREE_VERIFIED=\"$tag\" STACK_TREE_TMP=\"$d\" bash \"$TREE_ROOT/install.sh\" </dev/null\n  if ! cosign_retry \"$d/bin/cosign\" verify-blob")')" \
 	"bad-signature: it was not refused"
 
 run_case "piped-tree: the identity is widened to any repository" fail \
