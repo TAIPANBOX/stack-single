@@ -2985,13 +2985,30 @@ COSIGN_VERSION="v3.1.3"
 COSIGN_SHA256_amd64="4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71"
 # shellcheck disable=SC2034 # read by name, as ${!want}, in cosign_install below
 COSIGN_SHA256_arm64="c5d324e091826b0d7a78eb16fef316450b4eb9aaec045611c08ba06f5e73220a"
-# A signature is accepted only from the release workflow of a TAIPANBOX repository
-# (release.yml), or from stack-k8s's tunnel image workflow (tunnel-images.yml, stack-caddy
-# and stack-wg), run on a version tag and signed through GitHub's own OIDC issuer. Nothing
-# wider: not another workflow file, not a branch, not another organisation. Since 1.15.0
-# the console comes from genaryx's own release.yml, so stack-k8s's console-image.yml signs
-# nothing this launcher runs and is no longer accepted.
-TAIPANBOX_SIGNER='^https://github\.com/TAIPANBOX/(?:[A-Za-z0-9._-]+/\.github/workflows/release\.yml|stack-k8s/\.github/workflows/tunnel-images\.yml)@refs/tags/v[0-9][A-Za-z0-9._+-]*$'
+# A signature is accepted only from the workflow of the image's OWN repository, run on a
+# version tag and signed through GitHub's own OIDC issuer. One line an image: its name under
+# ghcr.io/taipanbox/, the TAIPANBOX repository that owns it, and the workflow file there that
+# signs it. One identity for the whole account would let the release workflow of any
+# repository sign for the gateway. An image with no line here is refused, so a new one is
+# added here first. stack-k8s keeps the same table in policy/image-policy.yaml.
+IMAGE_SIGNERS='
+agent-conform agent-stack-go release.yml
+costcrew costcrew release.yml
+genaryx genaryx release.yml
+heraldyx heraldyx release.yml
+idryx idryx release.yml
+keyryx keyryx release.yml
+mockryx mockryx release.yml
+scopyx scopyx release.yml
+stack-caddy stack-k8s tunnel-images.yml
+stack-wg stack-k8s tunnel-images.yml
+tokenfuse tokenfuse release.yml
+tokenfuse-control-plane tokenfuse release.yml
+trailryx-node trailryx release.yml
+typryx typryx release.yml
+vouchryx vouchryx release.yml
+wardryx wardryx release.yml
+'
 TAIPANBOX_ISSUER='https://token.actions.githubusercontent.com'
 
 cosign_install() {
@@ -3027,15 +3044,38 @@ cosign_install() {
   mv -f "$dest.download" "$dest"
 }
 
+# The one identity REF may be signed by, as the regexp cosign takes. 1: no signer is known for
+# this image. 2: it is ours by name, and names no whole digest. The name is the path, never the
+# tag, and it matches a line of the table whole.
+image_signer_for() { # REF
+  local name repo wf
+  [[ "$1" == ghcr.io/taipanbox/* ]] || return 1
+  [[ "$1" =~ ^ghcr\.io/taipanbox/([a-z0-9._-]+)(:[A-Za-z0-9_][A-Za-z0-9._-]*)?@sha256:[0-9a-f]{64}$ ]] || return 2
+  while read -r name repo wf; do
+    [ "$name" = "${BASH_REMATCH[1]}" ] || continue
+    printf '^https://github\\.com/TAIPANBOX/%s/\\.github/workflows/%s@refs/tags/v[0-9][A-Za-z0-9._+-]*$\n' "$repo" "${wf//./\\.}"
+    return 0
+  done <<<"$IMAGE_SIGNERS"
+  return 1
+}
+
 image_verify() {
-  local ref="$1" out why name
+  local ref="$1" out why name signer rc=0
   name="${ref%%@*}"
+  signer="$(image_signer_for "$ref")" || rc=$?
+  case "$rc" in
+    0) ;;
+    2) die "$ref names no digest (ghcr.io/taipanbox/<name>:<tag>@sha256:<64 hex>), so a signature on it would not say which bytes run. It was not pulled and the stack was not started. If a line in .env sets it, add the digest or remove the line" ;;
+    *) die "no signer is known for $name, so it was not pulled and the stack was not started. This installer runs only the images it can hold to their own repository's release workflow. If a line in .env sets it, remove that line" ;;
+  esac
   # cosign's stderr is kept, so a refusal can say whether the image has no signature or
   # cosign could not reach the services that check one.
-  if ! out="$("$STACK_DIR/bin/cosign" verify --certificate-identity-regexp "$TAIPANBOX_SIGNER" --certificate-oidc-issuer "$TAIPANBOX_ISSUER" "$ref" 2>&1 >/dev/null)"; then
+  if ! out="$("$STACK_DIR/bin/cosign" verify --certificate-identity-regexp "$signer" --certificate-oidc-issuer "$TAIPANBOX_ISSUER" "$ref" 2>&1 >/dev/null)"; then
     why="$(grep -i -m1 'error' <<<"$out" || printf '%s' "${out%%$'\n'*}")"
-    if grep -qiE 'no matching signatures|no signatures found' <<<"$out"; then
-      die "$name has no signature from a TAIPANBOX release workflow for its digest, so it was not pulled and the stack was not started"
+    if grep -qiE 'no matching CertificateIdentity' <<<"$out"; then
+      die "$name is signed, but not by the release workflow of its own repository, so it was not pulled and the stack was not started. cosign said: $why"
+    elif grep -qiE 'no matching signatures|no signatures found' <<<"$out"; then
+      die "$name has no signature from the release workflow of its own repository for its digest, so it was not pulled and the stack was not started"
     elif grep -qiE 'tuf|trusted root|trusted_root' <<<"$out"; then
       die "could not reach the Sigstore trust root at tuf-repo-cdn.sigstore.dev, so $name was not checked and was not pulled. This install needs outbound HTTPS to tuf-repo-cdn.sigstore.dev (see README, \"What the install needs from the network\"). cosign said: $why"
     elif grep -qi 'ghcr.io' <<<"$out"; then
@@ -3045,6 +3085,17 @@ image_verify() {
     fi
   fi
   note "signature verified: $name"
+}
+
+# An image compose names that is not on ghcr.io, so no signature of ours is on it. busybox and
+# postgres are the tree's own, pinned by digest in compose.yaml. Anything else is the operator's
+# (a local build, a line in .env, compose.override.yaml) and runs only when it is on this box
+# already: put there on purpose, never pulled by this run on the word of one line.
+image_outside() { # REF
+  [[ ! "$1" =~ ^(busybox|postgres):[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || return 0
+  docker image inspect "$1" >/dev/null 2>&1 \
+    || die "$1 is not one of ours and is not on this box, so nobody checked it. It was not pulled and the stack was not started. If you chose it, run: docker pull $1. If not, remove the line that names it from .env or compose.override.yaml"
+  note "$1 is not one of ours, so its signature is not checked. It runs because it is on this box already"
 }
 # image-verify: end
 
@@ -7461,10 +7512,22 @@ posture and README says so."
   # Deliberately no `-kid`: vouchryx signs with the key's own RFC 7638
   # thumbprint, never a label a keygen run was given, so naming one here would
   # only mislabel a file nothing reads by that name.
+  #
+  # This runs before section 3c pulls and checks the images, so the image is checked here first: docker
+  # would otherwise pull it for this run with nobody asking who signed it (invariant 44).
+  VX_KEYGEN_IMAGE="${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd}"
+  vx_keygen_image_check() { # IMAGE: a build from source checks nothing, as everywhere else
+    [ -z "${BUILD_FROM_SOURCE:-}" ] || return 0
+    case "$1" in
+      ghcr.io/*) cosign_install; image_verify "$1" ;;
+      *) image_outside "$1" ;;
+    esac
+  }
   if [ ! -f delegation/signing.pem ]; then
     note "vouchryx: minting a signing key"
+    vx_keygen_image_check "$VX_KEYGEN_IMAGE"
     docker run --rm --user 0:0 -v "$STACK_DIR/delegation:/out" \
-        --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd}" \
+        --entrypoint vouchryx-demo "$VX_KEYGEN_IMAGE" \
         keygen -out /out/signing >/dev/null \
       || die "could not mint vouchryx's signing key"
     chown 20002:20002 delegation/signing.pem delegation/signing.jwks.json
@@ -7480,8 +7543,9 @@ posture and README says so."
   if [ -z "$VOUCHRYX_TRUSTED_ISSUERS" ] && [ -n "${WITH_DELEGATION_DEMO_ISSUER:-}" ]; then
     if [ ! -f delegation/idp.pem ]; then
       note "vouchryx: minting a demo issuer (WITH_DELEGATION_DEMO_ISSUER=1, never for production)"
+      vx_keygen_image_check "$VX_KEYGEN_IMAGE"
       docker run --rm --user 0:0 -v "$STACK_DIR/delegation:/out" \
-          --entrypoint vouchryx-demo "${VOUCHRYX_IMAGE:-ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd}" \
+          --entrypoint vouchryx-demo "$VX_KEYGEN_IMAGE" \
           keygen -out /out/idp -kid stack-single-demo-idp >/dev/null \
         || die "could not mint the demo issuer key"
       chown 20002:20002 delegation/idp.pem delegation/idp.jwks.json
@@ -7553,6 +7617,7 @@ if [ -z "$BUILD_FROM_SOURCE" ]; then
   # named so that `config --images` resolves the same set docker will run.
   [ "$DOOR_ON" != 1 ] || profiles+=(--profile openai-door)
   pulled=0
+  checked=""
   # The client keys are written in section 3e, after this pull, and compose refuses
   # to render a file whose gateway has none. So a first install gives this READ of
   # the configuration a stand-in that is never written anywhere or started with;
@@ -7565,6 +7630,13 @@ if [ -z "$BUILD_FROM_SOURCE" ]; then
         note "pulling $img"
         docker pull -q "$img" >/dev/null || die "could not pull $img"
         pulled=$((pulled + 1))
+        checked="$checked$img
+"
+        ;;
+      ?*)
+        image_outside "$img"
+        checked="$checked$img
+"
         ;;
     esac
   done < <(GATEWAY_CLIENT_KEYS="${GATEWAY_CLIENT_KEYS:-not-written-before-section-3e:none}" "${COMPOSE[@]}" "${profiles[@]}" config --images 2>/dev/null | sort -u)
@@ -7579,9 +7651,29 @@ if [ -z "$BUILD_FROM_SOURCE" ]; then
     note "pulling $drill_img (the fire drills, run by a person)"
     docker pull -q "$drill_img" >/dev/null || die "could not pull $drill_img"
     pulled=$((pulled + 1))
+    checked="$checked$drill_img
+"
   else
-    note "mockryx-drill runs $drill_img, which is not one of ours, so its signature is not checked (MOCKRYX_IMAGE in .env)"
+    image_outside "$drill_img"
   fi
+  # The images of the profiles this run does not start. A person starts some of them later with
+  # `docker compose --profile P up -d`, and section 5 re-ups a running one, and compose would pull each with nobody
+  # asking who signed it. So each is checked here, by the digest compose will pull, and none is pulled.
+  every=()
+  for p in $PROFILES_INSTALLED $PROFILES_OPERATOR; do every+=(--profile "$p"); done
+  optional="$(GATEWAY_CLIENT_KEYS="${GATEWAY_CLIENT_KEYS:-not-written-before-section-3e:none}" "${COMPOSE[@]}" "${every[@]}" config --images 2>/dev/null | sort -u)" || optional=""
+  [ -n "$optional" ] || die "compose named no image with every profile on, so the optional ones were not checked. Is compose.yaml the one this installer shipped?"
+  while read -r img; do
+    if grep -qxF -- "$img" <<<"$checked"; then continue; fi
+    case "$img" in
+      ghcr.io/*) image_verify "$img" ;;
+      stack/*:dev)
+        # A build from source leaves these names in .env, and a browser it was not asked for is never built.
+        docker image inspect "$img" >/dev/null 2>&1 || note "$img is not on this box: a profile this run does not start names it, and only BUILD_FROM_SOURCE=1 makes it"
+        ;;
+      ?*) image_outside "$img" ;;
+    esac
+  done <<<"$optional"
   # A pull loop that pulled nothing is the failure this catches, and it is not
   # hypothetical: `config --images` printing an empty list, or every line
   # missing the `ghcr.io/` prefix after a rename, both leave every plane absent

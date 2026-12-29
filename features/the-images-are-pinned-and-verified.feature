@@ -46,12 +46,51 @@ Feature: Images are pinned by digest, and ours are verified before anything star
     Then it stops before that image is pulled and before docker compose up
     # -> gates-have-teeth.sh "images-are-verified: a refused signature does not stop the install"
 
-  Scenario: The signer accepts only the release workflows of the TAIPANBOX repositories and the stack-k8s image workflows
-    Given the keyless identity the installer accepts
-    When the verify gate reads it
-    Then it names those workflow files, on a version tag, from GitHub's issuer, and nothing wider
+  Scenario: An image is accepted only on the signature of its own repository
+    Given a gateway image signed by the release workflow of another TAIPANBOX repository
+    When the installer checks it
+    Then the install stops before that image is pulled
+    # -> gates-have-teeth.sh "images-are-verified: one signer for the whole account again"
     # -> gates-have-teeth.sh "images-are-verified: the signer accepts any identity"
+    # -> gates-have-teeth.sh "images-are-verified: a row names another image's repository"
     # -> gates-have-teeth.sh "images-are-verified: the signer refuses the release workflow"
+
+  Scenario: An image with no known signer is refused
+    Given an image whose name is in no row of the table of signers
+    When the installer checks it
+    Then the install stops and says that no signer is known for it
+    # -> gates-have-teeth.sh "images-are-verified: an image with no row is waved through"
+    # -> gates-have-teeth.sh "images-are-verified: compose runs an image with no row"
+    # -> gates-have-teeth.sh "images-are-verified: a name is matched by its beginning"
+    # -> gates-have-teeth.sh "images-are-verified: the name is read from the tag"
+    # -> gates-have-teeth.sh "images-are-verified: the environment replaces the table"
+
+  Scenario: An image of ours without a whole digest is refused
+    Given a line in .env that names one of our images by its tag alone
+    When the installer checks it
+    Then the install stops and asks for the digest
+    # -> gates-have-teeth.sh "images-are-verified: a reference with no digest is accepted"
+
+  Scenario: The images of the profiles this run does not start are checked too
+    Given a profile a person starts later by hand
+    When the installer runs without it
+    Then its images are checked and none of them is pulled
+    # -> gates-have-teeth.sh "images-are-verified: the optional profiles are not checked"
+    # -> gates-have-teeth.sh "images-are-verified: the operator's profiles are left out of the optional check"
+
+  Scenario: The image that mints the delegation keys is checked before it runs
+    Given a first run with delegation on, before the images are pulled
+    When the signature of the vouchryx image is refused
+    Then no key is minted
+    # -> gates-have-teeth.sh "images-are-verified: the key generator runs an unchecked image"
+    # -> gates-have-teeth.sh "delegation-key-reused-on-rerun: a refused signature still mints a key"
+
+  Scenario: An image from another registry is never pulled by the installer
+    Given a line in .env that names an image from another registry
+    When that image is not on the box
+    Then the install stops before the stack starts
+    # -> gates-have-teeth.sh "images-are-verified: another registry's image is waved through"
+    # -> gates-have-teeth.sh "images-are-verified: any busybox passes as the pinned one"
 
   Scenario: A signer from another workflow file is refused
     Given a keyless signature made by a ci.yml workflow of a TAIPANBOX repository on a version tag

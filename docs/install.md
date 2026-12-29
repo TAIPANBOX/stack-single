@@ -49,10 +49,22 @@ that build and nothing else.
 The images this project publishes (`ghcr.io/taipanbox/...`) are also signed,
 keyless, by the release workflow that built them, and carry a provenance
 attestation. Before the installer pulls one of them it checks that signature
-against the release workflows of the TAIPANBOX repositories, and the two stack-k8s image workflows, on a version tag. The installer fetches a pinned cosign release,
+against the release workflow of that image's own repository, on a version tag: a
+gateway image signed by another TAIPANBOX repository is refused. An image with no
+known signer is refused too. The images of the profiles this run does not start are
+checked and not pulled, so a profile you start later pulls bytes that were checked.
+The installer fetches a pinned cosign release,
 checks its SHA-256 before anything can run it, and refuses to start the stack
 if one of our images does not verify. The refusal names the image and stops
 before anything is pulled further or started.
+
+An image you name yourself in `.env` or `compose.override.yaml`:
+
+- one of ours needs its digest (`ghcr.io/taipanbox/<name>:<tag>@sha256:...`). A tag alone
+  is refused, because a tag can move after the check;
+- one from anywhere else runs only when it is on the box already. Build it there, or
+  `docker pull` it yourself first. The installer never pulls it, and says that its
+  signature is not checked.
 
 What this does not do:
 

@@ -207,8 +207,8 @@ The console runs genaryx's own release image, `ghcr.io/taipanbox/genaryx:v0.1.0`
 every image here. `BUILD_FROM_SOURCE=1` builds it from genaryx's own `Dockerfile` instead,
 which pulls the engine images it copies (wardryx, tokenfuse, trailryx-node) by digest and checks
 no signature: that is the operator's choice of a local build. A `CONSOLE_IMAGE` in `.env` that
-names the older `genaryx-console` image is refused at the signature check from this
-release on, because that image was signed by a workflow this launcher no longer accepts.
+names the older `genaryx-console` image is refused, because no signer is
+known for that name.
 
 `CONSOLE_TOKEN` and the `src/genaryx-a360` drop-in still work and are still
 useful, but for a different reason now: they let you install a build of your

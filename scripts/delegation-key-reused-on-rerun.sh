@@ -32,6 +32,12 @@
 # built from that one. Minted from the stale probe it would name loopback on a
 # gateway published on one other address (CLAUDE.md invariant 11).
 #
+# AND THE IMAGE THAT MINTS IS CHECKED FIRST
+#
+# The key generator runs before section 3c, so docker would pull its image there
+# with nobody asking who signed it. A fourth run has the signature refused, and
+# no key may be minted by that image (CLAUDE.md invariant 44).
+#
 # AND IT REFUSES TO REPORT OK ON NOTHING
 #
 # The slice's own anchors moved, or the stub docker was never invoked on the
@@ -128,6 +134,9 @@ set -euo pipefail
 say()  { :; }
 note() { :; }
 die()  { printf 'die: %s\n' "$*" >&2; exit 1; }
+# The signature check is images-are-verified.sh's subject. Here it passes, or refuses when told to.
+cosign_install() { :; }
+image_verify() { [ -z "${STUB_VERIFY_FAILS:-}" ] || die "no signature"; }
 # install.sh's own gen, lifted ($3), so the secrets here are minted the way
 # the real run mints them and nothing reads /dev/urandom without a bound (an
 # unbounded tr never exits on macOS when SIGPIPE is ignored, as under git's
@@ -240,11 +249,29 @@ if [ "$url3" != "http://192.168.1.10:4100" ]; then
   problems=$((problems + 1))
 fi
 
+# The image that mints is checked before it runs. A box of its own, its signature refused.
+sandbox4="$work/box4"
+mkdir -p "$sandbox4"
+cd "$sandbox4" || exit 1
+: >.env
+if STUB_VERIFY_FAILS=1 run_once >"$work/run4.log" 2>&1; then
+  echo "FAIL: the delegation slice went on after the signature of the image that mints its keys was refused"
+  problems=$((problems + 1))
+elif ! grep -q 'no signature' "$work/run4.log"; then
+  echo "FAIL: the fourth run stopped before the signature check, so this measured NOTHING about it"
+  problems=$((problems + 1))
+fi
+if [ -e delegation/signing.pem ] || [ -e delegation/idp.pem ]; then
+  echo "FAIL: a key was minted by an image whose signature was refused"
+  problems=$((problems + 1))
+fi
+
 if [ "$problems" -gt 0 ]; then
   echo
-  echo "$problems problem(s). See CLAUDE.md invariants 15 and 11."
+  echo "$problems problem(s). See CLAUDE.md invariants 15, 11 and 44."
   exit 1
 fi
 
 echo "OK: signing.pem, idp.pem, VOUCHRYX_REVOKE_KEYS and VOUCHRYX_TRUSTED_ISSUERS are all"
-echo "    unchanged across a second run of the delegation section, and its origin follows the bind in .env."
+echo "    unchanged across a second run of the delegation section, and its origin follows the bind in .env,"
+echo "    and no key is minted by an image whose signature was refused."
