@@ -535,7 +535,7 @@ printf 'KEEP=1\n' >"$d/set/.env"
 [ "$(cd "$d/set" && bash -c '. ./.env; printf %s "$NAME"')" = 'a "b" $c|`d`' ] || no "add_env_default does not write an ordinary value back"
 SMTP_PASS='a "b" $c' block env_quotable SMTP_PASS SMTP_USER >/dev/null || no "an ordinary answer is refused"
 grep -q 'then env_quotable ALERT_TO SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASS SMTP_TLS; fi$' install.sh || no "install.sh does not judge the notification answers when they are given"
-grep -A3 '^env_preflight$' install.sh | grep -q '|| env_quotable ALERT_TO SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASS SMTP_TLS$' || no "install.sh does not judge the environment's notification settings in its preflight"
+grep -q '|| env_quotable ALERT_TO SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASS SMTP_TLS$' <<<"$(grep -A3 '^env_preflight$' install.sh)" || no "install.sh does not judge the environment's notification settings in its preflight"
 if grep -qF "'\\\\''" install.sh; then no "install.sh still writes an escaped quote into .env, which compose cannot read"; fi
 [ "$writers" -ge 5 ] || no "only $writers function(s) that write a quoted value into .env were found, so the writers were not measured"
 

@@ -261,7 +261,7 @@ elif dd.startswith("/var/lib/stack/traces/"):
     else:
         for sub in subs:
             if not re.search(r"mkdir -p [^\n]*/vol/traces/" + re.escape(sub) + r"\b", init) or \
-               not re.search(r"chown (?:-R )?" + re.escape(door_uid) + r":[0-9]+ [^\n]*/vol/traces/" + re.escape(sub) + r"\b", init):
+               not re.search(r"chown -R -h " + re.escape(door_uid) + r":[0-9]+ [^\n]*/vol/traces/" + re.escape(sub) + r"\b", init):
                 no(f"init-volumes does not make /vol/traces/{sub} and give it recursively to {door_uid}, the door's uid.")
 mounts = [v.lstrip("-").strip().strip('"').strip("'") for v in keyed(b, "volumes")]
 idm = [m for m in mounts if m.split(":")[1:2] == ["/etc/tokenfuse/identity"]]

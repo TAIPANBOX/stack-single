@@ -148,6 +148,7 @@ compose_image() { printf '%s' "${STUB_IMAGE:-}"; }
 cosign_install() { printf 'order cosign\n' >>"$LOG"; }
 image_verify() { printf 'order verify\n' >>"$LOG"; [ -z "${STUB_VERIFY_FAILS:-}" ] || die "no signature"; }
 SH
+	grep '^BUSYBOX_IMAGE=' install.sh   # the image http_request runs, set above the blocks lifted here
 	printf '%s\n%s\n%s\n%s\n%s\n' "$HTTP" "$JOURNAL" "$RISK" "$SLO" "$BLOCK"
 } >"$scratch/lib.sh"
 
