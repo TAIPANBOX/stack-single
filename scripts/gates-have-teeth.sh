@@ -6121,6 +6121,18 @@ run_case "no-secret-on-argv: an evidence script passes its enrolment secret on a
 	"$(py 'edit("docs/evidence/agent-token-audience/measure.sh", "\"$agent\" \"$htu_token\" \"$AUDIENCE\"", "\"$agent\" \"$ENROL_SECRET\" \"$htu_token\" \"$AUDIENCE\"")')" \
 	"a secret is expanded on a line that runs an argument-carrying program"
 
+# The two readers of a broker answer: a broker that could not reach its tool server says so over HTTP 200, and
+# the evidence run read that as success for as long as it named no upstream.
+run_case "agent-token evidence: an empty list passes for a list of tools" fail \
+	'./docs/evidence/agent-token-audience/measure.sh --readers' \
+	"$(py 'edit("docs/evidence/agent-token-audience/measure.sh", "any(t[\"name\"]==\"ask\" for t in tools)", "True")')" \
+	"listed: an empty list: got yes, want no"
+
+run_case "agent-token evidence: an upstream error passes for an answered call" fail \
+	'./docs/evidence/agent-token-audience/measure.sh --readers' \
+	"$(py 'edit("docs/evidence/agent-token-audience/measure.sh", ",\"upstream error\")", ")")')" \
+	"answered: an upstream nobody reached: got yes, want no"
+
 # ---- 1.4.0: the broker line (invariant 48), the re-run allow-list (53), every profile (50), re-owned volumes (49),
 # the record plane on by default (51), and the costcrew stream's directory (52). Each fault is planted and the
 # named gate must go red; each pass case is a comment, which must leave the gate green.

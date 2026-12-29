@@ -11,8 +11,40 @@
 #   WORK           a directory for the DPoP key and the issued token (created if absent)
 #
 # Exits 0 when every expectation holds, 1 otherwise.
+#
+# measure.sh --readers needs no stack: it holds the two readers of a broker answer to known bodies.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+# The broker says a failed upstream over HTTP 200, as a JSON-RPC error, so neither the status nor the word
+# "jsonrpc" says that a tool server answered.
+# listed OUTPUT: a tools/list came back with typryx's `ask` in it
+listed() { python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin); tools=json.loads(d["body"])["result"]["tools"]
+    print("yes" if d["status"]==200 and any(t["name"]=="ask" for t in tools) else "no")
+except (ValueError,KeyError,TypeError): print("no")' <<<"$1"; }
+# answered OUTPUT: a tools/call got past the agent-token door and its upstream was reached
+answered() { python3 -c 'import json,sys
+try:
+    d=json.load(sys.stdin); b=d["body"]
+    refused=("agent_token_proof_invalid","agent_token_invalid","agent_token_required","upstream error")
+    print("yes" if d["status"]==200 and "jsonrpc" in b and not any(x in b for x in refused) else "no")
+except (ValueError,KeyError,TypeError): print("no")' <<<"$1"; }
+if [ "${1:-}" = --readers ]; then
+  bad=0
+  reads() { # READER WANT OUTPUT NAME
+    local got; got="$("$1" "$3")"
+    if [ "$got" = "$2" ]; then echo "ok    $1: $4"; else echo "FAIL  $1: $4: got $got, want $2"; bad=1; fi
+  }
+  unreached='{"status":200,"body":"{\"error\":{\"code\":-32000,\"message\":\"upstream error: error sending request\"},\"id\":1,\"jsonrpc\":\"2.0\"}"}'
+  reads listed no "$unreached" "an upstream nobody reached"
+  reads listed no '{"status":200,"body":"{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"tools\":[]}}"}' "an empty list"
+  reads listed no "" "no answer at all"
+  reads listed yes '{"status":200,"body":"{\"id\":1,\"jsonrpc\":\"2.0\",\"result\":{\"tools\":[{\"name\":\"ask\"}]}}"}' "a list with ask"
+  reads answered no "$unreached" "an upstream nobody reached"
+  reads answered yes '{"status":200,"body":"{\"id\":7,\"jsonrpc\":\"2.0\",\"result\":{\"content\":[],\"isError\":false}}"}' "a result"
+  exit "$bad"
+fi
 : "${ENROL_SECRET:?set ENROL_SECRET to the enrolment secret}"
 : "${VX_URL:=http://127.0.0.1:14310}"
 : "${AUDIENCE:?set AUDIENCE to the https audience}"
@@ -76,9 +108,12 @@ echo "$out"
 expect "gateway, tampered token: refused as an agent token (401)" "$(has 401 agent_token_refused "$out")" "yes"
 
 echo "== 5. the broker with the issued token"
-out="$(python3 admit.py "$BROKER_URL/mcp" POST "$WORK/token" "$WORK/dpop.pem" "$RPC")"
+# The upstream is named: with no X-Fuse-Mcp-Upstream the broker takes the first name of its own list, which may be
+# a tool server this box does not run, and the answer then says nothing of the token.
+XH="X-Fuse-Mcp-Upstream: typryx"$'\n'"x-fuse-agent-id: $agent"$'\n'"x-fuse-run-id: measure-broker-list"
+out="$(XHDR="$XH" python3 admit.py "$BROKER_URL/mcp" POST "$WORK/token" "$WORK/dpop.pem" "$RPC")"
 echo "$out"
-expect "broker, good token: admitted (200, JSON-RPC answer)" "$(has 200 jsonrpc "$out")" "yes"
+expect "broker, good token: admitted, and typryx lists its tools" "$(listed "$out")" "yes"
 echo "== 6. the broker with a tampered token"
 out="$(python3 admit.py "$BROKER_URL/mcp" POST "$WORK/token.tampered" "$WORK/dpop.pem" "$RPC")"
 echo "$out"
@@ -91,7 +126,6 @@ ASK='{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ask","argum
 XH="X-Fuse-Mcp-Upstream: typryx"$'\n'"x-fuse-agent-id: $agent"$'\n'"x-fuse-run-id: measure-broker-ask"
 out="$(XHDR="$XH" python3 admit.py "$BROKER_URL/mcp" POST "$WORK/token" "$WORK/dpop.pem" "$ASK")"
 echo "$out"
-answered() { python3 -c 'import json,sys;d=json.load(sys.stdin);b=d["body"];print("yes" if d["status"]==200 and "jsonrpc" in b and not any(x in b for x in ("agent_token_proof_invalid","agent_token_invalid","agent_token_required")) else "no")' <<<"$1"; }
 expect "broker, tools/call ask with the agent's token: answered, not refused by the agent-token door" "$(answered "$out")" "yes"
 
 echo
