@@ -45,7 +45,7 @@ Feature: A key is rotated or revoked from the box with one command
     # -> gates-have-teeth.sh "keys-verb: a plane that keeps restarting counts as running"
     # -> gates-have-teeth.sh "keys-verb: a pin an override replaces counts as in place"
     # -> gates-have-teeth.sh "keys-verb: wardryx is restarted on a policy.yaml it refuses"
-    # -> gates-have-teeth.sh "keys-verb: a full disk is found out half way"
+    # -> gates-have-teeth.sh "keys-verb: a full disk at the last line is not noticed"
 
   Scenario: two runs at once
     Given a key change is running
@@ -69,9 +69,9 @@ Feature: A key is rotated or revoked from the box with one command
 
   Scenario: there is nothing to judge, or nothing wrong
     Given the gate runs the real command against a model of the box
-    When the command is not there, or no part ran, it says it measured nothing; when a comment changes, it passes
+    When the command is not there, or there is no stack to run it on, it says it measured nothing; when a comment changes, it passes
     Then neither verdict is given on nothing
     # -> gates-have-teeth.sh "keys-verb: there is no keys command"
-    # -> gates-have-teeth.sh "keys-verb: no part ran (measured nothing)"
+    # -> gates-have-teeth.sh "keys-verb: there is no compose.yaml (measured nothing)"
     # -> gates-have-teeth.sh "keys-verb: the witness is never handed its pin"
     # -> gates-have-teeth.sh "keys-verb: a reworded comment is not a fault"

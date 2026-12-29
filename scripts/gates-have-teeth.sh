@@ -8573,7 +8573,7 @@ run_case "keys-verb: a change ends without the witness" fail \
 run_case "keys-verb: a witness entry nobody signed yet counts" fail \
 	'KEYS_ONLY="witness is down" ./scripts/keys-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "keys_covered", "head -n \"${size:-0}\" /w/log.ndjson", "cat /w/log.ndjson")')" \
-	"entries after the signed head"
+	"the witness signs no head: ended 0"
 
 run_case "keys-verb: a revocation leaves the verifier running" fail \
 	'KEYS_ONLY="revoke a retired" ./scripts/keys-verb-is-safe.sh' \
@@ -8608,7 +8608,7 @@ run_case "keys-verb: the old pin stays beside the new one" fail \
 run_case "keys-verb: a plane that keeps restarting counts as running" fail \
 	'KEYS_ONLY="does not come back" ./scripts/keys-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "keys_up", "[ \"$now\" != \"$last\" ] || return 0", "return 0")')" \
-	"wardryx does not come back"
+	"record-seal does not come back: ended 0"
 
 run_case "keys-verb: a pin an override replaces counts as in place" fail \
 	'KEYS_ONLY="does not come back" ./scripts/keys-verb-is-safe.sh' \
@@ -8635,10 +8635,10 @@ run_case "keys-verb: an install runs beside a key change" fail \
 	"$(py 'edit("install.sh", "  keys_lock || die \"another install.sh is changing this box. Wait for it to end and run this again. Nothing was changed.\"", "  true")')" \
 	"an install does not take the lock"
 
-run_case "keys-verb: a full disk is found out half way" fail \
+run_case "keys-verb: a full disk at the last line is not noticed" fail \
 	'KEYS_ONLY="a full disk" ./scripts/keys-verb-is-safe.sh' \
-	"$(py 'within("install.sh", "keys_begin", "keys_replace \"$STACK_DIR/.keys-room\" <\"$STACK_DIR/.env\"", "true")')" \
-	"says nothing was changed, and something was"
+	"$(py 'within("install.sh", "keys_finish", "now=$KEYS_NOW\" || keys_stop", "now=$KEYS_NOW\" || true")')" \
+	"full disk (4): ended 0"
 
 run_case "keys-verb: a name nobody has is asked about" fail \
 	'KEYS_ONLY="refused before" ./scripts/keys-verb-is-safe.sh' \
@@ -8660,10 +8660,10 @@ run_case "keys-verb: the witness is never handed its pin" fail \
 	"$(py 'edit("compose.yaml", "      KEYRYX_WITNESS_DELEGATION_ROOT_PIN: ${KEYRYX_WITNESS_DELEGATION_ROOT_PIN:-}\n", "")')" \
 	"does not hand the witness its pin"
 
-run_case "keys-verb: no part ran (measured nothing)" fail \
-	'KEYS_ONLY="no such part" ./scripts/keys-verb-is-safe.sh' \
-	"$(py 'edit("install.sh", "# keys: begin\n", "# keys: begin\n#\n")')" \
-	"so not everything was measured"
+run_case "keys-verb: there is no compose.yaml (measured nothing)" fail \
+	'KEYS_ONLY="static" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'import os; os.remove("compose.yaml")')" \
+	"nothing was measured"
 
 run_case "keys-verb: a reworded comment is not a fault" pass \
 	'KEYS_ONLY="static|rotate trailryx-root$" ./scripts/keys-verb-is-safe.sh' \

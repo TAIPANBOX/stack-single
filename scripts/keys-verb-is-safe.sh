@@ -110,8 +110,9 @@ if S["witness"] and now - S["head_at"] >= 60:
         f.write('{"kind":"stream","seen_at":%d,"stream":"wardryx.ndjson","lines":1,"bytes":99999999,"prefix":"x"}\n' % now)
         f.write('{"kind":"stream","seen_at":%d,"stream":"keyryx-custody.ndjson","lines":1,"bytes":%d,"prefix":"x"}\n' % (now, size))
     n = len(open(W + "/w/log.ndjson").readlines())
-    # A head that is signed after the entry: a tick ends with it. LATE leaves the newest entries unsigned.
-    open(W + "/w/heads.ndjson", "a").write('{"size":%d,"root":"r","at":%d}\n' % (n - (2 if S["late"] else 0), now))
+    # LATE: the entry is written, and no head is signed over it.
+    if not S["late"]:
+        open(W + "/w/heads.ndjson", "a").write('{"size":%d,"root":"r","at":%d}\n' % (n, now))
 save()
 die_here("before")
 
@@ -719,16 +720,9 @@ def stops(what, b, act, word, mend, finish=("keys", "resume"), closed=("nothing"
 def _():
     b = Box(witness=False)
     stops("the witness is down", b, lambda: rotate(b, "trailryx-root"), "the witness has not covered it", lambda: b.set(witness=True), closed=["trailryx-root"])
-    # An entry after the newest signed head is one the witness has not signed.
+    # The witness has read the event, and an entry after its newest signed head is one it has not signed.
     b = Box(late=True)
-    rc, out = rotate(b, "trailryx-root")
-    if rc == 0 and "covers it" in out:
-        n = len(open(b.dir + "/w/log.ndjson").readlines())
-        size = json.loads(open(b.dir + "/w/heads.ndjson").readlines()[-1])["size"]
-        log = [json.loads(l) for l in open(b.dir + "/w/log.ndjson").readlines()[:size]]
-        end = os.path.getsize(b.dir + "/e/keyryx-custody.ndjson")
-        if max([l["bytes"] for l in log if l["stream"] == "keyryx-custody.ndjson"] or [0]) < end:
-            fail(f"the witness is late: `good` with {n - size} entries after the signed head")
+    stops("the witness signs no head", b, lambda: rotate(b, "trailryx-root"), "the witness has not covered it", lambda: b.set(late=False), closed=["trailryx-root"])
 
 @part("the new key never signs")
 def _():
