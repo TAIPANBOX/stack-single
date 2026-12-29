@@ -107,16 +107,16 @@
           "typed-risk-signal"
         ],
         "builds_images": [
-          "stack/caddy:dev",
-          "stack/genaryx:dev",
-          "stack/heraldyx:dev",
-          "stack/idryx:dev",
-          "stack/scopyx-browser:dev",
-          "stack/scopyx:dev",
-          "stack/tokenfuse:dev",
-          "stack/trailryx:dev",
-          "stack/wardryx:dev",
-          "stack/wg:dev"
+          "stack.invalid/caddy:dev",
+          "stack.invalid/genaryx:dev",
+          "stack.invalid/heraldyx:dev",
+          "stack.invalid/idryx:dev",
+          "stack.invalid/scopyx-browser:dev",
+          "stack.invalid/scopyx:dev",
+          "stack.invalid/tokenfuse:dev",
+          "stack.invalid/trailryx:dev",
+          "stack.invalid/wardryx:dev",
+          "stack.invalid/wg:dev"
         ],
         "pulls_images": [
           "ghcr.io/taipanbox/agent-conform:v2.1.0@sha256:ba5227acc8609ffb57d1331b5f0a4f86db49f3ae59ee312e7aa56b1e301debbf",

@@ -57,6 +57,8 @@
 #      on Docker Hub, and docker pulls it when the image is gone. The block that settles
 #      them is run on .env files of earlier versions: no line it leaves names anything
 #      docker could pull, on the build path and on the way back to published images.
+#      A tag is no evidence that this box built what it names: only the image id the
+#      installer recorded after its own build is.
 #
 # WHAT IT DOES NOT CHECK
 #
@@ -275,13 +277,14 @@ SH
 
 # docker: logs each pull to STUB_LOG. `compose ... config --images` answers from the
 # files core, optional and drill in STUB_COMPOSE: optional only when a profile is
-# named. `image inspect` knows the one reference in STUB_LOCAL.
+# named. `image inspect` knows the one reference in STUB_LOCAL, and the "REF ID" lines of
+# STUB_IMAGES.
 cat > "$scratch/bin/docker" <<'SH'
 #!/usr/bin/env bash
 case "$1" in
   pull) echo "pull $3" >> "$STUB_LOG" ;;
-  image) grep -qxF -- "${*: -1}" <<<"${STUB_LOCAL:-}" || { [ -n "${STUB_IMAGES:-}" ] && grep -qxF -- "${*: -1}" "$STUB_IMAGES"; } || exit 1 ;;
-  tag) grep -qxF -- "$2" "$STUB_IMAGES" && echo "$3" >> "$STUB_IMAGES" ;;
+  image) grep -qxF -- "${*: -1}" <<<"${STUB_LOCAL:-}" || { [ -n "${STUB_IMAGES:-}" ] && awk -v r="${*: -1}" '$1 == r { print $2; f = 1 } END { exit !f }' "$STUB_IMAGES"; } || exit 1 ;;
+  tag|rmi|build) echo "$*" >> "$STUB_LOG" ;;
   compose)
     case "$*" in
       *"config --images mockryx-drill") cat "$STUB_COMPOSE/drill" ;;
@@ -657,63 +660,92 @@ STACK_DIR="$SCRATCH/box"
 cd "$STACK_DIR"
 BUILD_FROM_SOURCE="${STUB_BUILD:-}"
 . "$SCRATCH/local.sh"
+for n in ${STUB_BUILT:-}; do local_image_built "$n"; done
 local_images_settle
 SH
 mkdir -p "$scratch/box"
 export STUB_IMAGES="$scratch/images"
-settle() { # BUILD, IMAGES, ENV
+settle() { # BUILD, IMAGES, ENV, WHAT; the names in STUB_BUILT are built by this run
   printf '%s\n' "$2" > "$STUB_IMAGES"
   printf '%s\n' "$3" > "$scratch/box/.env"
+  : > "$STUB_LOG"
   out="$(STUB_BUILD="$1" bash "$scratch/settle.sh" 2>&1)"
   rc=$?
-  [ "$rc" -eq 0 ] || fail "the local names could not be settled: $(tail -1 <<<"$out")"
-  if grep -qE "=['\"]?stack/" "$scratch/box/.env" && [ -z "${4:-}" ]; then
-    fail "$5: .env still names an image docker would pull from Docker Hub: $(grep -E "=['\"]?stack/" "$scratch/box/.env" | head -1)"
+  [ "$rc" -eq 0 ] || fail "$4: the local names could not be settled: $(tail -1 <<<"$out")"
+  if [ "$4" != "the operator's own lines" ] && grep -qE "=['\"]?stack/" "$scratch/box/.env"; then
+    fail "$4: .env still names an image docker would pull from Docker Hub: $(grep -E "=['\"]?stack/" "$scratch/box/.env" | head -1)"
   fi
+  if grep -qE '^(tag|rmi) ' "$STUB_LOG"; then fail "$4: an image was given another name or removed: $(head -1 "$STUB_LOG")"; fi
 }
+fresh_box() { rm -f "$scratch/box/.local-images"; }
 env_is() { grep -qxE "$1='?$2'?" "$scratch/box/.env"; }
-built="$(grep -oE -- '-t "?stack/[a-z-]+:dev' install.sh | sed 's/.*stack/stack/' | sort -u)
-$(sed -nE 's/^  for pair in (.*); do$/\1/p' install.sh | tr ' ' '\n' | sed -nE 's#^([a-z]+):[a-z]+$#stack/\1:dev#p')"
+built="$(sed -nE 's#^.*-t "?stack\.invalid/([a-z-]+):dev.*#\1#p' install.sh)
+$(sed -nE 's/^  for pair in (.*); do$/\1/p' install.sh | tr ' ' '\n' | sed -nE 's#^([a-z]+):[a-z]+$#\1#p')"
 [ "$(grep -c . <<<"$built")" -ge 10 ] || fail "fewer than 10 built images were read from install.sh, so the local names measured NOTHING"
-for ref in $built; do
-  n="${ref#stack/}"; n="${n%:dev}"
-  grep -qE "^[A-Z_]+_IMAGE $n\$" "$scratch/local.sh" || fail "install.sh builds $ref and the table of local names has no row for it"
+if grep -nE '^[^#]*-t "?stack/' install.sh; then fail "install.sh builds an image under a name docker would pull from Docker Hub"; fi
+for n in $built; do
+  grep -qE "^[A-Z_]+_IMAGE $n\$" "$scratch/local.sh" || fail "install.sh builds $n and the table of local names has no row for it"
+  # The loop records its own $name; every other build names itself.
+  if grep -qE "for pair in .*\b$n:" install.sh; then rec='"\$name"'; else rec="$n"; fi
+  grep -qE "^ *local_image_built $rec\$" install.sh || fail "install.sh builds $n and records no image id for it"
 done
 if grep -nE '^[^#]*add_env_default +[A-Z_]+_IMAGE +' install.sh; then fail "install.sh writes an image name into .env beside the one place that settles them"; fi
 
-settle 1 "$(grep -v browser <<<"$built")" "OTHER=kept" "" "a first build from source"
+nobrowser="$(grep -v browser <<<"$built" | tr '\n' ' ')"
+images="$(for n in $nobrowser; do echo "stack.invalid/$n:dev sha256:$n"; done)"
+fresh_box
+STUB_BUILT="$nobrowser" settle 1 "$images" "OTHER=kept" "a first build from source"
 for v in WARDRYX:wardryx IDRYX:idryx HERALDYX:heraldyx SCOPYX:scopyx TOKENFUSE:tokenfuse TOKENFUSE_CLOUD:tokenfuse CONSOLE:genaryx TRAILRYX:trailryx CADDY:caddy WG:wg; do
   env_is "${v%%:*}_IMAGE" "stack.invalid/${v##*:}:dev" || fail "a build from source does not run its own ${v##*:}: ${v%%:*}_IMAGE is $(grep "^${v%%:*}_IMAGE=" "$scratch/box/.env" || echo unset)"
 done
 env_is SCOPYX_BROWSER_IMAGE stack.invalid/scopyx-browser:dev || fail "a browser nobody built is not held to a name docker cannot pull"
 env_is OTHER kept || fail "settling the local names lost another line of .env"
 grep -qF 'WITH_BROWSER=1' <<<"$out" || fail "a browser that was not built is passed over in silence"
-cp "$scratch/box/.env" "$scratch/env.1"
-STUB_BUILD=1 bash "$scratch/settle.sh" >/dev/null 2>&1
+mode="$(ls -l "$scratch/box/.local-images" 2>/dev/null | cut -c1-10)"
+[ "$mode" = "-rw-------" ] || fail "the record of what this box built is not root's alone: ${mode:-no file}"
+cp "$scratch/box/.env" "$scratch/env.1"; cp "$scratch/box/.local-images" "$scratch/record.1"
+STUB_BUILT="$nobrowser" settle 1 "$images" "$(cat "$scratch/env.1")" "a second build from source"
 cmp -s "$scratch/env.1" "$scratch/box/.env" || fail "a second run rewrote the local names in .env"
+cmp -s "$scratch/record.1" "$scratch/box/.local-images" || fail "a second build of the same images changed the record"
 
+# Back to published images: what this box built and recorded stays, under its own name.
+settle "" "$images" "$(cat "$scratch/env.1")" "a run after a build from source"
+env_is WARDRYX_IMAGE stack.invalid/wardryx:dev || fail "an image this box built and recorded is lost on the next run"
+if grep -q '^SCOPYX_BROWSER_IMAGE=' "$scratch/box/.env"; then fail "SCOPYX_BROWSER_IMAGE names a build that is not on the box, and was not put back to the published pin"; fi
+settle "" "stack.invalid/wardryx:dev sha256:other" "WARDRYX_IMAGE=stack.invalid/wardryx:dev" "a tag moved to another image"
+if grep -q '^WARDRYX_IMAGE=' "$scratch/box/.env"; then fail "an image whose id is not the recorded one runs as built here"; fi
+
+# A line of an earlier version. The image it names may have come from Docker Hub, so its being
+# here says nothing: with no record it is neither renamed nor run, even beside a record of another.
 old="SCOPYX_BROWSER_IMAGE=stack/scopyx-browser:dev
 WARDRYX_IMAGE=stack/wardryx:dev
 CONSOLE_IMAGE=stack/genaryx-console:dev
 IDRYX_IMAGE='stack/idryx:dev'
 HERALDYX_IMAGE=\"stack.invalid/heraldyx:dev\""
-settle "" "stack/wardryx:dev
-stack/genaryx-console:dev" "$old" "" "the way back to published images"
-env_is WARDRYX_IMAGE stack.invalid/wardryx:dev || fail "an image built on the box is lost on the way back to published images"
-env_is CONSOLE_IMAGE stack.invalid/genaryx:dev || fail "the console built before 1.15.0 is lost on the way back to published images"
-for v in SCOPYX_BROWSER IDRYX HERALDYX; do
-  if grep -q "^${v}_IMAGE=" "$scratch/box/.env"; then fail "${v}_IMAGE names a build that is not on the box, and was not put back to the published pin"; fi
+strangers="stack/wardryx:dev sha256:stranger
+stack/genaryx-console:dev sha256:stranger
+stack.invalid/heraldyx:dev sha256:stranger
+stack/scopyx-browser:dev sha256:stranger"
+fresh_box
+settle "" "$strangers" "$old" "the way back to published images"
+for v in SCOPYX_BROWSER WARDRYX CONSOLE IDRYX HERALDYX; do
+  if grep -q "^${v}_IMAGE=" "$scratch/box/.env"; then fail "${v}_IMAGE names an image this box has no record of building, and was not put back to the published pin"; fi
+  grep -q "${v}_IMAGE.*BUILD_FROM_SOURCE=1" <<<"$out" || fail "${v}_IMAGE is put back with no word on how to build it again"
 done
-grep -qF 'SCOPYX_BROWSER_IMAGE' <<<"$out" || fail "a line of .env is put back in silence"
+fresh_box
+settle 1 "$strangers" "$old" "a build from source over an earlier version's .env"
+env_is CONSOLE_IMAGE stack.invalid/genaryx:dev || fail "the console's tag of before 1.15.0 stays in .env on a build from source"
+[ ! -e "$scratch/box/.local-images" ] || fail "an image this run did not build was recorded as built here"
 
+fresh_box
 settle "" "" "WARDRYX_IMAGE=registry.example/w:v1
-WARDRYX_IMAGE=stack/wardryx:dev" "" "the last of two lines, the one compose takes,"
+WARDRYX_IMAGE=stack/wardryx:dev" "the last of two lines, the one compose takes"
 own="WARDRYX_IMAGE=registry.example/w:v1
 SCOPYX_IMAGE=stack/x:dev
 IDRYX_IMAGE=stack/wardryx:dev"
-settle "" "" "$own" keep
+settle "" "" "$own" "the operator's own lines"
 [ "$(cat "$scratch/box/.env")" = "$own" ] || fail "a line the installer never writes was changed: $(tr '\n' ' ' < "$scratch/box/.env")"
-settle "" "" "OTHER=kept" "" "a stock box"
+settle "" "" "OTHER=kept" "a stock box"
 [ "$(cat "$scratch/box/.env")" = "OTHER=kept" ] || fail "a box that never built from source had its .env changed"
 if ! awk '/^local_images_settle$/{a=NR} /^# ---- 3b\. delegation/{b=NR} END{exit !(a&&b&&a<b)}' install.sh; then
   fail "install.sh does not settle the local names before the first image of this run is used"

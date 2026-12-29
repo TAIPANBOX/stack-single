@@ -109,6 +109,16 @@ Feature: Images are pinned by digest, and ours are verified before anything star
     # -> gates-have-teeth.sh "images-are-verified: the local names are never settled"
     # -> gates-have-teeth.sh "images-are-verified: a line the installer never wrote is rewritten"
 
+  Scenario: An image is taken as built here only on the installer's own record
+    Given an image under an older local name, which docker may have fetched from Docker Hub
+    When the installer finds no record of building it
+    Then it is given no other name and the published image is used
+    # -> gates-have-teeth.sh "images-are-verified: an image with no record is renamed as built here"
+    # -> gates-have-teeth.sh "images-are-verified: a tag is taken as evidence of a build"
+    # -> gates-have-teeth.sh "images-are-verified: the recorded id is not compared"
+    # -> gates-have-teeth.sh "images-are-verified: a build leaves no record"
+    # -> gates-have-teeth.sh "images-are-verified: the record is readable by everyone"
+
   Scenario: A signer from another workflow file is refused
     Given a keyless signature made by a ci.yml workflow of a TAIPANBOX repository on a version tag
     When the installer checks the signer

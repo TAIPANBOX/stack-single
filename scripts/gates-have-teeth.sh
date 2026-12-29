@@ -5819,7 +5819,7 @@ run_case "images-are-verified: the local names are never settled" fail \
 
 run_case "images-are-verified: a line the installer never wrote is rewritten" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "      \"$src\"|\"$want\") ;;", "      \"$src\"|\"$want\"|stack/*:dev) ;;")')" \
+	"$(py 'edit("install.sh", "      \"stack/$name:dev\"|\"$want\") ;;", "      stack/*:dev|\"$want\") ;;")')" \
 	"a line the installer never writes was changed"
 
 run_case "images-are-verified: an image name goes into .env beside the settling" fail \
@@ -5830,7 +5830,7 @@ run_case "images-are-verified: an image name goes into .env beside the settling"
 run_case "images-are-verified: a built image has no row in the table of local names" fail \
 	'./scripts/images-are-verified.sh' \
 	"$(py 'edit("install.sh", "SCOPYX_BROWSER_IMAGE scopyx-browser\n", "")')" \
-	"builds stack/scopyx-browser:dev and the table of local names has no row for it"
+	"builds scopyx-browser and the table of local names has no row for it"
 
 run_case "images-are-verified: a build from source takes any image name" fail \
 	'./scripts/images-are-verified.sh' \
@@ -5841,6 +5841,36 @@ run_case "images-are-verified: a made-up local name passes for a build" fail \
 	'./scripts/images-are-verified.sh' \
 	"$(py 'edit("install.sh", "    [ \"$1\" != \"stack.invalid/$name:dev\" ] || return 0", "    [[ \"$1\" != stack.invalid/*:dev ]] || return 0")')" \
 	"stack.invalid/x:dev, on a build from source, did not stop the install"
+
+run_case "images-are-verified: an image with no record is renamed as built here" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    if local_image_is_ours \"$name\"; then", "    if docker image inspect \"stack/$name:dev\" >/dev/null 2>&1; then docker tag \"stack/$name:dev\" \"$want\"; typed_set_env \"$var\" \"$want\"\n    elif local_image_is_ours \"$name\"; then")')" \
+	"an image was given another name"
+
+run_case "images-are-verified: a tag is taken as evidence of a build" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  grep -qxF -- \"$1 $id\" \"$STACK_DIR/.local-images\" 2>/dev/null\n", "  true\n")')" \
+	"HERALDYX_IMAGE names an image this box has no record of building"
+
+run_case "images-are-verified: the recorded id is not compared" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "grep -qxF -- \"$1 $id\" \"$STACK_DIR/.local-images\"", "grep -q -- \"^$1 \" \"$STACK_DIR/.local-images\"")')" \
+	"an image whose id is not the recorded one runs as built here"
+
+run_case "images-are-verified: a build leaves no record" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "    local_image_built scopyx-browser\n", "")')" \
+	"builds scopyx-browser and records no image id for it"
+
+run_case "images-are-verified: an image is built under a Docker Hub name again" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "-t stack.invalid/caddy:dev", "-t stack/caddy:dev")')" \
+	"builds an image under a name docker would pull from Docker Hub"
+
+run_case "images-are-verified: the record is readable by everyone" fail \
+	'./scripts/images-are-verified.sh' \
+	"$(py 'edit("install.sh", "  if ! ( umask 077\n    { grep -v \"^$1 \"", "  if ! ( umask 022\n    { grep -v \"^$1 \"")')" \
+	"is not root's alone"
 
 run_case "images-are-verified: any busybox passes as the pinned one" fail \
 	'./scripts/images-are-verified.sh' \
@@ -7306,7 +7336,7 @@ run_case "console-image: the preview key is asked of the first image compose lis
 
 run_case "console-assure: a box built from source keeps the old console tag" fail \
 	"$CAT" \
-	"$(py 'edit("install.sh", "  sed -i '"'"'s#^CONSOLE_IMAGE=stack/genaryx-console:dev$#CONSOLE_IMAGE=stack/genaryx:dev#'"'"' .env \\\n    || die \"could not move CONSOLE_IMAGE in .env to the console'"'"'s new local tag\"\n", "")')" \
+	"$(py 'edit("install.sh", "      stack/genaryx-console:dev) [ \"$var\" = CONSOLE_IMAGE ] || continue ;; # the console\x27s tag before 1.15.0\n", "")')" \
 	"keeps its old console"
 
 run_case "console-assure: the Keys comment is reworded (must pass)" pass \

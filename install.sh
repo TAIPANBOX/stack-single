@@ -40,7 +40,7 @@
 # runs no JavaScript, which is right for most boxes and wrong for agents that
 # read pages assembled in the browser.
 #
-#   WITH_BROWSER=1 ./install.sh           # also builds stack/scopyx-browser:dev
+#   WITH_BROWSER=1 ./install.sh           # also builds stack.invalid/scopyx-browser:dev
 #   WITH_RECORD=0 ./install.sh            # turns the record plane off (on by default, from the pinned image)
 #   WITH_TYPED=1 ./install.sh             # pulls AND starts the typed plane (stub backend)
 #   TYPED_MODE=jev TYPED_JEV_KEY_FILE=/path/to/key ./install.sh
@@ -6647,6 +6647,94 @@ fi
 # stack-k8s/cloud/*/deploy-*.sh carries.
 BUILD_FROM_SOURCE="${BUILD_FROM_SOURCE:-}"
 
+# local-images: begin
+# The images BUILD_FROM_SOURCE builds, and the .env line that points compose at each: the variable, then the name.
+# Without these lines a build compiles every plane and then runs the PUBLISHED ones anyway, which is the worst of
+# both: the wait is paid and the change being tested is not what runs.
+#
+# Each is built as `stack.invalid/<name>:dev`. Until 1.24.0 it was `stack/<name>:dev`, which is also a name on Docker
+# Hub: with the image gone, or never built, docker pulls whatever somebody put there, checked by nobody. .invalid is
+# a domain that never resolves (RFC 6761), so docker runs the image that is on this box or fails, now and when a
+# person starts a profile later (CLAUDE.md invariant 44).
+#
+# An image counts as built here only when its id is the one this installer recorded right after its own build, in
+# .local-images (root's, 0600). Its name says nothing: an image under an old `stack/<name>:dev` may be the one docker
+# fetched from Docker Hub, so it is never given the new name, and never removed either. A line that names an image
+# with no such record leaves .env, so compose goes back to the published image it pins and section 3c checks that
+# one. A build from source points the line at the new name instead, which nothing can answer for until it is built.
+# Only the exact names this installer writes are touched: another value is the operator's, and section 3c holds it
+# as an image from outside.
+#
+# One asymmetry worth the line: the published gateway and control plane are two images, and the local build is one
+# carrying both binaries. The `command:` entries need no switch because stack-k8s/images/tokenfuse.Dockerfile
+# installs the gateway under BOTH names, `tokenfuse` and `tokenfuse-gateway`, so the one compose names resolves.
+LOCAL_IMAGES='
+WARDRYX_IMAGE wardryx
+IDRYX_IMAGE idryx
+HERALDYX_IMAGE heraldyx
+SCOPYX_IMAGE scopyx
+SCOPYX_BROWSER_IMAGE scopyx-browser
+TOKENFUSE_IMAGE tokenfuse
+TOKENFUSE_CLOUD_IMAGE tokenfuse
+CONSOLE_IMAGE genaryx
+TRAILRYX_IMAGE trailryx
+CADDY_IMAGE caddy
+WG_IMAGE wg
+'
+image_is_local() { # REF: one of the names above, which no registry can answer for
+  local var name
+  while read -r var name; do
+    [ -n "$var" ] || continue
+    [ "$1" != "stack.invalid/$name:dev" ] || return 0
+  done <<<"$LOCAL_IMAGES"
+  return 1
+}
+local_image_built() { # NAME: right after its `docker build`, the id of what was built, recorded
+  local id rec="$STACK_DIR/.local-images"
+  id="$(docker image inspect --format '{{.Id}}' "stack.invalid/$1:dev" 2>/dev/null)" || id=""
+  [ -n "$id" ] || die "docker does not show the image it just built, stack.invalid/$1:dev"
+  if ! ( umask 077
+    { grep -v "^$1 " "$rec" 2>/dev/null || true; printf '%s %s\n' "$1" "$id"; } | sort >"$rec.new" ) \
+    || ! mv -f "$rec.new" "$rec"; then
+    die "could not record in $rec that this box built $1"
+  fi
+}
+local_image_is_ours() { # NAME: the image under its name is the one the record holds
+  local id
+  id="$(docker image inspect --format '{{.Id}}' "stack.invalid/$1:dev" 2>/dev/null)" && [ -n "$id" ] || return 1
+  grep -qxF -- "$1 $id" "$STACK_DIR/.local-images" 2>/dev/null
+}
+local_images_settle() {
+  local var name cur want
+  while read -r var name; do
+    [ -n "$var" ] || continue
+    want="stack.invalid/$name:dev"
+    # The last line, which is the one compose takes, without its quotes.
+    cur="$(sed -n "s/^$var=//p" "$STACK_DIR/.env" | tail -1)"
+    cur="${cur#[\'\"]}"
+    cur="${cur%[\'\"]}"
+    case "$cur" in
+      "stack/$name:dev"|"$want") ;;
+      stack/genaryx-console:dev) [ "$var" = CONSOLE_IMAGE ] || continue ;; # the console's tag before 1.15.0
+      "") # no line yet: a build writes one, as it always has, and leaves an empty one alone
+        [ -n "$BUILD_FROM_SOURCE" ] || continue
+        if grep -q "^$var=" "$STACK_DIR/.env"; then continue; fi
+        ;;
+      *) continue ;;
+    esac
+    if local_image_is_ours "$name"; then
+      [ "$cur" = "$want" ] || typed_set_env "$var" "$want"
+    elif [ -n "$BUILD_FROM_SOURCE" ]; then
+      [ "$cur" = "$want" ] || typed_set_env "$var" "$want"
+      note "$name was not built, so what runs it does not start until it is (the browser: WITH_BROWSER=1). $var names $want, which no registry has"
+    else
+      typed_forget_env "$var"
+      note "$var named $cur, and this box has no record of building it, so the line left .env and the published image runs. For a build of your own, run BUILD_FROM_SOURCE=1 ./install.sh"
+    fi
+  done <<<"$LOCAL_IMAGES"
+}
+# local-images: end
+
 # The image definitions, fetched ONLY on the build path (CLAUDE.md invariant 76). Every image this
 # launcher runs is published, so the ordinary path reads nothing of stack-k8s, and a tarball of its
 # main branch, unpacked as root with no pin and no check of what came, is a download the box does not
@@ -6713,16 +6801,18 @@ if [ -n "$BUILD_FROM_SOURCE" ]; then
     name="${pair%%:*}"; repo="${pair##*:}"
     note "building $name"
     docker build -q -f stack-k8s/images/go-service.Dockerfile \
-      --build-arg SERVICE="$name" --build-arg SRC="./$repo" -t "stack/$name:dev" . >/dev/null \
+      --build-arg SERVICE="$name" --build-arg SRC="./$repo" -t "stack.invalid/$name:dev" . >/dev/null \
       || die "image build failed: $name"
+    local_image_built "$name"
   done
   if [ -n "${WITH_BROWSER:-}" ]; then
     [ -f "$SRC_DIR/stack-k8s/images/scopyx-browser.Dockerfile" ] \
       || die "WITH_BROWSER is set but the stack-k8s tarball has no images/scopyx-browser.Dockerfile"
     note "building scopyx-browser (about 1GB, and slow: it installs chromium)"
     docker build -q -f stack-k8s/images/scopyx-browser.Dockerfile \
-      --build-arg SRC=./scopyx -t stack/scopyx-browser:dev . >/dev/null \
+      --build-arg SRC=./scopyx -t stack.invalid/scopyx-browser:dev . >/dev/null \
       || die "image build failed: scopyx-browser"
+    local_image_built scopyx-browser
   fi
   if [ -n "$BUILD_FROM_SOURCE" ]; then
     [ -f "$SRC_DIR/stack-k8s/images/trailryx.Dockerfile" ] \
@@ -6734,12 +6824,14 @@ if [ -n "$BUILD_FROM_SOURCE" ]; then
     # Built with the wrong context it dies at `cargo build` with "could not
     # find Cargo.toml in /src", ten minutes in.
     docker build -q -f stack-k8s/images/trailryx.Dockerfile \
-      -t stack/trailryx:dev ./trailryx >/dev/null \
+      -t stack.invalid/trailryx:dev ./trailryx >/dev/null \
       || die "image build failed: trailryx"
+    local_image_built trailryx
   fi
   note "building tokenfuse (gateway + cloud)"
-  docker build -q -f stack-k8s/images/tokenfuse.Dockerfile -t stack/tokenfuse:dev ./tokenfuse >/dev/null \
+  docker build -q -f stack-k8s/images/tokenfuse.Dockerfile -t stack.invalid/tokenfuse:dev ./tokenfuse >/dev/null \
     || die "image build failed: tokenfuse"
+  local_image_built tokenfuse
   if [ -d genaryx-a360 ]; then
     note "building the console (four languages, it hosts the tools it runs)"
     # genaryx's own root Dockerfile, the one its release builds the published image from (v0.1.0 and
@@ -6748,8 +6840,9 @@ if [ -n "$BUILD_FROM_SOURCE" ]; then
     docker build -q -f genaryx-a360/Dockerfile \
       --build-context qryx=./qryx --build-context mockryx=./mockryx \
       --build-context verdryx=./verdryx --build-context engram=./engram \
-      -t stack/genaryx:dev genaryx-a360 >/dev/null \
+      -t stack.invalid/genaryx:dev genaryx-a360 >/dev/null \
       || die "image build failed: console"
+    local_image_built genaryx
   fi
 fi
 
@@ -6757,11 +6850,13 @@ fi
 # everything else in 3c and built here only when the operator asked to build.
 if [ -n "$BUILD_FROM_SOURCE" ]; then
   note "building caddy (TLS for the console)"
-  docker build -q -f stack-k8s/images/caddy.Dockerfile -t stack/caddy:dev stack-k8s >/dev/null \
+  docker build -q -f stack-k8s/images/caddy.Dockerfile -t stack.invalid/caddy:dev stack-k8s >/dev/null \
     || die "image build failed: caddy"
+  local_image_built caddy
   note "building wg (the operator's tunnel)"
-  docker build -q -f stack-k8s/images/wg.Dockerfile -t stack/wg:dev stack-k8s >/dev/null \
+  docker build -q -f stack-k8s/images/wg.Dockerfile -t stack.invalid/wg:dev stack-k8s >/dev/null \
     || die "image build failed: wg"
+  local_image_built wg
 fi
 cd "$STACK_DIR"
 
@@ -7090,88 +7185,8 @@ add_env_default CONSOLE_REVOKE_KEY "$(gen 40)"
 # compose's own `${VOUCHRYX_TRUSTED_ISSUERS:-}` treats its absence exactly
 # like an empty value.
 
-# local-images: begin
-# The images BUILD_FROM_SOURCE builds, and the .env line that points compose at each: the variable, then the name.
-# Without these lines a build compiles every plane and then runs the PUBLISHED ones anyway, which is the worst of
-# both: the wait is paid and the change being tested is not what runs.
-#
-# The builds are tagged `stack/<name>:dev`, and that is also a name on Docker Hub: with the image gone, or never
-# built, docker pulls whatever somebody put there, checked by nobody. So .env never holds that name. Each build gets
-# a second one, `stack.invalid/<name>:dev`: .invalid is a domain that never resolves (RFC 6761), so docker runs the
-# image that is on this box or fails, now and when a person starts a profile later (CLAUDE.md invariant 44).
-#
-# A line an earlier version wrote moves to the new name when its image is on the box. When it is not, a build from
-# source keeps the name nothing can answer for, and any other run drops the line, so compose goes back to the
-# published image it pins and section 3c checks that one. Only the exact names this installer writes are touched:
-# another value is the operator's, and section 3c holds it as an image from outside.
-#
-# One asymmetry worth the line: the published gateway and control plane are two images, and the local build is one
-# carrying both binaries. The `command:` entries need no switch because stack-k8s/images/tokenfuse.Dockerfile
-# installs the gateway under BOTH names, `tokenfuse` and `tokenfuse-gateway`, so the one compose names resolves.
-LOCAL_IMAGES='
-WARDRYX_IMAGE wardryx
-IDRYX_IMAGE idryx
-HERALDYX_IMAGE heraldyx
-SCOPYX_IMAGE scopyx
-SCOPYX_BROWSER_IMAGE scopyx-browser
-TOKENFUSE_IMAGE tokenfuse
-TOKENFUSE_CLOUD_IMAGE tokenfuse
-CONSOLE_IMAGE genaryx
-TRAILRYX_IMAGE trailryx
-CADDY_IMAGE caddy
-WG_IMAGE wg
-'
-image_is_local() { # REF: one of the names above, which no registry can answer for
-  local var name
-  while read -r var name; do
-    [ -n "$var" ] || continue
-    [ "$1" != "stack.invalid/$name:dev" ] || return 0
-  done <<<"$LOCAL_IMAGES"
-  return 1
-}
-local_images_settle() {
-  local var name cur src want
-  while read -r var name; do
-    [ -n "$var" ] || continue
-    want="stack.invalid/$name:dev"
-    # The last line, which is the one compose takes, without its quotes.
-    cur="$(sed -n "s/^$var=//p" "$STACK_DIR/.env" | tail -1)"
-    cur="${cur#[\'\"]}"
-    cur="${cur%[\'\"]}"
-    src="stack/$name:dev"
-    case "$cur" in
-      "$src"|"$want") ;;
-      stack/genaryx-console:dev) # the console's tag before 1.15.0
-        [ "$var" = CONSOLE_IMAGE ] || continue
-        src="$cur"
-        ;;
-      "") # no line yet: a build writes one, as it always has, and leaves an empty one alone
-        [ -n "$BUILD_FROM_SOURCE" ] || continue
-        if grep -q "^$var=" "$STACK_DIR/.env"; then continue; fi
-        ;;
-      *) continue ;;
-    esac
-    if docker image inspect "$src" >/dev/null 2>&1; then
-      docker tag "$src" "$want" || die "could not give $src, built on this box, the name $want"
-    fi
-    if docker image inspect "$want" >/dev/null 2>&1; then
-      [ "$cur" = "$want" ] || typed_set_env "$var" "$want"
-    elif [ -n "$BUILD_FROM_SOURCE" ]; then
-      [ "$cur" = "$want" ] || typed_set_env "$var" "$want"
-      note "$name was not built, so what runs it does not start until it is (the browser: WITH_BROWSER=1). $var names $want, which no registry has"
-    else
-      typed_forget_env "$var"
-      note "$var named an image built from source that is not on this box, so the line left .env and the published image runs"
-    fi
-  done <<<"$LOCAL_IMAGES"
-}
-# local-images: end
-if [ -n "$BUILD_FROM_SOURCE" ]; then
-  # console-dev-tag: a .env from 1.14.x or earlier names the old local tag, so compose would go on running the
-  # stale console built before 1.15.0. That exact line, and no other, moves.
-  sed -i 's#^CONSOLE_IMAGE=stack/genaryx-console:dev$#CONSOLE_IMAGE=stack/genaryx:dev#' .env \
-    || die "could not move CONSOLE_IMAGE in .env to the console's new local tag"
-fi
+# What BUILD_FROM_SOURCE built, or a line an earlier version left, settled in .env before any image is used
+# (the local-images block in section 2).
 local_images_settle
 
 # Out of this shell's memory now that it is on disk at 0600.

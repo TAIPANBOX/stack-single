@@ -73,9 +73,11 @@ What this does not do:
 - `BUILD_FROM_SOURCE=1` builds the planes on your own box. Nothing built that way
   is signed or checked. It is your choice to make, and the installer says so. In `.env`
   such an image is named `stack.invalid/<name>:dev`, a name no registry can answer for,
-  so a build that is missing fails to start and is never fetched from Docker Hub. When you
-  go back to published images, a line whose build is not on the box is dropped, and the
-  pinned image is checked and used.
+  so a build that is missing fails to start and is never fetched from Docker Hub. The
+  installer records the id of each image it builds, and a later run keeps only those. A line
+  that names any other build is dropped, and the pinned image is checked and used. Versions
+  before 1.24.0 kept no record, so on such a box run `BUILD_FROM_SOURCE=1` again if you want
+  your own build. The older images stay on the box, unused.
 - A digest says which bytes a box runs. It does not say those bytes are safe.
   The signature says which release workflow built them.
 - A `*_IMAGE` line in `.env` replaces a pin for that service, and a pin in

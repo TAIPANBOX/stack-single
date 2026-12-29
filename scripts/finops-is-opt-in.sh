@@ -418,7 +418,8 @@ for _i, _l in enumerate(install.split("\n"), 1):
         _inside = False
 # The third line is the static allow-list: a door admits a key only by name (invariant 47),
 # and the list holds a name only on a box that holds the key, so a box with no ceiling names nothing.
-EXEMPT_CALLS = {"costcrew_ceiling_resolve", "costcrew_ceiling_apply", 'named="felyx broker costcrew"'}
+# The fourth is the row that says who signs the add-on's image (invariant 44): it starts nothing.
+EXEMPT_CALLS = {"costcrew costcrew release.yml", "costcrew_ceiling_resolve", "costcrew_ceiling_apply", 'named="felyx broker costcrew"'}
 for no, l in code_lines:
     if no in table_lines or no in exempt_lines or l.strip() in EXEMPT_CALLS:
         continue

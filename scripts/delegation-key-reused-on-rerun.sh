@@ -136,6 +136,8 @@ note() { :; }
 die()  { printf 'die: %s\n' "$*" >&2; exit 1; }
 # The signature check is images-are-verified.sh's subject. Here it passes, or refuses when told to.
 cosign_install() { :; }
+# The names of local builds are that gate's subject too.
+local_images_settle() { :; }
 image_verify() { [ -z "${STUB_VERIFY_FAILS:-}" ] || die "no signature"; }
 # install.sh's own gen, lifted ($3), so the secrets here are minted the way
 # the real run mints them and nothing reads /dev/urandom without a bound (an
