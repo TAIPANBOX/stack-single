@@ -89,10 +89,10 @@ the witness's data and its key stay out of its reach. At install the seal pins t
 `trailryx-root` key set, which must hold exactly one ES384 key, and keeps the pin on every
 later run.
 
-**Rotating the record root.** The pin is not refreshed on a re-run. When keyryx's
-`trailryx-root` set holds exactly one ES384 key again, remove the `TRAILRYX_KEYRYX_KID` line
-from `.env` and re-run the installer. A set with two ES384 keys, a rotation under way, stops
-the install with its reason, on purpose.
+**Rotating the record root.** `./install.sh keys rotate trailryx-root --why '...'` changes the key,
+moves the pin and recreates the seal ([docs/keyryx.md](keyryx.md), "Rotating and revoking a Keyryx
+key"). A re-run does not refresh the pin. A box with no pin whose set holds two ES384 keys stops the
+install with its reason, on purpose: `keys rotate` writes the pin of the one that signs.
 
 ```bash
 ./install.sh                    # the record plane is on

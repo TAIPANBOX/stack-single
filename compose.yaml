@@ -473,6 +473,9 @@ services:
       # Its findings, off the bus (invariant 54): the witness never writes the
       # bus it witnesses. heraldyx and the console read this file read only.
       KEYRYX_WITNESS_ALERTS: /var/lib/keyryx-alerts/keyryx.ndjson
+      # The kids of the delegation root this witness takes, written by `install.sh keys` when the root changes
+      # (CLAUDE.md invariant 99). Empty, it takes the first root it reads and reports a later one as a finding.
+      KEYRYX_WITNESS_DELEGATION_ROOT_PIN: ${KEYRYX_WITNESS_DELEGATION_ROOT_PIN:-}
       # Checkpoints are not read yet: no producer writes one (AS2, TF5c). The
       # directory is mounted so the witness sees them the day they exist, and
       # KEYRYX_WITNESS_CHECKPOINTS, which needs a custody URL and a stream-key

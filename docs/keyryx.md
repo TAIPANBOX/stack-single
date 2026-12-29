@@ -53,16 +53,10 @@ What is wired now, and what is not:
   The pin is read from keyryx's key set for its delegation root, `/v1/jwks/keyryx.delegation-root`,
   over the compose network's `core` network. No host port publishes keyryx. The consumer socket is
   vouchryx's own way in for signing, and the pin read does not use it.
-- **Re-pinning keyryx's delegation root, on purpose.** The pin is kept, never refreshed. A changed
-  root stops vouchryx at its next start, and the start message names `VOUCHRYX_KEYRYX_ROOT_PIN`.
-  A root is rotated on the box with keyryx's own command line (see "Rotating and revoking a Keyryx
-  key" below), and nothing re-pins it for you. To move the pin to a root that keyryx now serves, after
-  you have confirmed that root out of band (the pin is the trust root, and the run trusts the keyryx
-  that answers it):
-  1. `cd /opt/agent-stack`, then delete the pin line: `sudo sed -i '/^VOUCHRYX_KEYRYX_ROOT_PIN=/d' .env`
-  2. `sudo ./install.sh` as before. The run takes the pin from the keyryx that is serving now,
-     checks its shape, writes it back, and recreates vouchryx with it. A run that finds a pin
-     already there leaves it alone.
+- **The pin of keyryx's delegation root moves with the root.** `./install.sh keys rotate
+  keyryx.delegation-root` rotates both halves and moves the pin (see "Rotating and revoking a
+  Keyryx key" below). An install never refreshes a pin: a root changed any other way stops
+  vouchryx at its next start, and the start message names `VOUCHRYX_KEYRYX_ROOT_PIN`.
 - **the tokenfuse gateway and the MCP broker** poll vouchryx's key set
   (`TOKENFUSE_DELEGATION_JWKS_URL`). vouchryx's working key under keyryx is renewed at half
   its 72 hours, and a door that read a file once would refuse every token signed after the
@@ -88,10 +82,45 @@ What is wired now, and what is not:
 
 ### Rotating and revoking a Keyryx key
 
-keyryx (pin `v0.2.3`) rotates and revokes only on its admin socket, inside custody's data
+```sh
+sudo ./install.sh keys list
+sudo ./install.sh keys rotate trailryx-root --why 'the yearly change'
+sudo ./install.sh keys revoke <kid> --why 'a copy of the volume was lost'
+sudo ./install.sh keys resume
+```
+
+`keys list` shows every key custody holds, with its kid, its state and since when; whether each pin
+in `.env` names the key that signs (`agree` or `differ`); custody's last announcements; and a change
+that is not finished. It changes nothing.
+
+`keys rotate` takes `wardryx-approval`, `trailryx-root` or `keyryx.delegation-root`. It asks custody for
+a new key, waits until that key signs (custody publishes it 2 minutes before), moves the pins, recreates
+or restarts the planes that hold the key, checks each, and waits until the witness's signed head covers
+custody's announcement. It takes 3 to 8 minutes. The old key stays published, so what it signed is still checked.
+vouchryx's own keys are not rotated by hand: it asks for a new one every 36 hours.
+
+`keys revoke` takes a kid from the list, of a key that signs, waits or is retired. The key leaves every set
+at once and what it signed is refused. If it was the one that signs, custody has another at once and the pins
+move to it. wardryx and the tokenfuse doors restart where they hold the set, which costs their callers a
+few seconds. The kid of an ML-DSA-65 half of the root (`mldsa65:...`) is not taken: revoke the ES384 half, then
+rotate the root. Both commands take a reason, which goes in the journal.
+
+| What a change costs while it runs | |
+|---|---|
+| `wardryx-approval` | wardryx restarts: agent calls are refused for a few seconds |
+| `trailryx-root` | nothing: a root sealed in those seconds waits and is signed on the next pass |
+| `keyryx.delegation-root`, a key of `vouchryx` | vouchryx issues no new token for about 2 minutes; tokens already issued keep working, except those the revoked key signed |
+
+**If it stops half way**, run `sudo ./install.sh keys resume`. It reads what custody, `.env` and the
+containers say now and does what is left. A lost connection, a reboot, a full disk and a plane that does not
+come back all end there. Until then another rotation is refused and a revocation is not. While a change is
+running, a second one and an install are refused. The journal is `.keys-history` in the stack's directory. A line there that cannot be
+read stops the commands and is named with its number: correct it or take it out by hand.
+
+**By hand.** keyryx (pin `v0.2.3`) rotates and revokes only on its admin socket, inside custody's data
 directory, for root and custody's own uid. There is no network admin key: keyryx refuses to
 start if `KEYRYX_ADMIN_KEYS` holds anything, and this launcher never sets it (CLAUDE.md
-invariant 86). On the box:
+invariant 86). The commands above use the same socket, and so can you:
 
 ```sh
 cd /opt/agent-stack
@@ -99,19 +128,15 @@ sudo docker compose exec keyryx keyryx admin rotate wardryx-approval
 sudo docker compose exec keyryx keyryx admin revoke <kid>
 ```
 
-`docker compose exec` runs as custody's own uid, which the socket serves. A refusal prints
-only its status; the reason is in `docker compose logs keyryx`. Key names and kids are in the
-console's Keys tab, or in `GET /v1/keys` from a container on the `core` network.
+This changes the key and nothing else on the box. Afterwards `keys revoke` with the same kid does
+the rest of a revocation; `keys rotate` finishes a rotation whose new key does not sign yet, and starts another
+one after that.
 
 Each change is announced on the bus, in custody's own stream `keyryx-custody.ndjson`:
 `key_rotated` (info) and `key_revoked` (high). heraldyx reads it, so a revocation is mailed
-at the default `ALERT_MIN_SEVERITY` of `high` and a rotation goes in the digest. Two names
-are pinned by this box and need a re-pin after a rotation: `keyryx.delegation-root`
-(vouchryx's `VOUCHRYX_KEYRYX_ROOT_PIN`, the steps above) and `trailryx-root` (the record
-seal's `TRAILRYX_KEYRYX_KID`, see "The record plane"). Rotate either only when you mean to
-re-pin it. The record plane (trailryx 1.9.0) does not seal custody's two event types, so
-they are mailed and not in the record; the console shows custody's state in its Keys tab, not
-the events themselves.
+at the default `ALERT_MIN_SEVERITY` of `high` and a rotation goes in the digest. The record
+plane (trailryx 1.9.0) does not seal custody's two event types, so they are mailed and not in the
+record; the console shows custody's state in its Keys tab, not the events themselves.
 - **a box installed before this release** keeps its old `alerts.ndjson` on the
   witness's state volume. Nothing reads it, and nothing deletes it.
 

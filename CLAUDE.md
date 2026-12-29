@@ -130,6 +130,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/a-key-speaks-for-one-agent.sh
 ./scripts/keys-and-units-are-bounded.sh
 ./scripts/peer-revocations-are-carried.sh
+./scripts/keys-verb-is-safe.sh
 ./scripts/invariants-are-indexed.sh
 ./scripts/teeth-shards-cover-every-case.sh
 ./scripts/gates-have-teeth.sh   # invariant 8; needs a clean tree; TEETH_ONLY=REGEX runs the matching cases
@@ -266,6 +267,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 62 The record seal signs its sealed roots through this box's keyryx, with a credential the custody holds only as a digest, and the keyryx witness attests to the records the seal reads.
 - 63 The record seal pins the one ES384 kid of custody's trailryx-root key set, taken once at install, and refuses to pin a set that does not hold exactly one.
 - 86 Keyryx custody announces every key change on a stream of its own on the bus, and nothing in this launcher hands it a network admin key.
+- 99 A key custody holds is changed with one command, which moves this box's pins, asks every verifier and ends only under the witness's signed head; stopped anywhere, it is finished by `keys resume`.
 
 ### The events bus and its writers
 
