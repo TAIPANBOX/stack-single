@@ -46,6 +46,14 @@ Feature: A key is rotated or revoked from the box with one command
     # -> gates-have-teeth.sh "keys-verb: a second change makes a first pin beside an open one"
     # -> gates-have-teeth.sh "keys-verb: the first pin is not called one"
 
+  Scenario: a key of the root waits to be taken away while another one is
+    Given a revocation was cut off before custody was asked
+    When another key of the root is revoked, and the owner resumes
+    Then the key that waits is in no approved set and in no pin, and both are gone at the end
+    # -> gates-have-teeth.sh "keys-verb: an open revocation explains a key that is still served"
+    # -> gates-have-teeth.sh "keys-verb: a key that waits to go is approved with the rest"
+    # -> gates-have-teeth.sh "keys-verb: resume finishes one revocation before it asks for the other"
+
   Scenario: Docker does not answer
     Given Docker does not say whether a plane runs
     When a key that plane can hold is taken away

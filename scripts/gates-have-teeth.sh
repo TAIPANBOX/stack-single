@@ -8680,6 +8680,21 @@ run_case "keys-verb: a second change makes a first pin beside an open one" fail 
 	"$(py 'within("install.sh", "keys_approve", "    pin=\"${KEYS_I_SET[open]}\"\n", "")')" \
 	"a revocation of another key took it over"
 
+run_case "keys-verb: an open revocation explains a key that is still served" fail \
+	'KEYS_ONLY="the first never reached" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_set_holds", "  keys_leaving\n", "  keys_leaving; return 0\n"); within("install.sh", "keys_approve", "  keys_leaving\n", "  KEYS_LEAVING=\"\"\n"); within("install.sh", "keys_approve", "then keys_leaving \"$3\"; fi", "then KEYS_LEAVING=\"\"; fi"); within("install.sh", "keys_unexplained", "case \" $KEYS_LEAVING \" in", "for id in \"$@\"; do if keys_revokes \"$id\" \"$kid\"; then continue 2; fi; done; case \" $KEYS_LEAVING \" in")')" \
+	"two revocations (pinned True, planted True): the pin moved while a key waits to be taken away"
+
+run_case "keys-verb: a key that waits to go is approved with the rest" fail \
+	'KEYS_ONLY="the first never reached" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_approve", "case \" $KEYS_LEAVING \" in *\" $kid \"*) continue ;; esac", "true")')" \
+	"is in the approved set of the next change"
+
+run_case "keys-verb: resume finishes one revocation before it asks for the other" fail \
+	'KEYS_ONLY="the second never reached" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "keys_resume", "    keys_ask_revoke \"$id\"\n", "")')" \
+	"resume of the first waits for the second for ever"
+
 run_case "keys-verb: the first pin is not called one" fail \
 	'KEYS_ONLY="nobody here made" ./scripts/keys-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "keys_approve", "for the first time, on trust", "now")')" \

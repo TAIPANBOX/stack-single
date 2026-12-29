@@ -3359,7 +3359,7 @@ keys_revokes() { # ID KID
   [ "${KEYS_I_OP[$1]}" = revoke ] && [ "${KEYS_I_KID[$1]}" = "$2" ]
 }
 keys_unexplained() { # SET ID...: sets KEYS_STRANGE, served and in no way explained, and KEYS_MISSING, gone in the same way
-  local base="$1" served half state kid id told
+  local base="$1" served half state kid id told # less KEYS_LEAVING, the kids that wait to be taken away
   shift
   served="$(keys_served keyryx.delegation-root)"
   KEYS_STRANGE="" KEYS_MISSING=""
@@ -3369,9 +3369,7 @@ keys_unexplained() { # SET ID...: sets KEYS_STRANGE, served and in no way explai
     for state in active next retired; do
       for kid in $(keys_in "$half" "$state" 2); do
         case ",$base," in *",$kid,"*) continue ;; esac
-        for id in "$@"; do
-          if keys_revokes "$id" "$kid"; then continue 2; fi
-        done
+        case " $KEYS_LEAVING " in *" $kid "*) continue ;; esac
         for id in "$@"; do
           if [ "$told" = 0 ] && keys_adds "$id" "$half" "$state"; then told=1; continue 2; fi
         done
@@ -3388,6 +3386,21 @@ keys_unexplained() { # SET ID...: sets KEYS_STRANGE, served and in no way explai
   done
   [ -z "$KEYS_STRANGE$KEYS_MISSING" ]
 }
+# A key whose revocation is open is in no approved set and in no pin, however many changes are open: that it is to go
+# explains why it is gone, and never why it is still served.
+keys_leaving() { # [KID]: sets KEYS_LEAVING, the kids custody still serves for the root that wait to be taken away
+  local id kid served
+  local -a go=("$@")
+  served="$(keys_served keyryx.delegation-root)"
+  KEYS_LEAVING=""
+  for id in ${KEYS_OPEN[@]+"${KEYS_OPEN[@]}"}; do
+    if [ "${KEYS_I_OP[id]}" = revoke ]; then go+=("${KEYS_I_KID[id]}"); fi
+  done
+  for kid in ${go[@]+"${go[@]}"}; do
+    case " $KEYS_LEAVING " in *" $kid "*) continue ;; esac
+    case ",$served," in *",$kid,"*) KEYS_LEAVING="${KEYS_LEAVING:+$KEYS_LEAVING }$kid" ;; esac
+  done
+}
 keys_difference() { printf '%s%s' "${KEYS_STRANGE:+ Served and not approved: $KEYS_STRANGE.}" "${KEYS_MISSING:+ Approved and no longer served: $KEYS_MISSING.}"; }
 # Before custody is asked: sets KEYS_SET, the set this change starts from, for the journal.
 keys_approve() { # OP KEY KID
@@ -3395,6 +3408,9 @@ keys_approve() { # OP KEY KID
   local -a changes=(${KEYS_OPEN[@]+"${KEYS_OPEN[@]}"})
   KEYS_SET=-
   [ "$2" = keyryx.delegation-root ] || return 0
+  keys_leaving
+  [ -z "$KEYS_LEAVING" ] || note "not in the approved set, because its revocation is not finished: $KEYS_LEAVING"
+  if [ "$1" = revoke ]; then keys_leaving "$3"; fi
   pin="$(tool_hold_env_get KEYRYX_WITNESS_DELEGATION_ROOT_PIN)"
   # With no pin, an open change of the root still has the set it was approved with, so this one is not the first.
   for open in ${changes[@]+"${changes[@]}"}; do
@@ -3420,9 +3436,14 @@ keys_approve() { # OP KEY KID
   else
     note "the witness has no pin of the delegation root yet. This change pins it for the first time, on trust: every key"
     note "custody serves for it now is taken as yours. If one of these is not, revoke it with ./install.sh keys revoke:"
-    for kid in $(keys_served "$2" | tr ',' ' '); do note "  $kid ($(keys_of "$kid" 3))"; done
   fi
-  KEYS_SET="$(keys_served "$2")"
+  KEYS_SET=""
+  for kid in $(keys_served "$2" | tr ',' ' '); do
+    case " $KEYS_LEAVING " in *" $kid "*) continue ;; esac
+    KEYS_SET="${KEYS_SET:+$KEYS_SET,}$kid"
+    [ -n "$pin" ] || note "  $kid ($(keys_of "$kid" 3))"
+  done
+  KEYS_SET="${KEYS_SET:--}"
 }
 keys_since() { # ID: sets KEYS_SINCE, that change, every one after it and any that is open
   local id
@@ -3434,6 +3455,8 @@ keys_since() { # ID: sets KEYS_SINCE, that change, every one after it and any th
 }
 # After it, and again in each resume: the set in the journal, and what the changes since then explain.
 keys_set_holds() { # ID
+  keys_leaving
+  [ -z "$KEYS_LEAVING" ] || keys_stop "custody still serves $KEYS_LEAVING, whose revocation is not finished, so no pin moves before it is. The resume below asks custody for that one first."
   keys_since "$1"
   keys_unexplained "${KEYS_I_SET[$1]}" "${KEYS_SINCE[@]}" || keys_stop "custody serves a set of the delegation root that its changes do not explain, so no pin moves.$(keys_difference)
    A key nobody here made can be one that somebody planted. To take it away: ./install.sh keys revoke <kid> --why '...'"
@@ -3979,7 +4002,13 @@ keys_resume() {
   local id op
   keys_journal_read
   if [ "${#KEYS_OPEN[@]}" = 0 ]; then note "no key change is unfinished on this box"; return 0; fi
-  # Revocations first: a key in the wrong hands does not wait for a rotation.
+  # Revocations first: a key in the wrong hands does not wait for a rotation. And custody is asked for each of them
+  # before one is finished, because no pin of the root moves while a key that is to go is still served.
+  for id in "${KEYS_OPEN[@]}"; do
+    [ "${KEYS_I_OP[id]}" = revoke ] || continue
+    keys_table || keys_stop "custody does not answer."
+    keys_ask_revoke "$id"
+  done
   for op in revoke rotate; do
     for id in "${KEYS_OPEN[@]}"; do
       [ "${KEYS_I_OP[id]}" = "$op" ] || continue

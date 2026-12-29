@@ -21,6 +21,7 @@
 #        stops     the witness down, a plane that does not come back, a policy.yaml wardryx refuses, a full
 #                  disk, a second run: no `good`, the box is whole, and `resume` finishes
 #        Docker    does not say whether a plane runs, once or for good: that is no "it does not run"
+#        waiting   a key whose revocation is open is in no approved set and in no pin
 #        planted   a key of the root nobody here made, before a change, during it and while it is open
 #        install   copies the files of its tree by name, so nothing of another box comes with it
 #        lock      a piped install, whose parent and child both reach the lock; a link in the lock's place
@@ -1217,6 +1218,68 @@ def _():
         if rc != 0:
             fail(f"planted while the change was open: {args[1]} after that ended {rc}: {tail(out)}")
     b.settled("planted while the change was open", ROOT_NAME)
+
+@part("two revocations of the root, and the first never reached custody")
+def _():
+    # A key that waits to be taken away is in no approved set and in no pin, planted or not.
+    for pinned in (True, False):
+        for planted in (True, False):
+            what = f"two revocations (pinned {pinned}, planted {planted})"
+            b = Box()
+            rotate(b, ROOT_NAME)
+            if not pinned:  # the witness has no pin, and the box has a retired key to take away
+                env = "".join(l + "\n" for l in b.env().splitlines() if not l.startswith(WITNESS))
+                open(b.stack + "/.env", "w").write(env)
+            kid = b.plant() if planted else next(k["kid"] for k in b.get()["keys"] if k["name"] == ES and k["state"] == "retired")
+            before = b.pin(WITNESS)
+            calls = open(b.dir + "/calls").read().count("\n")
+            probe = Box()
+            rotate(probe, ROOT_NAME)
+            n = open(probe.dir + "/calls").read().count("\n")
+            revoke(probe, next(k["kid"] for k in probe.get()["keys"] if k["name"] == ES and k["state"] == "retired"))
+            ask = next(i for i, l in enumerate(open(probe.dir + "/calls").read().splitlines()[n:]) if '"revoke"' in l) + 1
+            revoke(b, kid, CRASH_AT=f"{calls + ask}:before")
+            if b.events()[-1] != "intent" or kid not in b.served(ROOT_NAME):
+                fail(f"{what}: the first one was not cut off before custody was asked: {b.events()}")
+            other = b.active(ROOT_NAME).split(",")[0]
+            rc, out = revoke(b, other)
+            if other in b.served(ROOT_NAME):
+                fail(f"{what}: the second one was held up: ended {rc}: {tail(out)}")
+            if rc == 0 or b.pin(WITNESS) != before or kid not in out or "keys resume" not in out:
+                fail(f"{what}: the pin moved while a key waits to be taken away, or it is not named: ended {rc}: {tail(out)}")
+            if any(kid in re.search(r" set=(\S+)", l).group(1) for l in b.journal().splitlines() if " intent " in l and other in l):
+                fail(f"{what}: a key that waits to be taken away is in the approved set of the next change")
+            rc, out = b.run("keys", "resume")
+            if rc != 0 or {kid, other} & set(b.served(ROOT_NAME).split(",")):
+                fail(f"{what}: resume ended {rc}: {tail(out)}")
+            b.settled(what, ROOT_NAME)
+            # Revoked, closed, and served again: a custody that was put back from an old copy.
+            s = b.get()
+            next(k for k in s["keys"] if k["kid"] == kid).update(state="retired")
+            b.put(s)
+            rc, out = rotate(b, ROOT_NAME)
+            if rc == 0 or kid not in out or "Nothing was changed" not in out:
+                fail(f"{what}: a revoked key that is served again was taken over: ended {rc}: {tail(out)}")
+
+@part("two revocations of the root, and the second never reached custody")
+def _():
+    b, probe = Box(), Box()
+    for x in (b, probe):
+        rotate(x, ROOT_NAME)
+        x.set(witness=False)
+        revoke(x, x.active(ROOT_NAME).split(",")[0])
+        x.set(witness=True)
+    kid = next(k["kid"] for k in b.get()["keys"] if k["name"] == ES and k["state"] == "retired")
+    n = open(probe.dir + "/calls").read().count("\n")
+    revoke(probe, kid)
+    ask = next(i for i, l in enumerate(open(probe.dir + "/calls").read().splitlines()) if i >= n and '"revoke"' in l) + 1
+    revoke(b, kid, CRASH_AT=f"{ask}:before")
+    if b.events()[-2:] != ["intent", "intent"] or kid not in b.served(ROOT_NAME):
+        fail(f"the second revocation was not cut off before custody was asked: {b.events()}")
+    rc, out = b.run("keys", "resume")
+    if rc != 0 or kid in b.served(ROOT_NAME):
+        fail(f"two open revocations: resume of the first waits for the second for ever: ended {rc}: {tail(out)}")
+    b.settled("two open revocations", ROOT_NAME)
 
 @part("a rotation and a revocation of the root that overlap")
 def _():
