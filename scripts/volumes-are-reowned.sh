@@ -225,7 +225,8 @@ for f in $(grep -o '\[ -e /vol/\(events\|checkpoints\)/[a-z.-]* \]' "$scratch/bo
 done
 [ "$links_tried" -ge 20 ] || fail "only $links_tried planted link(s) were tried, so what the one-shot follows was not measured"
 
-python3 - "$scratch" "$LOG" <<'PY'
+rc=0
+python3 - "$scratch" "$LOG" <<'PY' || rc=$?
 import json, re, sys
 out, log = sys.argv[1], sys.argv[2]
 m = json.load(open(out + "/mounts.json"))
@@ -288,7 +289,6 @@ for p in problems:
 print(f"checked {checked} read-write volume mount(s); excluded as shared bus volumes: {', '.join(sorted(excluded)) or 'none'}")
 sys.exit(1 if problems else 0)
 PY
-rc=$?
 if [ "$rc" -eq 2 ]; then
   fail "the gate measured nothing"
 elif [ "$rc" -ne 0 ]; then
