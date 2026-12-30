@@ -13,7 +13,10 @@ no() { echo "FAIL $*"; bad=1; }
 cat >"$T/lib" <<'LIB'
 who() { if [ -n "$MODEL" ]; then python3 "$MODEL" who "$1"; else stat -c %u:%g "$1"; fi; }
 give() { if [ -n "$MODEL" ]; then python3 "$MODEL" chown "$@"; else command chown "$@"; fi; }
-look() { case "$MODEL $*" in ?*" -user "*) python3 "$MODEL" find "$@" ;; *) command find "$@" ;; esac; }
+look() {
+  if [ -n "$MODEL" ]; then case " $* " in *" -user "*) python3 "$MODEL" find "$@"; return ;; esac; fi
+  command find "$@"
+}
 LIB
 . "$T/lib"
 # What the body runs under: every chown is written down, and the run can be cut at one, or a folder swapped or
@@ -59,7 +62,7 @@ right() { # WHEN: every file of every volume belongs to whom its line says
     for n in $names; do set -- "$@" -path "$d/$n" -prune -o; done
     case "$o" in *:*) g="${o#*:}" ;; *) g="" ;; esac
     if [ -n "$g" ]; then set -- "$@" "(" ! -user "${o%%:*}" -o ! -group "$g" ")" -print; else set -- "$@" ! -user "$o" -print; fi
-    left="$(look "$d" "$@")"
+    left="$(look "$d" "$@")" || no "${WHEN}: who owns what in $d could not be read"
     [ -z "$left" ] || no "${WHEN}: $(echo "$left" | sed -n 1p | sed "s#^$R##") does not belong to $o"
   done <"$T/lines"
   [ "$lines" -ge 15 ] || no "only $lines own line(s) were read, so who owns what was not measured"
