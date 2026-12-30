@@ -94,6 +94,8 @@ print the same list, with only what your box has.
 | the console's password and passkeys | set the password again (below), enrol each passkey again |
 | the WireGuard config of each device | revoke the device in the console and issue it again |
 | the mail server's password, a tunnel's token, a fetching service's key | change it there, write it into `.env`, run `install.sh` |
+| the second door's client keys (`OPENAI_DOOR_CLIENT_KEYS`) | change every line of its keys file and run `install.sh` with it |
+| an entry you added yourself to a list in `.env` | the command names it by its label: change it there and where it is used |
 | your own client keys file | change the lines in the file and run `install.sh` with it |
 | a peer site that pins your key set | send it the new one |
 

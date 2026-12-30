@@ -255,13 +255,22 @@ if a[0] == "compose":
                 c["env"] = new
                 start(svc)
         end()
+    if a[:3] == ["up", "--no-start", "--no-deps"]:
+        flaky("nostart")
+        for svc in a[3:]:
+            c, new = S["box"][svc], rendered(svc)
+            if new != c["env"]:
+                S["serial"] += 1
+                c.update(id=f"n{S['serial']}", env=new, up=False)
+        end()
     err("stub: compose %r\n" % a)
 if a[0] == "ps":
     flaky("ps")
     lab = [x.split("=", 2) for x in a if x.startswith("label=")]
     svc = next((x[2] for x in lab if x[1].endswith(".service")), None)
-    got = [(s, c) for s, c in S["box"].items() if (svc in (None, s)) and (c["up"] or "-aq" in a)]
-    end("".join((f"{s} {c['id']}\n" if "--format" in a else c["id"] + "\n") for s, c in got))
+    got = [(s, c) for s, c in S["box"].items() if (svc in (None, s)) and (c["up"] or "-aq" in a or "-a" in a)]
+    state = lambda c: (" running" if c["up"] else " exited") if ".State}}" in " ".join(a) else ""
+    end("".join((f"{s} {c['id']}{state(c)}\n" if "--format" in a else c["id"] + "\n") for s, c in got))
 if a[0] == "restart":
     start(by_id(a[1]))
     end()
@@ -435,23 +444,24 @@ class Box:
             self.dir = f"{W}/box{Box.count}"
         self.stack = self.dir + "/stack"
         off = flags.pop("off", [])
+        asleep = flags.pop("asleep", [])
         own = flags.pop("own_keys", False)
         os.makedirs(self.stack)
         for v in VOLS + ("events", "records"):
             os.makedirs(f"{self.dir}/vols/{v}")
         s = self.old = {n: word(n) for n in ("CLOUDS", "WADMIN", "WGATE", "GADMIN", "GDECL", "SCOPYX", "SCOPYXAGENT", "TYPRYX", "MCP", "DRILLB", "VREVOKE", "CREVOKE", "FELYX", "DRILLS", "BROKER")}
         s["DB"], s["APPR"], s["CLOS"], s["SEAL"] = word("DB", 32), word("APPR", 64), word("CLOS", 48), word("SEAL", 48)
-        self.outside = {n: word(n) for n in ("OPERATORSCOPYX", "OPERATORMCP", "AGENTKEY", "NAMEDKEY")}
+        self.outside = {n: word(n) for n in ("OPERATORSCOPYX", "OPERATORMCP", "OPERATORREVOKE", "OPERATORVAULT", "OPERATORVIEW", "OPENAIDOOR", "AGENTKEY", "NAMEDKEY")}
         o = self.outside
         kid = lambda n, ml=False: ("mldsa65:" if ml else "") + f"K{n:02d}_".ljust(43, "x")
         self.env0 = [
             "# a line of the operator's", f"POLICY_DB_PASSWORD={s['DB']}", f"POLICY_DB_DSN=postgres://wardryx:{s['DB']}@policy-db:5432/wardryx?sslmode=disable", f"APPROVAL_SECRET={s['APPR']}",
-            f"CLOUD_KEYS={s['CLOUDS']}:default:admin", f"CLOUD_ADMIN={s['CLOUDS']}", f"WARDRYX_KEYS={s['WADMIN']}:default:admin,{s['WGATE']}:default:pep", f"WARDRYX_ADMIN={s['WADMIN']}", f"WARDRYX_GATEWAY={s['WGATE']}",
+            f"CLOUD_KEYS={s['CLOUDS']}:default:admin,{o['OPERATORVIEW']}:default:viewer", f"CLOUD_ADMIN={s['CLOUDS']}", f"WARDRYX_KEYS={s['WADMIN']}:default:admin,{s['WGATE']}:default:pep", f"WARDRYX_ADMIN={s['WADMIN']}", f"WARDRYX_GATEWAY={s['WGATE']}",
             f"GATEWAY_ADMIN={s['GADMIN']}", f"GATEWAY_DECLASSIFY_KEY={s['GDECL']}", f"SMTP_PASS='{ODD}'",
             f"SCOPYX_KEYS='{s['SCOPYX']}=agent://local.invalid/default-agent,{o['OPERATORSCOPYX']}=agent://mine/a,{s['SCOPYXAGENT']}=agent://local/agents/operator'", f"SCOPYX_WARDRYX_KEY='{s['WGATE']}'",
             f"TYPRYX_KEYS={s['TYPRYX']}=agent://local.invalid/default-agent", f"TOKENFUSE_MCP_KEYS={s['MCP']}:stack-single,{o['OPERATORMCP']}:mine,{s['DRILLB']}:drills-broker",
-            f"TOKENFUSE_MCP_SECRETS='typryx_key={s['TYPRYX']},scopyx_key_operator={s['SCOPYXAGENT']}'", "TOKENFUSE_MCP_SECRET_SCOPES='typryx_key=tools:ask|ask_freeform|list_questions'",
-            f"VOUCHRYX_REVOKE_KEYS={s['VREVOKE']}", f"CONSOLE_REVOKE_KEY={s['CREVOKE']}", f"CLOSURE_SECRET={s['CLOS']}", "GATEWAY_BIND=127.0.0.1", f"# was {s['WGATE']}x before",
+            f"TOKENFUSE_MCP_SECRETS='typryx_key={s['TYPRYX']},scopyx_key_operator={s['SCOPYXAGENT']},crm_key={o['OPERATORVAULT']}'", "TOKENFUSE_MCP_SECRET_SCOPES='typryx_key=tools:ask|ask_freeform|list_questions'",
+            f"VOUCHRYX_REVOKE_KEYS={s['VREVOKE']},{o['OPERATORREVOKE']}", f"OPENAI_DOOR_CLIENT_KEYS='{o['OPENAIDOOR']}:chat'", f"CONSOLE_REVOKE_KEY={s['CREVOKE']}", f"CLOSURE_SECRET={s['CLOS']}", "GATEWAY_BIND=127.0.0.1", f"# was {s['WGATE']}x before",
             f"GENARYX_COPILOT_FUSE_KEY='{s['FELYX']}'", f"GATEWAY_AGENT_KEY='{o['AGENTKEY']}'", f"GATEWAY_DRILLS_KEY='{s['DRILLS']}'", f"GATEWAY_BROKER_KEY='{s['BROKER']}'", f"GATEWAY_AGENT_KEYS='{o['NAMEDKEY']}:agent-recon'",
             f"GATEWAY_CLIENT_KEYS='{s['FELYX']}:felyx,{o['AGENTKEY']}:agents,{s['DRILLS']}:drills,{s['BROKER']}:broker,{s['MCP']}:stack-single,{s['DRILLB']}:drills-broker,{o['NAMEDKEY']}:agent-recon'",
             "WARDRYX_PREVIEW_RECIPIENT='hpke:647a:R0_public-half'", "VOUCHRYX_SIGNER='keyryx'", f"TRAILRYX_KEYRYX_KID={kid(2)}", f"VOUCHRYX_KEYRYX_ROOT_PIN='{kid(3)},{kid(4, True)}'"]
@@ -482,7 +492,7 @@ class Box:
             if svc in off:
                 continue
             env = {k: ",".join(x for x in (e.get(n, "") for n in names) if x) for k, names in ENV[svc].items()}
-            st["box"][svc] = dict(id=f"c{i}", up=True, down=False, started=T - 5000, env=env, ready=True, files={f: self.read(f) for f in MOUNTS.get(svc, [])}, log="nothing sealed here to pack yet\n")
+            st["box"][svc] = dict(id=f"c{i}", up=svc not in asleep, down=False, started=T - 5000, env=env, ready=True, files={f: self.read(f) for f in MOUNTS.get(svc, [])}, log="nothing sealed here to pack yet\n")
         st.update(flags)
         self.put(st)
     def write(self, f, t):
@@ -535,7 +545,7 @@ class Box:
             if any(v in text for v in values):
                 fail(f"{' '.join(args[:3])}: a secret reached {where}")
         return r.returncode, r.stdout
-    def settled(self, what, untouched=(), pins_too=False):
+    def settled(self, what, untouched=(), pins_too=False, asleep=()):
         """Where every finished rotation ends: one value at each end, in each file and in each plane, and the old one refused."""
         s, e = self.get(), self.env()
         old = {n: v for n, v in self.old.items() if n not in untouched}
@@ -544,7 +554,7 @@ class Box:
             if hits:
                 fail(f"{what}: .env still holds the old {n} in {hits}")
         w = e["WARDRYX_KEYS"].split(",")
-        ends = {"POLICY_DB_DSN": f":{e['POLICY_DB_PASSWORD']}@" in e["POLICY_DB_DSN"], "CLOUD_KEYS": e["CLOUD_KEYS"] == e["CLOUD_ADMIN"] + ":default:admin", "WARDRYX_KEYS": w == [e["WARDRYX_ADMIN"] + ":default:admin", e["WARDRYX_GATEWAY"] + ":default:pep"],
+        ends = {"POLICY_DB_DSN": f":{e['POLICY_DB_PASSWORD']}@" in e["POLICY_DB_DSN"], "CLOUD_KEYS": e["CLOUD_KEYS"].startswith(e["CLOUD_ADMIN"] + ":default:admin,"), "WARDRYX_KEYS": w == [e["WARDRYX_ADMIN"] + ":default:admin", e["WARDRYX_GATEWAY"] + ":default:pep"],
                 "SCOPYX_WARDRYX_KEY": e["SCOPYX_WARDRYX_KEY"] == e["WARDRYX_GATEWAY"], "TOKENFUSE_MCP_SECRETS": e["TOKENFUSE_MCP_SECRETS"].startswith("typryx_key=" + e["TYPRYX_KEYS"].split("=")[0] + ","),
                 "GATEWAY_CLIENT_KEYS": all(x in e["GATEWAY_CLIENT_KEYS"].split(",") for x in [e["GENARYX_COPILOT_FUSE_KEY"] + ":felyx", e["GATEWAY_DRILLS_KEY"] + ":drills", e["GATEWAY_BROKER_KEY"] + ":broker"] + [x for x in e["TOKENFUSE_MCP_KEYS"].split(",") if not x.endswith(":mine")])}
         for n, ok in ends.items():
@@ -567,14 +577,16 @@ class Box:
         if self.read("drills/broker.key") + ":drills-broker" not in e["TOKENFUSE_MCP_KEYS"].split(","):
             fail(f"{what}: the drills' key file is not the broker's")
         for svc, c in s["box"].items():
-            if not c["up"] or c["down"]:
+            if svc in asleep and c["up"]:
+                fail(f"{what}: {svc} was stopped, and was started")
+            if svc not in asleep and (not c["up"] or c["down"]):
                 fail(f"{what}: {svc} does not run")
             want = {k: ",".join(x for x in (e.get(n, "") for n in names) if x) for k, names in ENV[svc].items()}
             if c["env"] != want:
-                fail(f"{what}: {svc} runs with another value than .env: {[k for k in want if c['env'].get(k) != want[k]]}")
-            if c["files"] != {f: self.read(f) for f in MOUNTS.get(svc, [])}:
+                fail(f"{what}: {svc} {'is stopped' if svc in asleep else 'runs'} with another value than .env: {[k for k in want if c['env'].get(k) != want[k]]}")
+            if svc not in asleep and c["files"] != {f: self.read(f) for f in MOUNTS.get(svc, [])}:
                 fail(f"{what}: {svc} started before a file it reads was changed: {[f for f in c['files'] if c['files'][f] != self.read(f)]}")
-        if s["box"].get("record-seal") and "keyryx signed" not in s["box"]["record-seal"]["log"] and ("SEAL" not in untouched or pins_too):
+        if s["box"].get("record-seal") and "record-seal" not in asleep and "keyryx signed" not in s["box"]["record-seal"]["log"] and ("SEAL" not in untouched or pins_too):
             fail(f"{what}: custody did not sign for the record seal")
         if [m for m in self.marks() if m == "intent"] and self.marks().count("intent") != self.marks().count("good") + self.marks().count("dropped"):
             fail(f"{what}: the journal is left open: {self.marks()}")
@@ -637,6 +649,12 @@ def _():
     for want in (r"WARDRYX_GATEWAY +internal +agree", r"GATEWAY_AGENT_KEY +external", r"CUSTODY_ROOT +custody", r"RECORD_SEAL_KEY +internal +agree", r"UPSTREAM_KEYS\n +make a new key at the model provider"):
         if not re.search(want, out):
             fail(f"list: does not show {want}")
+    for want in (r"OPENAI_DOOR_CLIENT_KEYS\n +\S", r"SCOPYX_KEYS: agent://mine/a\n", r"TOKENFUSE_MCP_KEYS: mine\n", r"VOUCHRYX_REVOKE_KEYS: entry 2\n", r"TOKENFUSE_MCP_SECRETS: crm_key\n", r"CLOUD_KEYS: default:viewer\n"):
+        if not re.search(want, out):
+            fail(f"list: an entry the operator added, or the second door's keys, is not named: {want}")
+    for not_mine in ("drills-broker\n", ": default:pep", ": stack-single", "SCOPYX_KEYS: agent://local"):
+        if not_mine in out:
+            fail(f"list: a key the rotation changes is called the operator's: {not_mine!r}")
     b.write("closure/secret", word("another"))
     b.write(".env", b.read(".env").replace("CLOUD_KEYS=" + b.old["CLOUDS"], "CLOUD_KEYS=" + word("hand")))
     rc, out = b.run("secrets", "list")
@@ -698,6 +716,26 @@ def _():
     b.settled("rotate with the operator's keys", untouched=("FELYX", "DRILLS", "BROKER", "MCP", "DRILLB"))
     if any(b.old[n] not in b.read(".env") for n in ("FELYX", "DRILLS", "BROKER", "MCP", "DRILLB")):
         fail("rotate with the operator's keys: a key of the operator's own file was changed on the box alone")
+
+@part("a stopped plane")
+def _():
+    # `docker start` brings a stopped container back with the environment it was made with.
+    asleep = ("scopyx", "console", "tokenfuse-mcp-broker", "record-seal")
+    for what, args in (("rotate", ALL), ("rekey", REKEY)):
+        b = Box(asleep=asleep)
+        rc, out = b.run(*args, **W_)
+        if rc != 0:
+            fail(f"a stopped plane, {what}: ended {rc}: {tail(out)}")
+        b.settled(f"a stopped plane, {what}", asleep=asleep, pins_too=what == "rekey")
+    for what, f in (("cannot be made again", {"nostart": [0, 1]}), ("is not shown by Docker", {"inspect": [5, 14]})):
+        b = Box(asleep=["scopyx"], flaky=f)
+        rc, out = b.run("secrets", "rotate", "SCOPYX_KEYS", "--why", "x")
+        if f.get("nostart") and (rc == 0 or "good" in b.marks() or "scopyx" not in out or "secrets resume" not in out):
+            fail(f"a stopped plane that {what}: ended {rc} with {b.marks()}: {tail(out)}")
+        rc, out = b.run("secrets", "resume")
+        if rc != 0:
+            fail(f"a stopped plane that {what}: resume ended {rc}: {tail(out)}")
+        b.settled(f"a stopped plane that {what}", untouched=[n for n in b.old if n not in ("SCOPYX", "SCOPYXAGENT")], asleep=["scopyx"])
 
 @part("refused")
 def _():
@@ -794,7 +832,7 @@ def _():
             if rc != 0:
                 fail(f"Docker does not say ({k}, {what}): ended {rc}: {tail(out)}")
             b.settled(f"Docker does not say ({k}, {what})")
-    stops("Docker does not say for good", ALL, "Docker did not", lambda b: b.set(flaky={}), box=Box(flaky={"inspect": [22, 999]}))
+    stops("Docker does not say for a minute", ALL, "Docker did not show what", lambda b: b.set(flaky={}), box=Box(flaky={"inspect": [5, 14]}))
     stops("a volume that cannot be copied", REKEY, "could not be copied", lambda b: b.set(flaky={}), rekey=True, box=Box(flaky={"volume": [3, 1]}))
     stops("a volume that cannot be emptied", REKEY, "could not be emptied", lambda b: b.set(flaky={}), rekey=True, box=Box(flaky={"volume": [6, 1]}))
 

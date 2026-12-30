@@ -9,7 +9,10 @@
 #   B. every site is found, so a list that has gone stale says so instead of passing.
 #   C. every row has a class of the four. A row with an outside end has advice, and one without has a place: a line
 #      of .env or a file.
-#   D. nothing but the installer's own state waits in the tree: the directories and journals a rotation leaves are in
+#   D. every credential compose.yaml hands a service has a row: each ${NAME} whose own name, or the name the service
+#      reads it under, says key, secret, password, token, credential, admin or dsn, and each file or directory of the
+#      stack a service mounts. What says so and is none is listed below with the reason.
+#   E. nothing but the installer's own state waits in the tree: the directories and journals a rotation leaves are in
 #      .gitignore and in none of the files an install copies.
 #
 # It reads names. That a rotation reaches both ends is scripts/secrets-verb-is-safe.sh.
@@ -17,8 +20,8 @@
 # (teeth cases: scripts/gates-have-teeth.sh, "minted-secret: ...")
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-if [ ! -f install.sh ] || [ ! -f .gitignore ]; then
-  echo "FAIL: no install.sh or .gitignore, so nothing was measured"
+if [ ! -f install.sh ] || [ ! -f .gitignore ] || [ ! -f compose.yaml ]; then
+  echo "FAIL: no install.sh, compose.yaml or .gitignore, so nothing was measured"
   exit 1
 fi
 python3 - <<'PY'
@@ -121,6 +124,45 @@ for name, f in rows.items():
         bad.append(f"{name} can have its other end outside the box, and secrets_advice does not say what to do about it")
     if f[1] in ("internal", "minted", "custody") and not (f[2] or f[3]):
         bad.append(f"{name} is changed by the box, and its row names neither a line of .env nor a file")
+# What compose.yaml hands to a service.
+NO_SECRET = {
+    "KEY_RPS": "a rate", "KEY_BURST": "a rate", "KEY_CONCURRENCY": "a limit", "TYPRYX_OPENAI_MAX_COMPLETION_TOKENS": "a limit",
+    "TOKENFUSE_AGENT_TOKENS": "a mode", "TOKENFUSE_AGENT_TOKENS_STATIC_KEYS": "names of keys", "TOKENFUSE_MCP_AGENT_TOKENS_STATIC_KEYS": "names of keys",
+    "TOKENFUSE_MCP_SECRET_SCOPES": "names of tools", "WARDRYX_AGENT_TOKEN_ISSUER": "an address", "WARDRYX_AGENT_TOKEN_AUDIENCES": "names",
+    "WARDRYX_AGENT_TOKEN_JWKS_URL": "an address of public keys", "WARDRYX_AGENT_TOKEN_REVOCATION_URL": "an address", "WARDRYX_AGENT_TOKEN_DOOR_ORIGINS": "addresses",
+    "BROKER_GATEWAY_KEY_FILE": "the path of broker/key", "CLOSURE_SECRET_FILE": "the path of closure/secret",
+}
+PUBLIC = ("approver-public", "delegation-public", "drill-scenarios", "environments", "guest-door", "identity", "identity-openai", "keyryx/policy.json", "keyryx/sock", "policy.yaml", "seccomp", "caddy", "Caddyfile")
+WORD = re.compile(r"(?:^|_)(?:KEYS?|SECRETS?|PASS|PASSWORD|TOKENS?|CREDENTIALS?|ADMIN|DSN)(?:_|$)")
+handed, mounts = {}, set()
+for n, line in enumerate(open("compose.yaml").read().split("\n"), 1):
+    if line.lstrip().startswith("#"):
+        continue
+    reads = re.match(r"\s+([A-Z][A-Z0-9_]*):", line)
+    # The reader's name speaks for the variable whose value it takes, not for one that only switches it on.
+    whole = re.match(r"\s+[A-Z][A-Z0-9_]*:\s*\"?\$\{([A-Z][A-Z0-9_]*)", line)
+    for var in re.findall(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*)", line):
+        if WORD.search(var) or (reads and WORD.search(reads.group(1)) and whole and whole.group(1) == var):
+            handed.setdefault(var, n)
+    m = re.match(r"\s+- \./([^:]+):", line)
+    if m:
+        mounts.add((m.group(1), n))
+ends = {e for f in rows.values() for e in f[2].split()}
+if table:
+    for var, n in sorted(handed.items()):
+        if var not in ends and var not in NO_SECRET:
+            bad.append(f"compose.yaml:{n} hands {var} to a service, and no row of SECRETS_TABLE is for it")
+    for src_, n in sorted(mounts):
+        top = src_.split("/${")[0]
+        if any(top == p or top.startswith(p + "/") for p in PUBLIC):
+            continue
+        if not any(f[3] and (f[3] == top or f[3].startswith(top + "/") or top.startswith(f[3] + "/")) for f in rows.values()):
+            bad.append(f"compose.yaml:{n} mounts ./{src_} into a service, and no row of SECRETS_TABLE is for a file there")
+    if len(handed) < 25 or len(mounts) < 10:
+        bad.append(f"only {len(handed)} credentials and {len(mounts)} mounts were read from compose.yaml, so this measured nothing of it")
+    for var in NO_SECRET:
+        if var not in handed:
+            bad.append(f"compose.yaml no longer hands {var} to a service: take it out of the list in this gate")
 if table:
     ignored = open(".gitignore").read().split("\n")
     for want in ("keyryx.retired-*/", "secrets.retired-*/", ".secrets-history*"):
@@ -133,5 +175,6 @@ for b in bad:
     print("FAIL:", b)
 if bad or not table:
     sys.exit(1)
+print(f"   compose.yaml hands {len(handed)} variables that name a credential and mounts {len(mounts)} paths; each has a row or a reason")
 print(f"OK: {made} lines of install.sh make a secret, each has one of {len(rows)} rows, and each row has a class and a way to change it")
 PY

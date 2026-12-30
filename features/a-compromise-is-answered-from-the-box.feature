@@ -14,6 +14,9 @@ Feature: A secret somebody else had is changed from the box, at every end
     # -> gates-have-teeth.sh "minted-secret: the installer makes a secret nobody gave a class"
     # -> gates-have-teeth.sh "minted-secret: a row is taken out of the table"
     # -> gates-have-teeth.sh "minted-secret: an outside secret has no word on what to do"
+    # -> gates-have-teeth.sh "minted-secret: compose hands a credential nobody gave a class"
+    # -> gates-have-teeth.sh "minted-secret: a service mounts keys nobody gave a class"
+    # -> gates-have-teeth.sh "secrets-verb: an entry the operator added is not named"
     # -> gates-have-teeth.sh "secrets-verb: there is no secrets command"
 
   Scenario: both ends change
@@ -26,6 +29,14 @@ Feature: A secret somebody else had is changed from the box, at every end
     # -> gates-have-teeth.sh "secrets-verb: a plane that runs with an old value is not looked for"
     # -> gates-have-teeth.sh "secrets-verb: a plane that reads a key file is not started again"
     # -> gates-have-teeth.sh "secrets-verb: the operator's own keys are changed on the box alone"
+
+  Scenario: a stopped plane does not bring the old value back
+    Given a plane is stopped, and its container was made with the old value
+    When the rotation ends
+    Then the container holds the new value and is still stopped
+    # -> gates-have-teeth.sh "secrets-verb: a stopped plane keeps the old value"
+    # -> gates-have-teeth.sh "secrets-verb: a stopped plane that cannot be made again is passed over"
+    # -> gates-have-teeth.sh "secrets-verb: a stopped plane is started"
 
   Scenario: the old value is refused, and that is seen
     Given every plane was started with the new values

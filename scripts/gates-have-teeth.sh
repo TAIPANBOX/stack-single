@@ -8873,6 +8873,36 @@ run_case "minted-secret: the retired keys can be committed" fail \
 	"$(py 'edit(".gitignore", "keyryx.retired-*/\n", "")')" \
 	".gitignore does not name keyryx.retired-*/"
 
+run_case "minted-secret: compose hands a credential nobody gave a class" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "OPENAI_DOOR_CLIENT_KEYS|external|OPENAI_DOOR_CLIENT_KEYS|\n", "")')" \
+	"hands OPENAI_DOOR_CLIENT_KEYS to a service, and no row of SECRETS_TABLE is for it"
+
+run_case "minted-secret: a service mounts keys nobody gave a class" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "TYPRYX_OPENAI_KEY_FILE|typed\n", "TYPRYX_OPENAI_KEY_FILE|\n")')" \
+	"mounts ./typed into a service"
+
+run_case "secrets-verb: an entry the operator added is not named" fail \
+	'SECRETS_ONLY="^list" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_added", "if [ -n \"$key\" ] && secrets_holds \"$known\" \"$key\"; then continue; fi", "continue")')" \
+	"an entry the operator added, or the second door's keys, is not named"
+
+run_case "secrets-verb: a stopped plane keeps the old value" fail \
+	'SECRETS_ONLY="a stopped plane" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_running", "docker ps -a --filter", "docker ps --filter")')" \
+	"is stopped with another value than .env"
+
+run_case "secrets-verb: a stopped plane that cannot be made again is passed over" fail \
+	'SECRETS_ONLY="a stopped plane" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_asleep", "|| secrets_stop \"$svc is stopped and holds", "|| true \"$svc is stopped and holds")')" \
+	"is stopped and still holds an old value"
+
+run_case "secrets-verb: a stopped plane is started" fail \
+	'SECRETS_ONLY="a stopped plane" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_asleep", "up --no-start --no-deps \"$svc\"", "up -d --no-deps \"$svc\"")')" \
+	"was stopped, and was started"
+
 run_case "secrets-verb: there is no secrets command" fail \
 	'SECRETS_ONLY="static" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'edit("install.sh", "# secrets: begin\n", "# secretz: begin\n")')" \
@@ -8910,13 +8940,13 @@ run_case "secrets-verb: the database keeps its old password" fail \
 
 run_case "secrets-verb: a plane that runs with an old value is not looked for" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
-	"$(py 'within("install.sh", "secrets_stale", "if secrets_holds \"$env\" \"$old\"; then", "if false; then")')" \
+	"$(py 'within("install.sh", "secrets_holders", "if secrets_holds \"$env\" \"$old\"; then", "if false; then")')" \
 	"STILL TAKES the old value"
 
 run_case "secrets-verb: a plane Docker does not show is a clean one" fail \
 	'SECRETS_ONLY="Docker does not say" ./scripts/secrets-verb-is-safe.sh' \
-	"$(py 'within("install.sh", "secrets_stale", "[ \"$left\" -gt 0 ] || secrets_stop \"Docker did not show", "[ \"$left\" -gt 0 ] || break || secrets_stop \"Docker did not show")')" \
-	"Docker does not say for good: ended"
+	"$(py 'within("install.sh", "secrets_holders", "[ \"$left\" -gt 0 ] || secrets_stop \"Docker did not show", "[ \"$left\" -gt 0 ] || break || secrets_stop \"Docker did not show")')" \
+	"Docker does not say for a minute: ended"
 
 run_case "secrets-verb: a plane that reads a key file is not started again" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \

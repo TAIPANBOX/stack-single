@@ -4296,7 +4296,10 @@ CONSOLE_LOGIN|external||console-password
 FIRST_DEVICE|external||
 VOUCHRYX_FILE_KEY|external||delegation/signing.pem
 DEMO_ISSUER_KEY|external||delegation/idp.pem
-UPSTREAM_KEYS|external||
+UPSTREAM_KEYS|external|GATEWAY_UPSTREAM_KEY_FILE OPENAI_DOOR_UPSTREAM_KEY_FILE|upstream
+TYPED_PROVIDER_KEYS|external|TYPRYX_JEV_KEY_FILE TYPRYX_OPENAI_KEY_FILE|typed
+OPENAI_DOOR_CLIENT_KEYS|external|OPENAI_DOOR_CLIENT_KEYS|
+VOUCHRYX_KEYRYX_CREDENTIAL|external|VOUCHRYX_KEYRYX_CREDENTIAL_FILE|
 SMTP_PASS|external|SMTP_PASS|
 CLOUDFLARE_API_TOKEN|external|CLOUDFLARE_API_TOKEN|
 SCOPYX_EXTERNAL_KEY|external|SCOPYX_EXTERNAL_KEY|
@@ -4317,6 +4320,9 @@ secrets_advice() { # NAME
     VOUCHRYX_FILE_KEY) echo "used only with VOUCHRYX_SIGNER=file: move $STACK_DIR/delegation/signing.pem away and run ./install.sh with WITH_DELEGATION=1; each peer site that pins your key set needs the new one" ;;
     DEMO_ISSUER_KEY) echo "the demo identity provider's key: move $STACK_DIR/delegation/idp.pem away and run ./install.sh as it was installed; tokens it signed before are refused" ;;
     UPSTREAM_KEYS) echo "make a new key at the model provider, delete the old one there, and give the new file to ./install.sh the way the first one was given (docs/install.md)" ;;
+    TYPED_PROVIDER_KEYS) echo "the keys the typed judge calls its model with, in $STACK_DIR/typed: make a new one at each provider, delete the old one there, and give the new file to ./install.sh the way the first one was given" ;;
+    OPENAI_DOOR_CLIENT_KEYS) echo "the second door's client keys come from your own keys file: change every line there, run ./install.sh with OPENAI_DOOR_CLIENT_KEYS_FILE and OPENAI_DOOR_IDENTITY_MAP_FILE, and give each client its new key" ;;
+    VOUCHRYX_KEYRYX_CREDENTIAL) echo "the credential vouchryx shows a custody that is not on this box: make a new one there, take the old one off its policy, and put the new one in the file VOUCHRYX_KEYRYX_CREDENTIAL_FILE names" ;;
     SMTP_PASS) echo "change it at the mail provider, write it into SMTP_PASS in .env, and run ./install.sh" ;;
     CLOUDFLARE_API_TOKEN) echo "roll the token at Cloudflare, write it into .env, and run ./install.sh" ;;
     SCOPYX_EXTERNAL_KEY) echo "make a new key at the fetching service, write it into .env, and run ./install.sh" ;;
@@ -4409,8 +4415,36 @@ secrets_faults() { # NAME: why its ends do not hold one value, or nothing. It na
   done <<<"$(secrets_values "$1")"
 }
 secrets_there() { # NAME: whether this box has it at all
+  local end
   [ -n "$(secrets_values "$1")" ] && return 0
+  if [ "$(secrets_class "$1")" = external ]; then
+    for end in $(secrets_row "$1" 3); do [ -z "$(tool_hold_env_get "$end")" ] || return 0; done
+    [ ! -d "$STACK_DIR/$(secrets_row "$1" 4)" ] || return 1
+  fi
   [ -n "$(secrets_row "$1" 4)" ] && [ -s "$STACK_DIR/$(secrets_row "$1" 4)" ]
+}
+# The entries somebody added by hand to a list the installer began. A rotation leaves them, because their other end is
+# not known here, so each is named: by its label, and by its place where it has none that is surely no part of a key.
+secrets_added() {
+  local name list item key label n known
+  local -a items
+  known="$(while IFS='|' read -r name _; do secrets_values "$name"; done <<<"$SECRETS_TABLE")"
+  for list in SCOPYX_KEYS TYPRYX_KEYS TOKENFUSE_MCP_KEYS TOKENFUSE_MCP_SECRETS VOUCHRYX_REVOKE_KEYS CLOUD_KEYS WARDRYX_KEYS GATEWAY_CLIENT_KEYS; do
+    n=0
+    IFS=, read -r -a items <<<"$(tool_hold_env_get "$list")"
+    for item in ${items[@]+"${items[@]}"}; do
+      n=$((n + 1)) label="entry $n" key="$item"
+      [ -n "$item" ] || continue
+      case "$list" in
+        SCOPYX_KEYS|TYPRYX_KEYS) key="${item%=agent://*}"; [[ ! "$item" =~ =(agent://[A-Za-z0-9._/-]+)$ ]] || label="${BASH_REMATCH[1]}" ;;
+        TOKENFUSE_MCP_SECRETS) key="${item#*=}"; [[ ! "$item" =~ ^([a-z][a-z0-9_]{0,40})=. ]] || label="${BASH_REMATCH[1]}" ;;
+        TOKENFUSE_MCP_KEYS|GATEWAY_CLIENT_KEYS) key="${item%:*}"; [[ ! "$item" =~ ^[^:]+:([A-Za-z0-9._-]+)$ ]] || label="${BASH_REMATCH[1]}" ;;
+        CLOUD_KEYS|WARDRYX_KEYS) key="${item%%:*}"; [[ ! "$item" =~ ^[^:]+:([A-Za-z0-9._-]+:[a-z]+)$ ]] || label="${BASH_REMATCH[1]}" ;;
+      esac
+      if [ -n "$key" ] && secrets_holds "$known" "$key"; then continue; fi
+      printf '%s: %s\n' "$list" "$label"
+    done
+  done
 }
 secrets_internal() { # the names a rotation of the whole class takes on this box
   local name
@@ -4523,32 +4557,58 @@ secrets_dir() { # DIR: root's own, 0700, and never one that somebody put a link 
 
 # ---- what runs ----
 # Every container of this stack that runs, by compose's own name for it. A one-off, a drill say, is not one of them.
-secrets_running() { # sets SECRETS_RUNS, a line for each: SERVICE ID
+# A stopped one is listed as well: `docker start` brings it back with the environment it was made with.
+secrets_running() { # sets SECRETS_RUNS and SECRETS_SLEEPS, a line for each: SERVICE ID
   local left=12 out
-  while ! out="$(docker ps --filter label=com.docker.compose.project=agent-stack --filter label=com.docker.compose.oneoff=False --format '{{.Label "com.docker.compose.service"}} {{.ID}}' 2>/dev/null)"; do
+  while ! out="$(docker ps -a --filter label=com.docker.compose.project=agent-stack --filter label=com.docker.compose.oneoff=False --format '{{.Label "com.docker.compose.service"}} {{.ID}} {{.State}}' 2>/dev/null)"; do
     left=$((left - 1))
     [ "$left" -gt 0 ] || secrets_stop "Docker did not say what runs, so a plane could keep an old value unseen. Look at: systemctl status docker"
     sleep 5
   done
-  SECRETS_RUNS="$out"
+  SECRETS_SLEEPS="$(awk '$3 ~ /^(exited|created|dead)$/ { print $1, $2 }' <<<"$out")"
+  SECRETS_RUNS="$(awk 'NF && $3 !~ /^(exited|created|dead)$/ { print $1, $2 }' <<<"$out")"
 }
 secrets_runs() { grep -q "^$1 " <<<"$SECRETS_RUNS"; } # SERVICE
-secrets_stale() { # sets SECRETS_STALE, the services that run with an old value in their environment
-  local svc cid env old left
-  SECRETS_STALE=""
+secrets_stale() { # sets SECRETS_STALE and SECRETS_ASLEEP, the services that run, or are stopped, with an old value in their environment
   secrets_running
+  secrets_holders "$SECRETS_RUNS"
+  SECRETS_STALE="$SECRETS_HOLDERS"
+  secrets_holders "$SECRETS_SLEEPS"
+  SECRETS_ASLEEP="$SECRETS_HOLDERS"
+}
+secrets_holders() { # LINES of SERVICE ID: sets SECRETS_HOLDERS
+  local svc cid env old left
+  SECRETS_HOLDERS=""
   while read -r svc cid; do
     [ -n "$svc" ] || continue
     left=12
     while ! env="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$cid" 2>/dev/null)" || [ -z "$env" ]; do
       left=$((left - 1))
-      [ "$left" -gt 0 ] || secrets_stop "Docker did not show what $svc runs with, so it can still hold an old value. Look at: docker ps -a"
+      [ "$left" -gt 0 ] || secrets_stop "Docker did not show what $svc was made with, so it can still hold an old value. Look at: docker ps -a"
       sleep 5
     done
-    for old in "${SECRETS_OLD[@]}"; do
-      if secrets_holds "$env" "$old"; then SECRETS_STALE="${SECRETS_STALE:+$SECRETS_STALE }$svc"; break; fi
+    for old in ${SECRETS_OLD[@]+"${SECRETS_OLD[@]}"}; do
+      if secrets_holds "$env" "$old"; then SECRETS_HOLDERS="${SECRETS_HOLDERS:+$SECRETS_HOLDERS }$svc"; break; fi
     done
-  done <<<"$SECRETS_RUNS"
+  done <<<"$1"
+}
+# A stopped container is made again and stays stopped. Its volumes are not touched.
+secrets_asleep() {
+  local p svc
+  local -a profiles=()
+  for p in $PROFILES_INSTALLED $PROFILES_OPERATOR; do profiles+=(--profile "$p"); done
+  for svc in $SECRETS_ASLEEP; do
+    "${COMPOSE[@]}" "${profiles[@]}" up --no-start --no-deps "$svc" >/dev/null 2>&1 </dev/null \
+      || secrets_stop "$svc is stopped and holds an old value, and compose could not make its container again. To see why: cd $STACK_DIR && ${COMPOSE[*]} up --no-start --no-deps $svc"
+    note "$svc is stopped. Its container was made again with the new values, and not started"
+  done
+}
+# The image of a service that has a container here, running or stopped.
+secrets_image() { # SERVICE
+  local cid
+  cid="$(docker ps -aq --filter label=com.docker.compose.project=agent-stack --filter label=com.docker.compose.oneoff=False --filter "label=com.docker.compose.service=$1" 2>/dev/null)" || return 1
+  [ -n "$cid" ] || return 1
+  docker inspect -f '{{.Config.Image}}' "${cid%%$'\n'*}" 2>/dev/null
 }
 # compose takes a variable of the shell before a line of .env, and this shell has read .env.
 secrets_env_again() {
@@ -4637,13 +4697,13 @@ secrets_prepare() { # ID
       APPROVER_KEY)
         ( umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$new/approver.pem" ) >/dev/null 2>&1 || secrets_stop "openssl did not make the console's new approver key."
         { chown 10001:10001 "$new/approver.pem" && chmod 0600 "$new/approver.pem"; } || secrets_stop "the approver key could not be given to the console."
-        img="$(keys_look console '{{.Config.Image}}')" && [ -n "$img" ] || secrets_stop "the console does not run or Docker did not say, and it is the console that prints the public half of its approver key."
+        img="$(secrets_image console)" && [ -n "$img" ] || secrets_stop "the console has no container here or Docker did not say, and it is the console that prints the public half of its approver key."
         got="$(docker run --rm --network none --user 10001:10001 -v "$new/approver.pem:/run/approver.pem:ro" --entrypoint /usr/local/bin/genaryx-web "$img" approver-jwks --key-file /run/approver.pem 2>/dev/null)" \
           && grep -q '"kid"' <<<"$got" || secrets_stop "the console did not print the public half of its new approver key."
         { printf '%s\n' "$got" >"$new/approver-jwks.json" && chmod 0644 "$new/approver-jwks.json"; } || secrets_stop "$new cannot be written. Is the disk full?"
         ;;
       PREVIEW_KEY)
-        img="$(keys_look console '{{.Config.Image}}')" && [ -n "$img" ] || secrets_stop "the console does not run or Docker did not say, and it is the console that makes the preview pair."
+        img="$(secrets_image console)" && [ -n "$img" ] || secrets_stop "the console has no container here or Docker did not say, and it is the console that makes the preview pair."
         { mkdir -m 0700 "$new/mint" && chown 10001:10001 "$new/mint"; } || secrets_stop "$new cannot be written. Is the disk full?"
         got="$(docker run --rm --network none --user 10001:10001 -v "$new/mint:/out" --entrypoint /usr/local/bin/genaryx-web "$img" preview-key --out /out/preview.key 2>/dev/null | head -1)" || got=""
         # Another uid wrote it: it is taken only as one plain file, and root copies its bytes into a file of its own.
@@ -4838,8 +4898,11 @@ secrets_carry() { # ID: every plane runs with the new values
   secrets_running
   for svc in $(tr ' ' '\n' <<<"$rest" | sort -u); do ! secrets_runs "$svc" || keys_up "$svc"; done
   secrets_stale
+  secrets_asleep
+  secrets_stale
+  [ -z "$SECRETS_ASLEEP" ] || secrets_stop "$SECRETS_ASLEEP is stopped and still holds an old value, which it would come back with. Does a compose override of yours set it?"
   [ -z "$SECRETS_STALE" ] || secrets_stop "$SECRETS_STALE still run(s) with an old value. Does a compose override of yours set it?"
-  note "no plane of this box runs with an old value"
+  note "no container of this box, running or stopped, holds an old value"
 }
 secrets_check() { # ID
   local id="$1" i name dir="$STACK_DIR/secrets.retired-${SECRETS_I_STAMP[$1]}" f
@@ -4890,6 +4953,9 @@ secrets_rotate() { # NAMES WHY
   if [[ ",$names," =~ ,(POLICY_DB_PASSWORD|APPROVAL_SECRET|WARDRYX_ADMIN|WARDRYX_GATEWAY|APPROVER_KEY|PREVIEW_KEY), ]]; then
     secrets_policy_loads || die "$SECRETS_WHY. Nothing was changed."
   fi
+  case ",$names," in *,POLICY_DB_PASSWORD,*)
+    [ -n "$(keys_container policy-db)" ] || die "the policy database does not run, and it keeps its own copy of the password. Start it: cd $STACK_DIR && ${COMPOSE[*]} start policy-db. Nothing was changed." ;;
+  esac
   for name in ${names//,/ }; do
     f="$(secrets_faults "$name")"
     [ -z "$f" ] || die "the ends of $name do not agree: ${f%%$'\n'*}. Changing one of two values would leave the other in use. Put that right in $STACK_DIR/.env, run ./install.sh, and rotate again. Nothing was changed."
@@ -4910,6 +4976,10 @@ secrets_external() { # what is left to do by hand, one entry for each that this 
     case "$name" in UPSTREAM_KEYS|FIRST_DEVICE) ;; *) secrets_there "$name" || continue ;; esac
     printf '     %s\n       %s\n' "$name" "$(secrets_advice "$name")"
   done <<<"$SECRETS_TABLE"
+  name="$(secrets_added)"
+  [ -n "$name" ] || return 0
+  note "these entries were added by hand and are left as they are. Change each in .env and where it is used, and run ./install.sh:"
+  while IFS= read -r name; do printf '     %s\n' "$name"; done <<<"$name"
 }
 secrets_list() {
   local name class word f
@@ -5089,6 +5159,9 @@ rekey_start() { # ID: every plane that ran, on the new pins
   secrets_env_again
   secrets_up ${all[@]+"${all[@]}"}
   for svc in ${all[@]+"${all[@]}"}; do keys_up "$svc"; done
+  # One that was stopped before holds a pin of the old custody.
+  IFS=, read -r -a SECRETS_OLD <<<"${SECRETS_I_KIDS[$1]}"
+  if [ "${SECRETS_OLD[0]:-}" != - ]; then secrets_stale; secrets_asleep; fi
   # keys_consumers asks each plane for the pin it runs with, the seal for its first pass, vouchryx for a certified key.
   for svc in trailryx-root keyryx.delegation-root wardryx-approval; do keys_consumers "$svc" 0 -; done
   secrets_must_mark started "$1"
@@ -5096,7 +5169,7 @@ rekey_start() { # ID: every plane that ran, on the new pins
 secrets_policy_file_loads() { # as secrets_policy_loads, for a wardryx that is stopped: asked of the image it ran
   local rc=0 image
   grep -qx wardryx "$(rekey_dir "$SECRETS_REKEY")/before/running" || return 0
-  image="$(docker inspect -f '{{.Config.Image}}' "$(docker ps -aq --filter label=com.docker.compose.project=agent-stack --filter label=com.docker.compose.service=wardryx | sed -n 1p)" 2>/dev/null)" && [ -n "$image" ] \
+  image="$(secrets_image wardryx)" && [ -n "$image" ] \
     || { SECRETS_WHY="Docker did not say which wardryx ran here, so policy.yaml was not checked. Look at: systemctl status docker"; return 1; }
   policy_ask_image "$STACK_DIR/policy.yaml" "$image" || rc=$?
   [ "$rc" != 1 ] || { SECRETS_WHY="wardryx does not load policy.yaml, so it would not start. It said: ${POLICY_WHY%%$'\n'*}"; return 1; }
@@ -5164,6 +5237,7 @@ rekey_begin() { # WHY
   keys_journal_scan || note "$KEYS_JOURNAL_BAD It goes aside with the old custody"
   secrets_policy_loads || die "$SECRETS_WHY. Nothing was changed. If this cannot wait, stop wardryx, which stops every agent call: docker stop agent-stack-wardryx-1"
   if [ -L "$STACK_DIR/keyryx" ] || [ ! -d "$STACK_DIR/keyryx" ]; then die "$STACK_DIR/keyryx is a link or no directory, so there is no custody here to rekey. Nothing was changed."; fi
+  [ -n "$(secrets_image console)" ] || die "the console has no container here or Docker did not say, and it is the console that makes two of the new keys. Nothing was changed."
   for name in $(secrets_internal); do
     [ -z "$(secrets_faults "$name")" ] || die "the ends of $name do not agree, so its rotation, which is a part of this, could not end: ./install.sh secrets list. Nothing was changed."
   done
