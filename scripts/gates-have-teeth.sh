@@ -8214,7 +8214,7 @@ run_case "console-image: the approver key set is asked of the first image compos
 
 run_case "console-image: the preview key is asked of the first image compose lists" fail \
 	'./scripts/preview-key-is-wired.sh' \
-	"$(py 'edit("install.sh", "    img=\"$(console_image)\" || img=\"\"\n", "    img=\"$(\"${COMPOSE[@]}\" config --images console 2>/dev/null | head -1)\" || img=\"\"\n")')" \
+	"$(py 'edit("install.sh", "\n    img=\"$(console_image)\" || img=\"\"\n", "\n    img=\"$(\"${COMPOSE[@]}\" config --images console 2>/dev/null | head -1)\" || img=\"\"\n")')" \
 	"did not set WARDRYX_PREVIEW_RECIPIENT"
 
 run_case "console-assure: a box built from source keeps the old console tag" fail \
