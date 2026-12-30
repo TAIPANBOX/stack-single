@@ -138,7 +138,7 @@ PUBLIC = ("approver-public", "delegation-public", "drill-scenarios", "environmen
 WORD = re.compile(r"(?:^|_)(?:KEYS?|SECRETS?|PASS|PASSWORD|PASSPHRASE|TOKENS?|CREDENTIALS?|ADMIN|DSN|AUTH|BEARER|PEM|SEED|SALT|HMAC|COOKIE|SIGNING|PRIVATE|WEBHOOK)(?:_|$)")
 # What a container makes for itself and keeps in a named volume: no variable and no mount of a file shows it.
 VOLUME_KEYS = {"keyryxstate": "CUSTODY_ROOT", "keyryxwitness": "WITNESS_ROOT", "keyryxattest": "WITNESS_ROOT", "consolestate": "CONSOLE_LOGIN", "pgdata": "POLICY_DB_PASSWORD",
-               "wgstate": "TUNNEL_SERVER_KEY", "caddydata": "TLS_KEYS", "caddyconfig": "CLOUDFLARE_API_TOKEN", "costcrewdata": "COSTCREW_SESSION_KEY"}
+               "wgstate": "TUNNEL_SERVER_KEY", "caddydata": "TLS_KEYS", "caddyconfig": "CLOUDFLARE_API_TOKEN", "costcrewdata": "FINOPS_SESSION_KEY"}
 VOLUME_NO_KEY = {"events": "the bus", "keyryxalerts": "the witness's findings", "checkpoints": "signed checkpoints", "traces": "traces", "cloudstate": "the runs' costs",
                  "scopyxevents": "a journal", "typryxdata": "answers", "vouchryxdata": "revocations", "peerrev": "a peer's signed list", "heraldyxstate": "what was mailed",
                  "conformstate": "what was announced", "focus": "cost reports", "records": "the sealed record", "wgapi": "a socket"}

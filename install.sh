@@ -4299,7 +4299,7 @@ VOUCHRYX_FILE_KEY|external||delegation/signing.pem
 DEMO_ISSUER_KEY|external||delegation/idp.pem
 TUNNEL_SERVER_KEY|external||
 TLS_KEYS|external||
-COSTCREW_SESSION_KEY|external||
+FINOPS_SESSION_KEY|external||
 UPSTREAM_KEYS|external|GATEWAY_UPSTREAM_KEY_FILE OPENAI_DOOR_UPSTREAM_KEY_FILE|upstream
 TYPED_PROVIDER_KEYS|external|TYPRYX_JEV_KEY_FILE TYPRYX_OPENAI_KEY_FILE|typed
 OPENAI_DOOR_CLIENT_KEYS|external|OPENAI_DOOR_CLIENT_KEYS|
@@ -4323,7 +4323,7 @@ secrets_advice() { # NAME
     FIRST_DEVICE) echo "in the console, revoke each WireGuard device and issue it again; its config is a private key that lives on the person's phone or laptop" ;;
     TUNNEL_SERVER_KEY) echo "the tunnel's own private key is in the volume agent-stack_wgstate, where the wg container made it, and a copy of that volume is enough to answer as this box. A new one ends the config of every device: docs/after-a-compromise.md says how" ;;
     TLS_KEYS) echo "the TLS keys of the console's name and the ACME account key are in the volume agent-stack_caddydata, where Caddy made them. Revoke the certificate at the authority and let Caddy take a new one: docs/after-a-compromise.md says how" ;;
-    COSTCREW_SESSION_KEY) echo "the FinOps console signs its sessions with .session-secret in the volume agent-stack_costcrewdata, and whoever has it can sign in as anybody: docs/after-a-compromise.md says what to do" ;;
+    FINOPS_SESSION_KEY) echo "only where you run the FinOps console: it signs its sessions with .session-secret in its own volume, and whoever has that can sign in as anybody. docs/after-a-compromise.md says what to do" ;;
     VOUCHRYX_FILE_KEY) echo "used only with VOUCHRYX_SIGNER=file: move $STACK_DIR/delegation/signing.pem away and run ./install.sh with WITH_DELEGATION=1; each peer site that pins your key set needs the new one" ;;
     DEMO_ISSUER_KEY) echo "the demo identity provider's key: move $STACK_DIR/delegation/idp.pem away and run ./install.sh as it was installed; tokens it signed before are refused" ;;
     UPSTREAM_KEYS) echo "make a new key at the model provider, delete the old one there, and give the new file to ./install.sh the way the first one was given (docs/install.md)" ;;
@@ -4424,10 +4424,7 @@ secrets_faults() { # NAME: why its ends do not hold one value, or nothing. It na
 secrets_there() { # NAME: whether this box has it at all
   local end
   # Made by a container, in a volume, so nothing in .env or this directory says whether it is there.
-  case "$1" in
-    UPSTREAM_KEYS|FIRST_DEVICE|TUNNEL_SERVER_KEY|TLS_KEYS) return 0 ;;
-    COSTCREW_SESSION_KEY) [ -n "$(tool_hold_env_get GATEWAY_COSTCREW_KEY)" ]; return ;;
-  esac
+  case "$1" in UPSTREAM_KEYS|FIRST_DEVICE|TUNNEL_SERVER_KEY|TLS_KEYS|FINOPS_SESSION_KEY) return 0 ;; esac
   [ -n "$(secrets_values "$1")" ] && return 0
   if [ "$(secrets_class "$1")" = external ]; then
     for end in $(secrets_row "$1" 3); do [ -z "$(tool_hold_env_get "$end")" ] || return 0; done

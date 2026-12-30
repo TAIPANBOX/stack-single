@@ -110,7 +110,7 @@ print the same list, with only what your box has.
 | the WireGuard config of each device | revoke the device in the console and issue it again |
 | the tunnel's own key (`TUNNEL_SERVER_KEY`) | move its volume aside (below), then issue every device again |
 | the console's TLS keys and the ACME account key (`TLS_KEYS`) | revoke the certificate at the authority, then move Caddy's volume aside (below) |
-| the FinOps console's session secret (`COSTCREW_SESSION_KEY`) | with that console stopped, move `.session-secret` out of the volume `agent-stack_costcrewdata`; it makes a new one when it starts, and everybody signs in again |
+| the FinOps console's session secret (`FINOPS_SESSION_KEY`) | with that console stopped, move `.session-secret` out of the volume `agent-stack_costcrewdata`; it makes a new one when it starts, and everybody signs in again |
 | the mail server's password, a tunnel's token, a fetching service's key | change it there, write it into `.env`, run `install.sh` |
 | the second door's client keys (`OPENAI_DOOR_CLIENT_KEYS`) | change every line of its keys file and run `install.sh` with it |
 | an entry you added yourself to a list in `.env` | the command names it by its label: change it there and where it is used |
