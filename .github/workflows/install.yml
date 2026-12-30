@@ -1748,7 +1748,7 @@ jobs:
           grep -qF "$(tunnel)" "$RUNNER_TEMP/device.conf" || bad "a new device is not given the tunnel's new key"
           rm -f "$RUNNER_TEMP/device.conf"
           [ "$(ca)" != "$c" ] || bad "Caddy still signs with its old authority"
-          sudo sh -c "test -s $STACK_DIR/secrets.retired-wgstate-*/server.key" || bad "the old key of the tunnel was not moved aside"
+          sudo sh -c "test -s $STACK_DIR/secrets.retired-wgstate-*/old/server.key" || bad "the old key of the tunnel was not moved aside"
 
       - name: a full install over the box passes every check
         run: |

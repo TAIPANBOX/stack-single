@@ -132,10 +132,11 @@ img="$(sudo docker inspect -f '{{.Config.Image}}' "agent-stack-$s-1")"
 sudo docker compose stop "$s"
 sudo install -d -m 0700 "$aside"
 sudo docker run --rm --network none --user 0:0 --entrypoint sh -v "agent-stack_$v:/v" -v "$PWD/$aside:/r" "$img" -ec '
-  cp -a /v/. /r/
+  mkdir /r/old
+  cp -a /v/. /r/old/
   sync
   cd /v; find . -type f -exec sha256sum {} + | sort >/tmp/was
-  cd /r; find . -type f -exec sha256sum {} + | sort >/tmp/is
+  cd /r/old; find . -type f -exec sha256sum {} + | sort >/tmp/is
   test -s /tmp/was
   cmp /tmp/was /tmp/is
   find /v -mindepth 1 -delete' && sudo docker compose start "$s"
