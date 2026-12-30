@@ -18,7 +18,8 @@
 #      for a level;
 #   B. the broker's TOKENFUSE_APPROVAL_URL_BASE is the origin the console signs passkeys for, with no path, and the
 #      console is pinned at genaryx 0.4.0 or later, the first with a page for one approval;
-#   C. .github/risk-levels.py, the walk CI makes on an installed box, ends OK on a true stand-in and stops, by name, at
+#   C. the record seal is pinned at trailryx-node 1.10.0 or later and hands it every journal of the bus, a run a file;
+#   D. .github/risk-levels.py, the walk CI makes on an installed box, ends OK on a true stand-in and stops, by name, at
 #      each fault of a list; the install workflow runs it; docs/what-does-not-run.md names the planes nobody reads here.
 #
 # It refuses to report OK when it measured nothing: no compose render, no service, no walk.
@@ -35,7 +36,7 @@ trap 'rm -rf "$scratch"' EXIT
 failures=0
 fail() { printf 'FAIL: %s\n' "$*"; failures=$((failures + 1)); }
 
-# ---- A and B. what compose.yaml says --------------------------------------------------
+# ---- A to C. what compose.yaml says --------------------------------------------------
 python3 - "$scratch" <<'PY' || failures=$((failures + 1))
 import json, os, re, subprocess, sys
 
@@ -55,7 +56,7 @@ if r.returncode != 0:
     print("FAIL: docker compose config failed, so this measured NOTHING: " + (r.stderr.strip().splitlines() or ["?"])[-1])
     sys.exit(1)
 svc = json.loads(r.stdout)["services"]
-for name in ("idryx", "idryx-detect", "heraldyx", "console", "tokenfuse-mcp-broker"):
+for name in ("idryx", "idryx-detect", "heraldyx", "console", "tokenfuse-mcp-broker", "record-seal"):
     if name not in svc:
         print("FAIL: compose.yaml has no %s, so this measured NOTHING" % name)
         sys.exit(1)
@@ -109,13 +110,19 @@ elif base != origin:
 if base and not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?", base):
     bad.append("TOKENFUSE_APPROVAL_URL_BASE is %r, not an https origin with no path" % base)
 least("console", "genaryx", (0, 4, 0), "with a page for one approval")
+
+least("record-seal", "trailryx-node", (1, 10, 0), "that seals a risk level; an older one counts it as unknown and moves past it for good")
+loop = "\n".join(map(str, svc["record-seal"].get("command") or []))
+takes = re.search(r'for f in "\$+events"/\*\.ndjson; do\n(?:(?!\n *done).)*?trailryx-node events --file "\$+f"', loop, re.S)
+if not takes:
+    bad.append("the record seal does not take every journal on the bus, one run a file, so the levels are not in the record")
 if bad:
     for b in bad:
         print("FAIL: " + b)
     sys.exit(1)
 PY
 
-# ---- C. the walk, against a stand-in --------------------------------------------------
+# ---- D. the walk, against a stand-in --------------------------------------------------
 cat >"$scratch/standin.py" <<'PY'
 # Stands in for `docker compose exec -T console`, `restart idryx` and `logs heraldyx` over three files in $BOX. FAULT bends one.
 import json, os, sys
@@ -156,13 +163,13 @@ walk() { # FAULT
 		python3 .github/risk-levels.py "$scratch/box" --restart >"$scratch/out" 2>&1 || rc=$?
 }
 walk ""
-[ "$rc" = 0 ] || fail "C. the walk stops on a box where every agent has its level: $(tail -1 "$scratch/out")"
+[ "$rc" = 0 ] || fail "D. the walk stops on a box where every agent has its level: $(tail -1 "$scratch/out")"
 while IFS='|' read -r fault want; do
 	walk "$fault"
 	if [ "$rc" = 0 ]; then
-		fail "C. $fault: the walk ends OK where it must stop"
+		fail "D. $fault: the walk ends OK where it must stop"
 	elif ! grep -qF "$want" "$scratch/out"; then
-		fail "C. $fault: the walk stops for another reason: $(tail -1 "$scratch/out")"
+		fail "D. $fault: the walk stops for another reason: $(tail -1 "$scratch/out")"
 	fi
 done <<'CASES'
 old-idryx|idryx does not answer /api/risk
@@ -177,10 +184,10 @@ unknown-stream|heraldyx does not take idryx-risk.ndjson
 CASES
 
 grep -qE '^ +sudo python3 "\$GITHUB_WORKSPACE/\.github/risk-levels\.py" /opt/agent-stack' .github/workflows/install.yml \
-	|| fail "C. the install workflow does not look at the levels on the box it installs"
+	|| fail "D. the install workflow does not look at the levels on the box it installs"
 doc="$(sed -n '/^### The risk level of an agent$/,/^###* /p' docs/what-does-not-run.md | tr '\n' ' ')"
 for says in registry permissions egress mcp skills spend_firewall unknown; do
-	grep -qF "\`$says\`" <<<"$doc" || fail "C. docs/what-does-not-run.md does not tell the operator about \`$says\`"
+	grep -qF "\`$says\`" <<<"$doc" || fail "D. docs/what-does-not-run.md does not tell the operator about \`$says\`"
 done
 
 if [ "$failures" -gt 0 ]; then

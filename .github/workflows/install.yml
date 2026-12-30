@@ -361,6 +361,12 @@ jobs:
             curl -fsS -m 3 -o /dev/null http://127.0.0.1:8321/healthz && break
             sleep 2
           done
+          # Invariant 38: its sign-in page is for a person. From core it answers, from an agent's network it does not.
+          sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -q -T5 -O /dev/null http://costcrew:8321/healthz \
+            || { echo "::error::core cannot reach the FinOps console, so the check below would prove nothing"; exit 1; }
+          if sudo docker run --rm --network agent-stack_agents "$BUSYBOX" wget -q -T5 -O /dev/null http://costcrew:8321/healthz; then
+            echo "::error::a container on the agents network reached the FinOps console"; exit 1
+          fi
           pw="ci$(openssl rand -hex 16)"
           sudo env COSTCREW_OWNER=ci-owner@ci.invalid docker compose --profile finops exec -T costcrew \
             /usr/local/bin/costcrew -data /var/lib/costcrew -set-password "ci:$pw" >/dev/null
@@ -723,6 +729,13 @@ jobs:
           fi
           if probe agent-stack_agents 'wget -q -T5 -O /dev/null http://wardryx:8090/healthz'; then
             echo "::error::a container on the agents network reached wardryx, a plane, by name"; exit 1
+          fi
+          # The console's sign-in page is for a person. The same request from core shows that it is up to be reached.
+          if ! retried probe agent-stack_core 'wget -q -T5 -O /dev/null http://console:7420/healthz'; then
+            echo "::error::the positive control failed: core cannot reach the console, so the check below would prove nothing"; exit 1
+          fi
+          if probe agent-stack_agents 'wget -q -T5 -O /dev/null http://console:7420/healthz'; then
+            echo "::error::a container on the agents network reached the console"; exit 1
           fi
           if probe agent-stack_agents 'wget -q -T5 -O /dev/null http://tokenfuse-gateway:4100/healthz'; then
             echo "the gateway answers from the agents network"

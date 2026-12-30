@@ -2183,9 +2183,9 @@ services:
     tmpfs:
       - /tmp:size=256m
     image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
+    # Not on `agents`: a person comes over `front`, and an agent has no business at a sign-in page (invariant 38).
     networks:
       - core
-      - agents
       - front
     healthcheck:
       # bash, not curl: these images ship bash and no HTTP client. The probe is the same
@@ -2926,7 +2926,6 @@ services:
     profiles: ["finops"]
     image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}
     networks:
-      - agents
       - core
       - front
     user: "10003:10003"

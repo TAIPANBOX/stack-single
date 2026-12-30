@@ -36,6 +36,12 @@ Feature: Every agent has one risk level
     # -> gates-have-teeth.sh "risk-levels: the heraldyx pin goes back before the words for a level"
     # -> gates-have-teeth.sh "bus-names: the heraldyx pin goes back before the risk levels"
 
+  Scenario: The record holds the level an agent had
+    Given the record seal reads the bus once a day
+    Then a level is sealed like any other line of an agent
+    # -> gates-have-teeth.sh "risk-levels: the record plane goes back before the type"
+    # -> gates-have-teeth.sh "risk-levels: the record seal names its files one by one"
+
   Scenario: A held call leads to the page where it is approved
     Given a tool call held for a person, and a client that can show its user an address
     Then the address opens in this box's console, on the name its passkeys sign for

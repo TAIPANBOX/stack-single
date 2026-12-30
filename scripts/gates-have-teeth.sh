@@ -5404,6 +5404,21 @@ assert "      - core\n" in b, "idryx has no core line"
 open("compose.yaml", "w").write(s[:i] + b.replace("      - core\n", "      - core\n      - agents\n", 1) + s[j:])')" \
 	"the agents network holds idryx"
 
+run_case "network-membership: the console goes back to the agents network" fail \
+	'./scripts/network-membership.sh' \
+	"$(py 'edit("compose.yaml", "sign-in page (invariant 38).\n    networks:\n      - core\n", "sign-in page (invariant 38).\n    networks:\n      - core\n      - agents\n")')" \
+	"the agents network holds console"
+
+run_case "network-membership: costcrew goes back to the agents network" fail \
+	'./scripts/network-membership.sh' \
+	"$(py 'edit("compose.yaml", "    networks:\n      - core\n      - front\n    user: \"10003:10003\"\n", "    networks:\n      - agents\n      - core\n      - front\n    user: \"10003:10003\"\n")')" \
+	"the agents network holds costcrew"
+
+run_case "network-membership: install.yml stops asking for the console from an agent's network" fail \
+	'./scripts/network-membership.sh' \
+	"$(py 'edit(".github/workflows/install.yml", "probe agent-stack_agents '"'"'wget -q -T5 -O /dev/null http://console:7420/healthz'"'"'", "false")')" \
+	"does not probe the console, which an agent must not reach"
+
 run_case "network-membership: the browser joins core" fail \
 	'./scripts/network-membership.sh' \
 	"$(py 'import re
@@ -8151,7 +8166,7 @@ CAT='./scripts/console-reads-the-assure-tabs.sh'
 
 run_case "console-assure: the console goes back to genaryx-console" fail \
 	"$CAT" \
-	"$(py 'edit("compose.yaml", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}\n    networks:\n      - core\n      - agents\n", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx-console:v1.14.0@sha256:583fcbe19330c461c6de7784f383620feaabf3f7474f977917570b6dfd3641ca}\n    networks:\n      - core\n      - agents\n")')" \
+	"$(py 'edit("compose.yaml", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}\n    # Not on `agents`", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx-console:v1.14.0@sha256:583fcbe19330c461c6de7784f383620feaabf3f7474f977917570b6dfd3641ca}\n    # Not on `agents`")')" \
 	"not genaryx's own release image"
 
 run_case "console-assure: a routine runs another console image" fail \
@@ -8706,12 +8721,12 @@ run_case "risk-levels: an approval's address is the alerts' link" fail \
 run_case "risk-levels: the walk does not compare the bus with idryx" fail \
 	"$RL" \
 	"$(py 'edit(".github/risk-levels.py", "        if said[agent] != level:\n", "        if False:\n")')" \
-	"C. other-level: the walk ends OK"
+	"D. other-level: the walk ends OK"
 
 run_case "risk-levels: the walk does not see a repeated level" fail \
 	"$RL" \
 	"$(py 'edit(".github/risk-levels.py", "        if last.get(e[\"agent_id\"]) == now and", "        if False and")')" \
-	"C. repeats: the walk ends OK"
+	"D. repeats: the walk ends OK"
 
 run_case "risk-levels: the install workflow stops looking" fail \
 	"$RL" \
@@ -8722,6 +8737,20 @@ run_case "risk-levels: the operator is not told about skills" fail \
 	"$RL" \
 	"$(py 'edit_all("docs/what-does-not-run.md", "`skills`", "skills")')" \
 	"does not tell the operator about \`skills\`"
+
+run_case "risk-levels: the record plane goes back before the type" fail \
+	"$RL" \
+	"$(py 'import re
+s = open("compose.yaml").read()
+n = re.sub(r"trailryx-node:v[0-9.]+@", "trailryx-node:v1.9.0@", s)
+assert n != s or "trailryx-node:v1.9.0@" in s
+open("compose.yaml", "w").write(n)')" \
+	"trailryx-node 1.10.0 is the first"
+
+run_case "risk-levels: the record seal names its files one by one" fail \
+	"$RL" \
+	"$(py 'edit_all("compose.yaml", "for f in \"$$events\"/*.ndjson; do", "for f in \"$$events\"/tokenfuse.ndjson; do")')" \
+	"the record seal does not take every journal on the bus"
 
 run_case "risk-levels: a reworded comment beside the planes (must pass)" pass \
 	"$RL" \

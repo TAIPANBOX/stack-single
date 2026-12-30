@@ -100,7 +100,7 @@ TABLE = {
     # the guests' two proxies (invariant 77): no key, no secret, no environment
     "guest-door": {"core", "guests"},
     "guest-callback": {"core", "callbacks"},
-    "console": {"core", "agents", "front"},
+    "console": {"core", "front"},
     "record-seal": {"core"},
     "focus-export": {"core"},
     "idryx-detect": {"core"},
@@ -110,16 +110,17 @@ TABLE = {
     # the error-budget routine: reads traces, appends to its own stream, calls nothing
     "verdryx-slo": set(),
     "costcrew-init": {"core"},
-    "costcrew": {"agents", "core", "front"},
+    "costcrew": {"core", "front"},
     # the CostCrew runner (invariant 60): on agents alone, no route out, so its model calls
     # can only reach a provider through the gateway
     "costcrew-run": {"agents"},
 }
 # services that get edge only through compose.override.yaml, and the choice
 OVERRIDE_EDGE = {"typryx": "typed", "typryx-wardryx-proxy": "typed"}
-# the one list of who may be on each network, written out so a reader sees it
-AGENT_FACING = {"tokenfuse-gateway", "tokenfuse-gateway-openai", "tokenfuse-mcp-broker",
-                "console", "costcrew", "costcrew-run"}
+# the one list of who may be on each network, written out so a reader sees it. The doors, and the one agent this
+# stack ships (costcrew-run). A console is where a person signs in, and a person comes over `front`: until 1.26.0
+# both consoles were here, so an agent could load their sign-in pages.
+AGENT_FACING = {"tokenfuse-gateway", "tokenfuse-gateway-openai", "tokenfuse-mcp-broker", "costcrew-run"}
 FRONT = {"caddy", "console", "costcrew", "tokenfuse-mcp-broker"}
 RISK = {"wardryx", "typryx-wardryx-proxy", "tokenfuse-mcp-broker"}
 # the browser's one path to a decision: scopyx-browser and wardryx, nothing else
@@ -313,6 +314,8 @@ for needle, why in (
     ("agent-stack_callbacks", "the callbacks network"),
     ("agent-stack_edge", "a positive control on the edge network, so a broken runner cannot pass"),
     ("tokenfuse-gateway:4100", "the gateway, which an agent must reach"),
+    ("probe agent-stack_agents 'wget -q -T5 -O /dev/null http://console:7420/healthz'", "the console, which an agent must not reach"),
+    ("--network agent-stack_agents \"$BUSYBOX\" wget -q -T5 -O /dev/null http://costcrew:8321/healthz", "the FinOps console, which an agent must not reach"),
 ):
     if needle not in wf:
         bad("the install workflow does not probe %s (%s)" % (why, needle))
@@ -342,7 +345,7 @@ if problems:
 
 print("OK: %d services classified in the table; %d egress cases resolved; networks %s"
       % (len(TABLE), counted, ", ".join(sorted(NETWORKS))))
-print("    the agents network holds only the doors (%s); scopyx is reached through the broker" % ", ".join(sorted(AGENT_FACING)))
+print("    the agents network holds only the doors and the crew's runner (%s); scopyx is reached through the broker" % ", ".join(sorted(AGENT_FACING)))
 print("    the guests network holds only %s, under the names %s; callbacks only %s"
       % (", ".join(sorted(GUESTS)), ", ".join(sorted(GUEST_DOOR_NAMES)), ", ".join(sorted(CALLBACKS))))
 PY

@@ -1,6 +1,6 @@
 # @decided 2026-10-18 (paraphrased, wave 1 of the 2026-10-17 agent-security review, design decision D6 a):
 # an agent has no route out of the box except through the doors (the gateways and
-# the MCP broker) and scopyx; the planes are not reachable from an agent's network;
+# the MCP broker); the planes are not reachable from an agent's network;
 # only the services that need the internet are on the one network with a route out;
 # the host firewall is not touched. Each scenario is bound by name to a case in
 # scripts/gates-have-teeth.sh, and scripts/features-are-bound.sh holds the binding
@@ -11,15 +11,23 @@ Feature: an agent has no route out of the box except through the doors
   Every container used to share one network with a route to the internet, so an
   agent that could reach a model provider directly never needed the metered
   gateway. Topology closes that: agent-facing services sit on an internal network
-  whose only members are the doors and scopyx, and the services that need the
+  whose only members are the doors and the crew's runner, and the services that need the
   internet sit on the one network with a route out. The table in
   scripts/network-membership.sh is the spec, and this gate holds the compose file to it.
 
   Scenario: a plane service joins the agents network
-    Given the table gives the agents network only the gateways, the MCP broker, scopyx and the console
+    Given the table gives the agents network only the gateways, the MCP broker and the crew's runner
     When idryx is added to the agents network
     Then network-membership.sh fails and names the plane that agents can now reach
     # -> gates-have-teeth.sh "network-membership: idryx joins the agents network"
+
+  Scenario: a console goes back to the agents network
+    Given a person signs in to the console and to CostCrew over the published port
+    When either of them is added to the agents network, or the live probe stops asking for it
+    Then network-membership.sh fails, because an agent could load a sign-in page
+    # -> gates-have-teeth.sh "network-membership: the console goes back to the agents network"
+    # -> gates-have-teeth.sh "network-membership: costcrew goes back to the agents network"
+    # -> gates-have-teeth.sh "network-membership: install.yml stops asking for the console from an agent's network"
 
   Scenario: the browser joins a plane network
     Given scopyx-browser renders pages from the web and must not reach a plane
