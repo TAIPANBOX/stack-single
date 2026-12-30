@@ -621,7 +621,7 @@ run_case "tool-hold-is-seeded: no block measured nothing" fail \
 # invariant 95: the wardryx a run starts reads policy.yaml before any container is replaced
 run_case "policy-is-read-before-the-swap: nothing asks" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\nslo_policy_apply\n")')" \
+	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\npolicy_file_check\n", "\ntool_hold_schemeless_say\n")')" \
 	"does not ask exactly once"
 run_case "policy-is-read-before-the-swap: the question comes before the last block" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
