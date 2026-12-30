@@ -193,7 +193,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 31 A secret is minted from a bounded read, so minting one ends on its own whatever SIGPIPE is set to.
 - 45 The installer's own migrations are exact, and the mail TLS mode is refused before anything installs.
 - 46 No credential reaches a process's argument list in what the installer runs.
-- 49 Every read-write volume of a non-root service is re-owned to its uid, recursively, on every up.
+- 49 Every read-write volume of a non-root service belongs to its uid, every file in it, after every up; root walks one only when something in it has another owner, and by folder, never by path.
 - 50 Every compose profile is installer-managed or operator-started, and the installer treats each kind by its own rule.
 - 68 A tree below the box's rollback index is refused before anything changes, the floor moves only after a run with no failed check, and this is a guard against mistakes.
 - 76 The installer downloads the stack-k8s tree only when it builds from source, and outside that branch it unpacks and runs nothing it fetched without a check of a hash or a signature.
@@ -256,6 +256,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 78 A person deciding a held tool call sees its arguments, sealed by wardryx to a key only the console holds: the preview key is made once by the pinned console, mode 0400 for the console's uid, never printed, and wardryx holds only its public half.
 - 79 The installer's ask through the MCP broker reads a call held for a person as held: it asks the same call again, at most four times in all, five seconds apart, and reads every other answer on the first try.
 - 89 Typed answers from Jev come with the hold: a tool call Jev did not answer waits for a person.
+- 102 On a new box the tool hold's floor asks for the argument preview, so a held call with arguments is granted only by a person who opened them; a policy file that is already there is never changed for it, and is told what to add.
 - 95 The wardryx a run starts reads `policy.yaml` before any container is replaced, and a file it refuses stops the run with wardryx's own words.
 
 ### Keyryx, the record and the seal

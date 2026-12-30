@@ -115,7 +115,7 @@ s = resolve("")
 init = " ".join(s.get("init-volumes", {}).get("command") or [])
 if not re.search(r"mkdir -p [^\n;]*/vol/traces/gateway-bedrock", init):
     bad.append("init-volumes does not make /vol/traces/gateway-bedrock, so the door writes no trace there on a fresh box")
-if not re.search(r"chown -R -h 20011:10001 /vol/traces/gateway-bedrock", init):
+if not re.search(r"own 20011:10001 /vol/traces/gateway-bedrock", init):
     bad.append("init-volumes does not give /vol/traces/gateway-bedrock to the door's uid 20011")
 slo = " ".join(s.get("verdryx-slo", {}).get("command") or [])
 m = re.search(r"for door in ([^;]*);", slo)

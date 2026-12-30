@@ -6663,7 +6663,7 @@ run_case "profiles-off-are-removed: a comment beside the profile table is not a 
 
 run_case "volumes-are-reowned: the gateway's traces are re-owned without -R, so its old journal stays uid 10001" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "own 20010:10001 /vol/traces", "chown 20010:10001 /vol/traces")')" \
+	"$(py 'edit("compose.yaml", "own 20010:10001 /vol/traces gateway-openai gateway-bedrock;", "chown -h 20010:10001 /vol/traces;")')" \
 	"tokenfuse-gateway (uid 20010) writes traces"
 
 run_case "volumes-are-reowned: typryx's ledger volume is never re-owned" fail \
@@ -6681,6 +6681,61 @@ run_case "volumes-are-reowned: a recursive chown may follow a link" fail \
 	"$(py 'edit("compose.yaml", "own 20013:10001 /vol/cloud", "chown -R 20013:10001 /vol/cloud")')" \
 	"has no -h"
 
+run_case "volumes-are-reowned: a volume is walked by path again" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "own 20013:10001 /vol/cloud", "chown -R -h 20013:10001 /vol/cloud")')" \
+	"goes by path"
+
+run_case "volumes-are-reowned: an ordinary re-install walks every volume" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "then return 0; fi\n          ( at=", "then :; fi\n          ( at=")')" \
+	"an ordinary re-install walks a volume"
+
+run_case "volumes-are-reowned: only the top of a volume decides whether it is walked" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if other=\"$$(find \"$$d\" \"$$@\")\"", "if other=\"$$(find \"$$d\" -prune \"$$@\")\"")')" \
+	"one old file deep inside"
+
+run_case "volumes-are-reowned: a folder is entered and nobody asks where it is" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if [ \"$$PWD\" != \"$$1\" ]; then echo", "if false; then echo")')" \
+	"a folder of another volume was given away"
+
+run_case "volumes-are-reowned: a name in the walk is given away through a link" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit_all("compose.yaml", "chown -h \"$$o\" \"./$$e\"", "chown \"$$o\" \"./$$e\"")')" \
+	"a changed uid with a link in the tree"
+
+run_case "volumes-are-reowned: the top of a volume is given away before what is in it, and it alone is looked at" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "          for e in * .[!.]* ..?*; do", "          chown -h \"$$o\" .\n          for e in * .[!.]* ..?*; do") or edit("compose.yaml", "if other=\"$$(find \"$$d\" \"$$@\")\" &&", "if other=\"$$(find \"$$d\" -prune \"$$@\")\" &&")')" \
+	"after a run cut at chown"
+
+run_case "volumes-are-reowned: a folder that went away stops the one-shot" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "fi || { if [ -e \"./$$e\" ] || [ -L \"./$$e\" ]; then exit 1; fi; }", "fi || exit 1")')" \
+	"a folder that went away during the walk"
+
+run_case "volumes-are-reowned: hidden names are left to the old owner" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "for e in * .[!.]* ..?*; do", "for e in *; do")')" \
+	"after a first start"
+
+run_case "volumes-are-reowned: the gateway is given the other doors' folders" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "/vol/traces gateway-openai gateway-bedrock;", "/vol/traces;")')" \
+	"an ordinary re-install walks a volume"
+
+run_case "volumes-are-reowned: the archive's modes are set in a folder wardryx can write" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "          chown 0:10001 /vol/events/wardryx-policy-archive\n", "")')" \
+	"chmod follows a link"
+
+run_case "volumes-are-reowned: the add-on's one-shot has another own" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", " \"$$names\" )\n        }\n        mkdir -p /vol/costcrew\n", " )\n        }\n        mkdir -p /vol/costcrew\n")')" \
+	"carries another own"
+
 run_case "volumes-are-reowned: a planted folder link is left for the chown" fail \
 	'./scripts/volumes-are-reowned.sh' \
 	"$(py 'edit("compose.yaml", "        if [ -L /vol/traces/gateway-openai ]; then rm -f /vol/traces/gateway-openai; fi\n", "")')" \
@@ -6688,8 +6743,8 @@ run_case "volumes-are-reowned: a planted folder link is left for the chown" fail
 
 run_case "volumes-are-reowned: a door's folder is opened by its path again" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "( cd /vol/traces/gateway-bedrock && pwd -P | grep -x \x27.*/traces/gateway-bedrock\x27 >/dev/null && chmod 0775 . )", "chmod 0775 /vol/traces/gateway-bedrock")')" \
-	"follows a link planted at /vol/traces/gateway-bedrock"
+	"$(py 'edit("compose.yaml", "( cd /vol/focus/gateway-bedrock && pwd -P | grep -x \x27.*/focus/gateway-bedrock\x27 >/dev/null && chmod 0755 . )", "chmod 0755 /vol/focus/gateway-bedrock")')" \
+	"follows a link planted at /vol/focus/gateway-bedrock"
 
 run_case "volumes-are-reowned: the folder entered is not compared with its name" fail \
 	'./scripts/volumes-are-reowned.sh' \

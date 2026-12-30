@@ -181,7 +181,7 @@ iv = "\n".join(services["init-volumes"].get("command") or [])
 for door in DOORS:
     if not re.search(r"mkdir -p[^\n]*/vol/focus/%s(\s|$)" % re.escape(door), iv):
         bad("init-volumes does not create /vol/focus/%s, and the console refuses to start on a folder that is not there" % door)
-if not re.search(r"chown -R -h 10001:10001 /vol/focus(\s|;|$)", iv):
+if not re.search(r"own 10001:10001 /vol/focus(\s|;|$)", iv):
     bad("init-volumes does not give /vol/focus to 10001, focus-export's uid")
 for door in DOORS:
     # The folder is entered and its mode set from inside, so that a link in its place is not followed (invariant 49).

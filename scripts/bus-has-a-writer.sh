@@ -264,8 +264,8 @@ for name, block in blocks.items():
             note(f"{name} (user {user}) writes volume {vol} at {target}, and init-volumes never mounts it: a fresh named volume is root:root 0755, so the service cannot write")
             continue
         path = init_mounts[vol]
-        # 1.4.0: a re-own is recursive (`chown -R`), and a user-only re-own names no group (keyryx).
-        owned = re.search(r"chown\s+(?:-R\s+)?(?:-h\s+)?([0-9]+)(?::([0-9]+))?\s+([^\n&;]*" + re.escape(path) + r"(?=[\s&;]|$))", init_text)
+        # 1.4.0: a re-own reaches every file (`own`, CLAUDE.md invariant 49), and a user-only re-own names no group (keyryx).
+        owned = re.search(r"(?:ch)?own\s+(?:-R\s+)?(?:-h\s+)?([0-9]+)(?::([0-9]+))?\s+([^\n&;]*" + re.escape(path) + r"(?=[\s&;]|$))", init_text)
         if not owned:
             note(f"{name} (user {user}) writes volume {vol}, mounted by init-volumes at {path}, but no chown line there names {path}")
             continue
@@ -278,7 +278,7 @@ for name, block in blocks.items():
             # stream and nothing else, so a file chowned to this uid under the
             # volume's path counts as an owner. `chain-verifier-is-contained.sh`
             # holds the rest of that shape.
-            if re.search(r"chown\s+(?:-R\s+)?(?:-h\s+)?" + re.escape(uid) + r"(?::[0-9]+)?\s+\"?" + re.escape(path.rstrip("/")) + r"/\S", init_text):
+            if re.search(r"(?:ch)?own\s+(?:-R\s+)?(?:-h\s+)?" + re.escape(uid) + r"(?::[0-9]+)?\s+\"?" + re.escape(path.rstrip("/")) + r"/\S", init_text):
                 continue
             note(f"{name} runs as {user} but init-volumes gives {vol} ({path}) to {cuid}:{cgid}: neither the uid nor the gid matches, and no file under it is given to {uid}")
 if judged == 0:
