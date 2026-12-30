@@ -59,7 +59,7 @@ SIDE_EFFECTS = {
     "apt-get": r'^\s*apt-get\s',
     "systemctl": r'^\s*systemctl\s',
     "mkdir": r'^\s*mkdir\s',
-    "a download": r'^\s*curl\s[^|]*-o\s',
+    "a download": r'^\s*(curl\s[^|]*-o|fetch)\s',
     "a clone": r'^\s*git clone',
 }
 
@@ -115,7 +115,7 @@ def commands(lines):
 # start. The second version of this check anchored to the start and missed
 # `else git clone ... || die ...; fi`, a one-line if whose command begins with
 # `else`. Removing that guard was not caught either.
-FETCH = re.compile(r'(^|[;&|]\s*|\b(?:then|else|do)\s+)(curl\s|git clone\b|systemctl enable\b)')
+FETCH = re.compile(r'(^|[;&|]\s*|\b(?:then|else|do)\s+)(curl\s|fetch\s|git clone\b|systemctl enable\b)')
 # Prose is not a command: a message telling the operator what to run mentions
 # these words without executing them.
 PROSE = re.compile(r'^\s*(echo|printf|say|note|die|[A-Z_]+=)')

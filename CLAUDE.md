@@ -123,6 +123,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/bus-writers-are-probed.sh
 ./scripts/every-service-has-a-memory-limit.sh
 ./scripts/piped-tree-is-verified.sh
+./scripts/downloads-are-retried.sh # invariants 44 and 84
 ./scripts/keyryx-custody-announces-on-the-bus.sh
 ./scripts/console-reads-the-assure-tabs.sh
 ./scripts/vouchryx-issuer-is-the-doors.sh

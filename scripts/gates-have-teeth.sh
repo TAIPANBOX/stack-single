@@ -2872,6 +2872,10 @@ run_case "delegation-dirs-are-split: a comment in the gateway block changes" pas
 	'./scripts/delegation-dirs-are-split.sh' \
 	"$(py 'edit("compose.yaml", "# ./delegation, which holds vouchryx", "# ./delegation, the directory that holds vouchryx")')"
 
+run_case "env-sources-cleanly: the first .env is open while the secrets are written" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "  \x7b ( umask 077; : >>.env ) && chmod 0600 .env; \x7d || die \"could not create a private .env\"\n", "")')" \
+	"while the secrets are written into it"
 run_case "env-sources-cleanly: a default goes back to an unquoted pipe" fail \
 	'./scripts/env-sources-cleanly.sh' \
 	"$(py 'edit("install.sh", "add_env_default TOKENFUSE_MCP_SECRET_SCOPES \"$(sq_ \x27typryx_key=tools:ask|ask_freeform|list_questions\x27)\"", "add_env_default TOKENFUSE_MCP_SECRET_SCOPES \"typryx_key=tools:ask|ask_freeform|list_questions\"")')" \
@@ -6306,7 +6310,7 @@ run_case "images-are-verified: the signer refuses the release workflow" fail \
 
 run_case "images-are-verified: a refused fetch of cosign names no host" fail \
 	'./scripts/images-are-verified.sh' \
-	"$(py 'edit("install.sh", "\x22$dest.download\x22 \x22$url\x22 2>&1)\x22", "\x22$dest.download\x22 \x22$url\x22 2>/dev/null)\x22")')" \
+	"$(py 'edit("install.sh", "\x22$dest.download\x22 \x22$url\x22 -L 2>&1)\x22", "\x22$dest.download\x22 \x22$url\x22 -L 2>/dev/null)\x22")')" \
 	"does not name the host that failed"
 
 run_case "images-are-verified: an unreachable Sigstore trust root is not named" fail \
@@ -7590,9 +7594,36 @@ run_case "mem-limit: one plane is given more room (must pass)" pass \
 # invariant 84: a piped install runs the latest release's tree, only behind its signature.
 PTV='./scripts/piped-tree-is-verified.sh'
 
+# A cut download and an unfinished signature check are tried again, within limits (CLAUDE.md invariants 44, 84).
+DAR=./scripts/downloads-are-retried.sh
+run_case "downloads-are-retried: a connection cut in a body is not tried again" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "6|7|16|18|28|", "6|7|16|28|")')" \
+	"cut-tree: it did not pass"
+run_case "downloads-are-retried: a 404 is tried again" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "6|7|16|18|28|", "6|7|16|18|22|28|")')" \
+	"gone-bundle: bundle was asked"
+run_case "downloads-are-retried: another identity is tried again" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "<<<\"$COSIGN_OUT\"; then return \"$rc\"; fi", "<<<\"$COSIGN_OUT\"; then :; fi")')" \
+	"image-wrong-identity: verify was asked"
+run_case "downloads-are-retried: a registry with no bundle for a moment ends the install" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "COSIGN_TRANSIENT=\x27no valid bundles exist in registry|", "COSIGN_TRANSIENT=\x27")')" \
+	"image-empty-then-good: it did not pass"
+run_case "downloads-are-retried: a download goes round the helper" fail \
+	"$DAR" \
+	"$(py 'edit("install.sh", "# image-verify: end\n", "curl -fsSL -o /tmp/x https://example.invalid/x\n# image-verify: end\n")')" \
+	"a download does not go through fetch"
+run_case "no-download-outside-build: a fetch to a file with no check" fail \
+	./scripts/no-unverified-download-outside-build.sh \
+	"$(py 'edit("install.sh", "# image-verify: end\n", "fetch \"$STACK_DIR/x\" https://example.invalid/x -L\n# image-verify: end\n")')" \
+	"not one of the named exceptions"
+
 run_case "piped-tree: the signature is checked after the tree is unpacked" fail \
 	"$PTV" \
-	"$(py 'edit("install.sh", "  if ! got=\"$(\"$d/bin/cosign\" verify-blob", "  tree_unpack \"$d/$STACK_TREE_ASSET\" \"$d/tree\"\n  exec env STACK_TREE_VERIFIED=\"$tag\" STACK_TREE_TMP=\"$d\" bash \"$TREE_ROOT/install.sh\" </dev/null\n  if ! got=\"$(\"$d/bin/cosign\" verify-blob")')" \
+	"$(py 'edit("install.sh", "  if ! cosign_retry \"$d/bin/cosign\" verify-blob", "  tree_unpack \"$d/$STACK_TREE_ASSET\" \"$d/tree\"\n  exec env STACK_TREE_VERIFIED=\"$tag\" STACK_TREE_TMP=\"$d\" bash \"$TREE_ROOT/install.sh\" </dev/null\n  if ! cosign_retry \"$d/bin/cosign\" verify-blob")')" \
 	"bad-signature: it was not refused"
 
 run_case "piped-tree: the identity is widened to any repository" fail \

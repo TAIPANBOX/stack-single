@@ -651,7 +651,10 @@ jobs:
       - name: "agents network: no direct internet, the gateway reachable"
         run: |
           probe() { sudo docker run --rm --network "$1" "$BUSYBOX" sh -c "$2" >/dev/null 2>&1; }
-          if probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
+          # A control that must get out is asked a few times, since one lost request says nothing about the
+          # network. A check that something is NOT reached stays one try.
+          retried() { for t in 1 2 3 4 5; do "$@" && return 0; [ "$t" = 5 ] || sleep 3; done; return 1; }
+          if retried probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
             echo "positive control: a container on the edge network reaches example.com"
           else
             echo "::error::the positive control failed: edge cannot reach example.com, so the checks below would prove nothing"; exit 1
@@ -678,6 +681,9 @@ jobs:
       - name: "guests network: the doors through guest-door, no plane, no internet"
         run: |
           probe() { sudo docker run --rm --network "$1" "$BUSYBOX" sh -c "$2" >/dev/null 2>&1; }
+          # A control that must get out is asked a few times, since one lost request says nothing about the
+          # network. A check that something is NOT reached stays one try.
+          retried() { for t in 1 2 3 4 5; do "$@" && return 0; [ "$t" = 5 ] || sleep 3; done; return 1; }
           members="$(sudo docker network inspect --format '{{range .Containers}}{{.Name}} {{end}}' agent-stack_guests)"
           for m in $members; do
             case "$m" in agent-stack-guest-door-1|ci-callee) ;; *) echo "::error::$m is on the guests network: guest-door is the only thing of the stack there"; exit 1 ;; esac
@@ -706,7 +712,7 @@ jobs:
           c="$(sudo docker run --rm --network agent-stack_guests "$BUSYBOX" sh -c 'wget -S -q -T5 -O /dev/null http://tokenfuse-gateway:4100/v1/runs' 2>&1 | awk '/^  HTTP\//{c=$2} END{print c+0}')"
           [ "$c" = 404 ] || { echo "::error::a guest asking for the gateway's /v1/runs got $c, not guest-door's own 404"; exit 1; }
           echo "an administrative route of the gateway is answered 404 by guest-door"
-          if probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
+          if retried probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
             echo "positive control: a container on the edge network reaches example.com"
           else
             echo "::error::the positive control failed: edge cannot reach example.com, so the checks below would prove nothing"; exit 1
@@ -748,7 +754,10 @@ jobs:
       - name: "browser policy network: wardryx reachable, nothing else"
         run: |
           probe() { sudo docker run --rm --network "$1" "$BUSYBOX" sh -c "$2" >/dev/null 2>&1; }
-          if probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
+          # A control that must get out is asked a few times, since one lost request says nothing about the
+          # network. A check that something is NOT reached stays one try.
+          retried() { for t in 1 2 3 4 5; do "$@" && return 0; [ "$t" = 5 ] || sleep 3; done; return 1; }
+          if retried probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
             echo "positive control: a container on the edge network reaches example.com"
           else
             echo "::error::the positive control failed: edge cannot reach example.com, so the checks below would prove nothing"; exit 1
