@@ -88,4 +88,6 @@ Feature: an upgraded box's files are given back to the uid that writes them
     Given a version an earlier wardryx wrote 0600
     When init-volumes sets its mode
     Then the folder is root's for that moment and wardryx's again after it
+    And its group, which wardryx runs in, cannot write it either
     # -> gates-have-teeth.sh "volumes-are-reowned: the archive's modes are set in a folder wardryx can write"
+    # -> gates-have-teeth.sh "volumes-are-reowned: the archive's folder is taken and its group can still write it"

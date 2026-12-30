@@ -303,10 +303,13 @@ services:
         # it as "not archived". Made readable to the group on every up and to nobody else, with no
         # group write bit: the console reads it and cannot change it.
         # chmod follows a link, and wardryx could put one in a file's place, so the folder is root's while the
-        # modes are set: nobody else can add, rename or swap a name in it then. Only when a version needs it.
+        # modes are set, and its group's write bit is gone: wardryx is in that group and could have set the mode as
+        # the owner. Then nobody else can add, rename or swap a name in it, not even
+        # through a folder it opened before. Only when a version needs it.
         # The archive is flat. The line after gives the folder to wardryx, also after a run killed in between.
         if [ -n "$$(find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640)" ]; then
           chown 0:10001 /vol/events/wardryx-policy-archive
+          chmod 0750 /vol/events/wardryx-policy-archive
           find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} +
         fi
         own 20001:10001 /vol/events/wardryx-policy-archive; chmod 0750 /vol/events/wardryx-policy-archive

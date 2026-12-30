@@ -6731,6 +6731,11 @@ run_case "volumes-are-reowned: the archive's modes are set in a folder wardryx c
 	"$(py 'edit("compose.yaml", "          chown 0:10001 /vol/events/wardryx-policy-archive\n", "")')" \
 	"chmod follows a link"
 
+run_case "volumes-are-reowned: the archive's folder is taken and its group can still write it" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "          chmod 0750 /vol/events/wardryx-policy-archive\n", "")')" \
+	"while its group can write the folder"
+
 run_case "volumes-are-reowned: the add-on's one-shot has another own" fail \
 	'./scripts/volumes-are-reowned.sh' \
 	"$(py 'edit("compose.yaml", " \"$$names\" )\n        }\n        mkdir -p /vol/costcrew\n", " )\n        }\n        mkdir -p /vol/costcrew\n")')" \

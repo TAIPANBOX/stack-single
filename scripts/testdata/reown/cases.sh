@@ -29,7 +29,10 @@ chown() {
   give "$@"
 }
 find() {
-  case "$*" in *"-exec chmod"*) who "$V/events/wardryx-policy-archive" >>"$T/hands" ;; esac
+  case "$*" in *"-exec chmod"*)
+    who "$V/events/wardryx-policy-archive" >>"$T/hands"
+    command find "$V/events/wardryx-policy-archive" -maxdepth 0 "(" -perm -0020 -o -perm -0002 ")" -print >>"$T/open" ;;
+  esac
   look "$@"
 }
 cd() {
@@ -41,7 +44,7 @@ cd() {
 PRE
 body() { # FILE [VAR=VALUE...]: one run of it, as compose runs it
   f="$1"; shift
-  : >"$T/log"; : >"$T/hands"
+  : >"$T/log"; : >"$T/hands"; : >"$T/open"
   { cat "$T/pre"; cat "$f"; } >"$T/run"
   env V="$V" T="$T" MODEL="$MODEL" "$@" sh -eu "$T/run" >"$T/out" 2>&1
 }
@@ -125,10 +128,12 @@ right_after "after a folder went away during the walk"
 # An old version in the policy archive: readable to the group, and nobody but root can swap a name while it is made so.
 a="$V/events/wardryx-policy-archive"
 echo v >"$a/0123.json"; chmod 0600 "$a/0123.json"; give 20001:10001 "$a/0123.json"
+chmod 0770 "$a" # wardryx owned the folder, so its mode was wardryx's to set, and it runs in the folder's group
 body "$BODY" || no "an old archive version: the one-shot ends non-zero: $(tail -1 "$T/out")"
 [ -n "$(command find "$a/0123.json" -perm 0640)" ] || no "a version an earlier wardryx wrote stays unreadable to the console"
 [ -s "$T/hands" ] || no "no mode was set in the archive, so whose folder it was then was not measured"
 if grep -v '^0:' "$T/hands" >/dev/null; then no "the archive's modes are set while its folder is wardryx's, and chmod follows a link put in a file's place"; fi
+[ ! -s "$T/open" ] || no "the archive's modes are set while its group can write the folder, and wardryx is in that group"
 [ "$(who "$a")" = 20001:10001 ] || no "the archive's folder is left with $(who "$a"), so wardryx cannot write a version"
 body "$BODY" && [ ! -s "$T/hands" ] || no "a re-install sets the modes of an archive that has them"
 
