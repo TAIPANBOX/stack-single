@@ -26,7 +26,7 @@ name: agent-stack
 # The release this file belongs to, the same number as STACK_VERSION in install.sh: a piped
 # install fetches the two in separate requests, and refuses a pair that are not one tree.
 # A top-level x- key is no part of any service, so it recreates no container.
-x-stack-version: "1.24.0"
+x-stack-version: "1.25.0"
 
 x-restart: &restart
   restart: unless-stopped
@@ -78,8 +78,13 @@ services:
     # uid is the whole of its job; with only the three capabilities that takes, each measured by
     # taking it out: CHOWN for chown, DAC_OVERRIDE to enter and create in a directory another uid
     # owns (keyryx's is 0700), FOWNER to chmod what another uid owns.
+    # Measured 2026-12-30 in the pinned image on a volume with a tree 60 folders deep and 200000 files of an old uid:
+    # 6 processes at most, whatever the depth. The shell needs 12 MiB; the kernel's file records, about 1 KiB each, take
+    # the rest up to the limit. Written out in parts (own_write), it took 37 s under 64m with nothing cached and 15 s
+    # under 256m. The kernel can still end a chown at a limit that is full, so there is room above the 266 to
+    # 325 MiB the 200000 files took with their records already in memory.
     pids_limit: 32
-    mem_limit: 64m
+    mem_limit: 512m
     cap_add:
       - CHOWN
       - DAC_OVERRIDE
@@ -92,7 +97,77 @@ services:
       - sh
       - -euc
       - |
-        mkdir -p /vol/events /vol/traces /vol/cloud /vol/heraldyx /vol/records /vol/scopyx /vol/focus /vol/typryx /vol/vouchryx /vol/conform /vol/keyryx /vol/keyryxw /vol/keyryxattest /vol/keyryxalerts /vol/checkpoints /vol/consolestate
+        # own OWNER[:GROUP] DIR [NAME...]: DIR and all below it belong to OWNER; a NAME directly in DIR is left
+        # alone (it has an owner and a line of its own). CLAUDE.md invariant 49.
+        # find only reads. On an ordinary re-install it finds nothing of another owner and nothing is given away,
+        # so root does no walk with a hand that changes things in a tree another uid writes. What it finds after
+        # a first start, a changed uid, an upgrade from a release that owned the top alone, or a run killed half
+        # way, starts the walk, and the walk starts again from the top each time.
+        # The walk goes by folder and not by path: it enters one folder, asks the kernel where that is (cd -P sets
+        # PWD from it) and changes only names in it, never through a link; on the way back up it asks again. A
+        # folder cannot be moved to another volume, so one swapped for a link or carried away is caught, and this
+        # stops with nothing of another volume changed. One shell does it all, so depth costs no process.
+        # While the names in a folder are judged and given, the folder is root's and nobody else can write it, so what
+        # was judged is what is given: a second name for a file (a hard link) would be somebody else's file, and it
+        # stops this. Then the folder goes to its service, and the walk goes on below it.
+        # The service that writes there may be running: compose starts this before it replaces it. What it makes
+        # behind the walk has the old owner, so it is looked at again, and walked up to three times.
+        own_walk() { # PATH [NAMES]: PATH is where the folder we stand in has to be
+          local here names e n
+          here="$$1"; names="$${2:-}"
+          [ "$$PWD" = "$$here" ] || own_lost "$$here"
+          own_names
+          for e in * .[!.]* ..?*; do
+            for n in $$names; do [ "$$n" != "$$e" ] || continue 2; done
+            if [ -d "./$$e" ] && [ ! -L "./$$e" ]; then
+              if cd -P "./$$e" 2>/dev/null; then
+                own_walk "$$here/$$e"
+                cd -P .. && [ "$$PWD" = "$$here" ] || own_lost "$$here"
+              else again=3; fi
+            fi
+          done
+        }
+        own_names() { # the names in this folder that are no folders, then the folder
+          local e open twice
+          open="$$(find . -maxdepth 0 -perm -0020 -exec echo g ";")$$(find . -maxdepth 0 -perm -0002 -exec echo o ";")"
+          twice=""; set --
+          if chown -h 0 . && chmod go-w .; then
+            if twice="$$(find . -maxdepth 1 ! -type d -links +1 -print -quit)" && [ -z "$$twice" ]; then
+              for e in * .[!.]* ..?*; do
+                if [ -d "./$$e" ] && [ ! -L "./$$e" ]; then continue; fi
+                if [ -e "./$$e" ] || [ -L "./$$e" ]; then set -- "$$@" "./$$e"; fi
+                if [ "$$#" -ge 100 ]; then chown -h "$$o" "$$@" || again=3; own_write 100; set --; fi
+              done
+              [ "$$#" = 0 ] || chown -h "$$o" "$$@" || again=3
+            else again=3; fi
+          else again=3; fi
+          chown -h "$$o" . || again=3; own_write 1
+          case "$$open" in "") ;; g) chmod g+w . ;; o) chmod o+w . ;; *) chmod go+w . ;; esac || again=3
+          if [ -n "$$twice" ]; then echo "$$PWD/$${twice#./} is a second name for a file, which can be another service's, so it was not given away and nothing was started. Remove that name from its volume and run this again" >&2; exit 1; fi
+        }
+        # A name given away is a changed file record, and the kernel cannot let go of one before it is on the disk: it is
+        # counted against mem_limit. So they are written out in parts, and that memory does not grow with the volume.
+        own_write() { given=$$((given + $$1)); if [ "$$given" -ge 5000 ]; then given=0; sync -f . 2>/dev/null || sync; fi; }
+        own_lost() { echo "$$1 is not the folder that was there a moment ago (it leads to $$PWD), so nothing in it was given away. Run this again; if it says the same, look at who writes in that volume" >&2; exit 1; }
+        own() {
+          o="$$1"; d="$$2"; shift 2; names="$$*"; set --
+          for n in $$names; do set -- "$$@" -path "$$d/$$n" -prune -o; done
+          case "$$o" in
+            *:*) set -- "$$@" "(" ! -user "$${o%%:*}" -o ! -group "$${o#*:}" ")" -print -quit ;;
+            *) set -- "$$@" ! -user "$$o" -print -quit ;;
+          esac
+          walks=0; rc=0
+          while ! other="$$(find "$$d" "$$@")" || [ -n "$$other" ]; do
+            if [ "$$walks" = 3 ]; then
+              if [ "$$rc" != 0 ] || [ -z "$$other" ]; then echo "$${other:-$$d} could not be given to $$o in three walks, so nothing was started" >&2; exit 1; fi
+              echo "$$other was made by another user behind each of three walks, so a service with the old user is still writing there. Run this again when it has been replaced" >&2; return 0
+            fi
+            walks=$$((walks + 1)); rc=0
+            ( again=0; given=0; at="$$(cd -P "$${d%/*}" && pwd -P)/$${d##*/}"; cd -P "$$d" || exit 1; own_walk "$$at" "$$names"; exit "$$again" ) || rc=$$?
+            [ "$$rc" = 0 ] || [ "$$rc" = 3 ] || exit "$$rc"
+          done
+        }
+        mkdir -p /vol/events /vol/traces /vol/cloud /vol/heraldyx /vol/records /vol/scopyx /vol/focus /vol/typryx /vol/vouchryx /vol/peerrev /vol/conform /vol/keyryx /vol/keyryxw /vol/keyryxattest /vol/keyryxalerts /vol/checkpoints /vol/consolestate
         # Invariant 41. The bus directory is root:10001 0750: nothing but this
         # script creates a file in it, so no plane can create one, let alone
         # write another plane's. Every stream below is created here, owned by
@@ -105,16 +180,16 @@ services:
         # A plane could write this directory before 1.4.0, and a link it left at a stream's name would send
         # the chown and chmod below to another volume. Nothing here is ever a link, so one is removed.
         find /vol/events -maxdepth 1 -type l -print -exec rm -f {} +
-        # 1.4.0 (CLAUDE.md invariant 49, D7 and D8): a re-own is RECURSIVE and runs on every up. The gateway
+        # 1.4.0 (CLAUDE.md invariant 49, D7 and D8): a re-own reaches every file, not the top alone. The gateway
         # (20010) keeps its retained-reservation journal here, and an earlier release left that file to uid
         # 10001, so a top-level chown did not reach it and the gateway stopped. The same holds for every
-        # volume below; volumes/gateways a service writes are re-owned by the gate volumes-are-reowned.sh.
-        # Root works here in trees another uid writes, so it follows no link (invariant 49): -h on every
-        # recursive chown, and a folder BELOW such a mount is entered before it is opened. The gateway owns
-        # /vol/traces and could leave a link where a folder goes; one is removed, and if one is back when the
-        # mode is set, the folder entered is not the one named and this stops.
-        chown -R -h 20010:10001 /vol/traces; chmod 0775 /vol/traces
-        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud
+        # volume below; the gate is volumes-are-reowned.sh.
+        # Root works here in trees another uid writes, so it follows no link (invariant 49), and a folder BELOW
+        # such a mount is entered before it is opened. The gateway owns /vol/traces and could leave a link where
+        # a folder goes; one is removed, and if one is back when the mode is set, the folder entered is not the
+        # one named and this stops. The two doors' folders have an owner of their own, so they are left alone here.
+        own 20010:10001 /vol/traces gateway-openai gateway-bedrock; chmod 0775 /vol/traces
+        own 20013:10001 /vol/cloud; chmod 0775 /vol/cloud
         # The OpenAI door (tokenfuse-gateway-openai, profile openai-door, opt-in)
         # keeps its traces and its retained-reservation journal in a directory of
         # its own: two gateway processes in one TOKENFUSE_DATA_DIR would be two
@@ -127,26 +202,26 @@ services:
         done
         if [ -L /vol/traces/gateway-openai ]; then rm -f /vol/traces/gateway-openai; fi
         mkdir -p /vol/traces/gateway-openai
-        chown -R -h 20011:10001 /vol/traces/gateway-openai
+        own 20011:10001 /vol/traces/gateway-openai
         ( cd /vol/traces/gateway-openai && pwd -P | grep -x '.*/traces/gateway-openai' >/dev/null && chmod 0775 . ) || { echo "/vol/traces/gateway-openai is not the folder made there; nothing was opened" >&2; exit 1; }
         # The same door forwarding to Amazon Bedrock (BEDROCK_DOOR=1, CLAUDE.md invariant 90)
         # writes here instead, so Bedrock calls are never in the OpenAI trace and the FinOps
         # console reads them as Bedrock spend.
         if [ -L /vol/traces/gateway-bedrock ]; then rm -f /vol/traces/gateway-bedrock; fi
         mkdir -p /vol/traces/gateway-bedrock
-        chown -R -h 20011:10001 /vol/traces/gateway-bedrock
+        own 20011:10001 /vol/traces/gateway-bedrock
         ( cd /vol/traces/gateway-bedrock && pwd -P | grep -x '.*/traces/gateway-bedrock' >/dev/null && chmod 0775 . ) || { echo "/vol/traces/gateway-bedrock is not the folder made there; nothing was opened" >&2; exit 1; }
         # The notifier runs 65532:10001 like the Go planes, and writes exactly
         # one file here. Same trap as the others: a fresh named volume is
         # root:root 0755, and without this line the process starts, reads the
         # log, decides correctly and then cannot save what it decided, so
         # every restart re-sends what it already sent.
-        chown -R -h 65532:10001 /vol/heraldyx; chmod 0775 /vol/heraldyx
+        own 65532:10001 /vol/heraldyx; chmod 0775 /vol/heraldyx
         # The record plane runs 10001:10001 and is the only writer here.
         # Same trap as the others: a fresh named volume is root:root 0755,
         # so without this the seal starts, reads the bus, and cannot write
         # what it read.
-        chown -R -h 10001:10001 /vol/records; chmod 0775 /vol/records
+        own 10001:10001 /vol/records; chmod 0775 /vol/records
         # scopyx (profile egress) runs 65532:65532 and keeps its own journal
         # here. Until 2026-09-13 neither this volume nor `records` above was
         # mounted into this container, so the two chowns landed on this
@@ -154,12 +229,12 @@ services:
         # (scopyx) or sealed nothing with a running container (record-seal)
         # on every fresh box. `bus-has-a-writer.sh` now requires every
         # volume a non-root service writes to be mounted AND owned here.
-        chown -R -h 65532:65532 /vol/scopyx; chmod 0775 /vol/scopyx
+        own 65532:65532 /vol/scopyx; chmod 0775 /vol/scopyx
         # typryx (profile typed) runs 65532:65532 and keeps its own journal and
         # ledger here, the same reasoning as scopyx above: a fresh named volume
         # is root:root 0755, so without this chown the plane crash-loops on
         # "permission denied" the moment it is started.
-        chown -R -h 20005:10001 /vol/typryx; chmod 0775 /vol/typryx
+        own 20005:10001 /vol/typryx; chmod 0775 /vol/typryx
         # vouchryx (profile delegation) runs 65532:10001, the same pair every
         # other Go plane's bus writer uses, and keeps its own revocation store
         # here (VOUCHRYX_REVOCATIONS_PATH), deliberately not the shared events
@@ -168,11 +243,11 @@ services:
         # Same trap as every other named volume in this loop: root:root 0755
         # by default, and without this chown the plane refuses to start rather
         # than run with a revocation list nobody can prove survived a restart.
-        chown -R -h 20002:10001 /vol/vouchryx; chmod 0775 /vol/vouchryx
+        own 20002:10001 /vol/vouchryx; chmod 0775 /vol/vouchryx
         # The peer site's signed revocation list (profile peer-sync, invariant 94): the keyless carrier
         # writes it, vouchryx reads it, so the process that holds the signing key needs no route out.
         # Its own volume, written by one uid (20003) and read only in vouchryx.
-        chown -R -h 20003:10001 /vol/peerrev; chmod 0755 /vol/peerrev
+        own 20003:10001 /vol/peerrev; chmod 0755 /vol/peerrev
         # focus-export runs 10001:10001 and writes the FOCUS CSVs here; found by
         # the gate the day it was written, same trap. One folder per gateway door
         # (CLAUDE.md invariant 80): the FinOps console reads each as its own
@@ -183,10 +258,31 @@ services:
         if [ -L /vol/focus/gateway-openai ]; then rm -f /vol/focus/gateway-openai; fi
         if [ -L /vol/focus/gateway-bedrock ]; then rm -f /vol/focus/gateway-bedrock; fi
         mkdir -p /vol/focus/gateway /vol/focus/gateway-openai /vol/focus/gateway-bedrock
-        chown -R -h 10001:10001 /vol/focus; chmod 0775 /vol/focus
+        own 10001:10001 /vol/focus; chmod 0775 /vol/focus
         ( cd /vol/focus/gateway && pwd -P | grep -x '.*/focus/gateway' >/dev/null && chmod 0755 . ) || { echo "/vol/focus/gateway is not the folder made there; nothing was opened" >&2; exit 1; }
         ( cd /vol/focus/gateway-openai && pwd -P | grep -x '.*/focus/gateway-openai' >/dev/null && chmod 0755 . ) || { echo "/vol/focus/gateway-openai is not the folder made there; nothing was opened" >&2; exit 1; }
         ( cd /vol/focus/gateway-bedrock && pwd -P | grep -x '.*/focus/gateway-bedrock' >/dev/null && chmod 0755 . ) || { echo "/vol/focus/gateway-bedrock is not the folder made there; nothing was opened" >&2; exit 1; }
+        # wardryx's policy archive is a directory in the bus (WARDRYX_POLICY_ARCHIVE),
+        # made here so that wardryx, which cannot create in the bus, owns it.
+        mkdir -p /vol/events/wardryx-policy-archive
+        # The console's proofs replay decisions against this archive (CLAUDE.md invariant 56), so the
+        # console, which runs in the bus group, has to be able to READ it. From v2.5.1 wardryx writes
+        # a new version 0640, its directory 0750, and gives a file the group wardryx runs in (10001
+        # here); a version an earlier wardryx wrote is 0600 and stays so, and the console would read
+        # it as "not archived". Made readable to the group on every up and to nobody else, with no
+        # group write bit: the console reads it and cannot change it.
+        # The folder is root's and closed to its group from before the first look at it, on every up: wardryx is in that
+        # group and could have set the mode as the owner. Then nobody else can add, rename or swap a name in it, not
+        # even through a folder it opened before; chmod follows a link, and a hard link would give another plane's
+        # stream to wardryx. The archive is flat, and it is in the bus, so a second name for a file goes, the file
+        # keeps its own name, and the streams get their owners below, after this.
+        # The line after gives wardryx the files and the folder last, also after a run killed in between.
+        chown 0:10001 /vol/events/wardryx-policy-archive
+        chmod 0750 /vol/events/wardryx-policy-archive
+        find /vol/events/wardryx-policy-archive -maxdepth 1 ! -type d -links +1 -exec rm -f {} ";"
+        find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} + || true
+        if [ -n "$$(find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -print -quit)" ]; then echo "a version in /vol/events/wardryx-policy-archive could not be made readable to the console, so nothing was started" >&2; exit 1; fi
+        own 20001:10001 /vol/events/wardryx-policy-archive; chmod 0750 /vol/events/wardryx-policy-archive
         # idryx is told to load the gateway's log at startup and exits if the
         # file is absent, which on a box that has served no traffic yet it
         # always is. An empty file is a valid empty log, and pre-creating it is
@@ -256,29 +352,28 @@ services:
         # at that uid mounts the bus read-write, so the mount keeps them out of it.
         [ -e /vol/events/console.ndjson ] || : > /vol/events/console.ndjson
         chown 10001:10001 /vol/events/console.ndjson; chmod 0640 /vol/events/console.ndjson
+        # The identity plane's findings (CLAUDE.md invariant 103): written by idryx-detect once a day,
+        # under a uid nothing else runs as. The journal is opened by one process at a time.
+        [ -e /vol/events/idryx.ndjson ] || : > /vol/events/idryx.ndjson
+        chown 20004:10001 /vol/events/idryx.ndjson; chmod 0640 /vol/events/idryx.ndjson
+        # The identity plane's risk levels. NOTHING writes this file yet: it is made here for the uid
+        # `idryx serve` runs as, so the release that starts writing it finds it on every box. An empty
+        # file raises nothing in a reader. Its own file and its own uid, because one journal has one writer.
+        [ -e /vol/events/idryx-risk.ndjson ] || : > /vol/events/idryx-risk.ndjson
+        chown 65532:10001 /vol/events/idryx-risk.ndjson; chmod 0640 /vol/events/idryx-risk.ndjson
         # Keyryx custody's own stream (CLAUDE.md invariant 86): key_rotated and key_revoked, written
         # when a person runs `keyryx admin rotate|revoke` on the box. keyryx 0.2.0 refuses to start
         # without it and writes only a file it owns, so it is made here for custody's uid.
         [ -e /vol/events/keyryx-custody.ndjson ] || : > /vol/events/keyryx-custody.ndjson
         chown 20101:10001 /vol/events/keyryx-custody.ndjson; chmod 0640 /vol/events/keyryx-custody.ndjson
-        # wardryx's policy archive is a directory in the bus (WARDRYX_POLICY_ARCHIVE),
-        # made here so that wardryx, which cannot create in the bus, owns it.
-        mkdir -p /vol/events/wardryx-policy-archive; chown -R -h 20001:10001 /vol/events/wardryx-policy-archive; chmod 0750 /vol/events/wardryx-policy-archive
-        # The console's proofs replay decisions against this archive (CLAUDE.md invariant 56), so the
-        # console, which runs in the bus group, has to be able to READ it. From v2.5.1 wardryx writes
-        # a new version 0640, its directory 0750, and gives a file the group wardryx runs in (10001
-        # here); a version an earlier wardryx wrote is 0600 and stays so, and the console would read
-        # it as "not archived". Made readable to the group on every up and to nobody else, with no
-        # group write bit: the console reads it and cannot change it.
-        find /vol/events/wardryx-policy-archive -type f -exec chmod 0640 {} +
         # Keyryx's two state directories, each owned by the one process that uses it.
-        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx
-        chown -R -h 20100 /vol/keyryxw; chmod 0700 /vol/keyryxw
+        own 20101 /vol/keyryx; chmod 0700 /vol/keyryx
+        own 20100 /vol/keyryxw; chmod 0700 /vol/keyryxw
         # The witness's attestations (CLAUDE.md invariant 62), on a volume of their own, the shape
         # of keyryxalerts below: the record seal mounts this one read only, so nothing of the
         # witness's own state, its key included, is ever in the seal's reach. keyryx 0.1.2 and
         # later write them 0640 in 0750 directories, and the group here is the seal's.
-        chown -R -h 20100:10001 /vol/keyryxattest; chmod 0750 /vol/keyryxattest
+        own 20100:10001 /vol/keyryxattest; chmod 0750 /vol/keyryxattest
         # The witness's findings (CLAUDE.md invariant 54). Not on the bus: the
         # witness reads the bus and never writes it, so a compromised witness
         # cannot add a line to the record it checks. Its one stream lives on a
@@ -295,7 +390,7 @@ services:
         chown 0:10001 /vol/keyryxalerts; chmod 0750 /vol/keyryxalerts
         if [ -L /vol/keyryxalerts/keyryx.ndjson ] || { [ -e /vol/keyryxalerts/keyryx.ndjson ] && [ ! -f /vol/keyryxalerts/keyryx.ndjson ]; }; then rm -rf /vol/keyryxalerts/keyryx.ndjson; fi
         [ -e /vol/keyryxalerts/keyryx.ndjson ] || : > /vol/keyryxalerts/keyryx.ndjson
-        chown -R -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson; chmod 0640 /vol/keyryxalerts/keyryx.ndjson
+        chown -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson; chmod 0640 /vol/keyryxalerts/keyryx.ndjson
         # One checkpoint file per producer stream (agent-passport SPEC 6.5.1), each
         # written by its producer alone. Empty until a producer signs one.
         chown 0:10001 /vol/checkpoints; chmod 0750 /vol/checkpoints
@@ -329,13 +424,13 @@ services:
         # this.
         [ -e /vol/events/agent-conform.ndjson ] || : > /vol/events/agent-conform.ndjson
         chown 10002:10001 /vol/events/agent-conform.ndjson; chmod 0640 /vol/events/agent-conform.ndjson
-        chown -R -h 10002:10002 /vol/conform; chmod 0775 /vol/conform
+        own 10002:10002 /vol/conform; chmod 0775 /vol/conform
         # The console's own state (its operator record, enrolled passkeys, console.sqlite). It took its
         # owner from the console image on first use, 10001 with group 999 on the directory; it is re-owned
         # on every up like every volume a non-root service writes (invariant 49), to the user compose.yaml
         # pins for the console. On a live box (2026-11-12) everything in it was 10001:10001 already, but
         # the directory's group. The mode stays the image's.
-        chown -R -h 10001:10001 /vol/consolestate
+        own 10001:10001 /vol/consolestate
         echo "volumes ready"
     volumes:
       - events:/vol/events
@@ -615,7 +710,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 256
     mem_limit: 1g
-    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.3@sha256:e72ef066c167f5419fffc56ed370cdbfadcf5198bd6a291d98e19eea5c9442c8}
+    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.5.0@sha256:a2a0b486b7a078bbba7805796a1c930f59f6c782881d5cffcf0346aaf0366f27}
     networks:
       - core
     user: "65532:10001"
@@ -850,6 +945,8 @@ services:
       SCOPYX_EXTERNAL_ENDPOINT: ${SCOPYX_EXTERNAL_ENDPOINT:-}
       SCOPYX_EXTERNAL_KEY: ${SCOPYX_EXTERNAL_KEY:-}
       SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}
+      # A longer page is cut here and marked as cut; the broker takes answers of 2 MiB (CLAUDE.md invariant 106).
+      SCOPYX_MAX_BYTES: "1048576"
       # The broker forwards a call with nothing of the caller's, so the key
       # arrives at params._meta["scopyx/key"] (written by the agent as
       # `{{secret:scopyx_key_<agent>}}`, filled in from the broker's vault on the
@@ -907,6 +1004,8 @@ services:
       SCOPYX_EVENTS: /var/lib/scopyx/events.ndjson
       SCOPYX_BACKEND: chromium
       SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}
+      # A longer page is cut here and marked as cut; the broker takes answers of 2 MiB (CLAUDE.md invariant 106).
+      SCOPYX_MAX_BYTES: "1048576"
       # As on scopyx above: the broker hands the key over in params._meta.
       SCOPYX_ACCEPT_KEY_IN_META: "1"
       # NOT set here, and the omission is the decision.
@@ -1087,9 +1186,10 @@ services:
   tokenfuse-mcp-broker:
     <<: [*restart, *baseline]
     pids_limit: 1024
-    mem_limit: 512m
+    # Eight calls of the sizes below can take 904 MiB (CLAUDE.md invariant 106).
+    mem_limit: 1g
     profiles: ["typed", "egress", "egress-browser"]
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.39.0@sha256:94888c2e03d913cfbf61f1f8b2b56ce7604128d6bf9e313f28fa6596ca5dd020}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20012:10001"
@@ -1110,11 +1210,19 @@ services:
     environment:
       TOKENFUSE_MCP_ADDR: 0.0.0.0:4200
       # A request names its upstream with `X-Fuse-Mcp-Upstream`. One that names
-      # none goes to the first name in alphabetical order, `scopyx`, whether or
-      # not this box runs it: name one. `scopyx` is whichever of scopyx and scopyx-browser
+      # none goes to TOKENFUSE_MCP_UPSTREAM, the typed plane: a caller that wants
+      # the web says `scopyx`. The default is typryx's own URL as named below, so
+      # what the broker holds against that server holds either way. `scopyx` is whichever of scopyx and scopyx-browser
       # the box runs (they bind the same name; never both). On a box with only
       # one of the planes, the other upstream is simply never called.
+      TOKENFUSE_MCP_UPSTREAM: http://typryx:4320/mcp
       TOKENFUSE_MCP_UPSTREAMS: typryx=http://typryx:4320/mcp,scopyx=http://scopyx:4300
+      # What fits mem_limit above (CLAUDE.md invariant 106, scripts/broker-fits-its-memory.sh): the calls at once
+      # (read from tokenfuse 1.39.0 on; one more gets -32011 and was not sent), the largest answer and the largest
+      # request. Raise one and raise mem_limit with it.
+      TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: "8"
+      TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES: "2097152"
+      TOKENFUSE_MAX_BODY_BYTES: "1048576"
       # What the output of an upstream carries (tokenfuse v1.21.0, invariant 143):
       # scopyx's answers are the web. Set together with BROKER_TAINT_GATEWAY by
       # install.sh when agent tokens are on, and empty with it when they are off:
@@ -1512,7 +1620,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 512m
-    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.38.0@sha256:7efad5f930f48b9c45943e7e7eb2b3ef565e30515f16d05484c7bc642f0b99c0}
+    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.39.0@sha256:61b0b065b7bbc2c743deb4360294ca6a9b3c61604ebc49c547bd40e743b6139e}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20013:10001"
@@ -1560,7 +1668,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.39.0@sha256:94888c2e03d913cfbf61f1f8b2b56ce7604128d6bf9e313f28fa6596ca5dd020}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20010:10001"
@@ -1808,7 +1916,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.39.0@sha256:94888c2e03d913cfbf61f1f8b2b56ce7604128d6bf9e313f28fa6596ca5dd020}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20011:10001"
@@ -1971,6 +2079,10 @@ services:
     tmpfs:
       - /config:size=1m
       - /data:size=1m
+    # Caddy reads the mounted file once, at start, and Compose does not see a change in it. Raise this number with the
+    # file, and an upgrade makes the container again.
+    labels:
+      agent-stack.guest-door.configuration: "2"
     volumes:
       - ./guest-door/Caddyfile:/etc/guest-door/Caddyfile:ro
     networks:
@@ -2051,7 +2163,7 @@ services:
     # `disk I/O error (6410)`, a warning that goes red nowhere (invariant 24).
     tmpfs:
       - /tmp:size=256m
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
     networks:
       - core
       - agents
@@ -2075,7 +2187,7 @@ services:
       GENARYX_STATE_DIR: /var/lib/stack/genaryx
       # The Keyryx witness's findings, which are not on the bus (invariant 54):
       # a stream the console tails read only beside its events directory. The
-      # console pinned here (genaryx v0.2.0; genaryx-console v1.7.0 and later too) reads it; an older
+      # console pinned here (genaryx v0.3.0; genaryx-console v1.7.0 and later too) reads it; an older
       # console ignores it.
       GENARYX_EVENTS_EXTRA: /var/lib/keyryx-alerts/keyryx.ndjson
       GENARYX_SCAN_TARGET: /srv/ui
@@ -2132,6 +2244,8 @@ services:
       # gateway's recorded calls. Both are the same paths the writers use: the archive is a directory
       # of the events volume the console already mounts, and the traces are the gateway's own data
       # directory, mounted below read only. Unset, the console says the proof is not configured.
+      # The Money panel's "Cost" on a run (genaryx 0.3.0) reads the same directory. The gateway here
+      # has no TOKENFUSE_PRICE_BOOK, so the console is given none.
       WARDRYX_POLICY_ARCHIVE: /var/lib/stack/events/wardryx-policy-archive
       TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway
       GENARYX_WG_IFACE: ${WG_IFACE:-wg-op}
@@ -2359,24 +2473,19 @@ services:
       init-volumes:
         condition: service_completed_successfully
 
-  # ---- routines: the scheduled half, which this deployment did not have ------
+  # ---- routines: the scheduled half ------------------------------------------
   #
-  # Off unless asked for: `docker compose --profile routines up -d`.
-  #
-  # THE GAP THIS CLOSES. stack-up runs five governance routines on a timer and
-  # stack-k8s runs four as CronJobs. This deployment installed NO scheduler of
-  # any kind, so the planes came up and the work that keeps them producing did
-  # not happen. estate-gates recorded that as six divergences from 2026-08-06,
-  # and it is the single-box install, the one most likely to be somebody's first
-  # look at the estate.
+  # The recurring governance work, started by every install: focus-export, the
+  # identity sweep (idryx-detect) and the error budget (verdryx-slo, off with
+  # SLO_SIGNAL=0), beside the record seal and the chain verifier above. The
+  # quality drift check (verdryx-drift) starts on a box that names a baseline.
   #
   # WHY THEY ARE LOOPS AND NOT TIMERS. compose has no cron, which is the same
   # reason `record-seal` above is a service rather than a job. Each of these
-  # sleeps, runs once, prints, and sleeps again; the artifact is the log, which
-  # is what stack-k8s's quality-drift does too.
+  # runs, prints, and sleeps; idryx keeps the interval itself, because its
+  # image has no shell.
   #
-  # THREE OF THE FIVE, AND THE OTHER TWO ARE SAID OUT LOUD RATHER THAN QUIETLY
-  # LEFT OUT:
+  # TWO THAT NO INSTALL STARTS:
   #
   #   qryx-trend     scans a SOURCE TREE. stack-up points it at its own
   #                  checkout of the estate's repositories. There is no source
@@ -2386,15 +2495,13 @@ services:
   #   mockryx-drill  is here, and a person runs it: `docker compose run --rm
   #                  mockryx-drill`, behind the `manual` profile (see the service
   #                  below). It is opt-in in both other deployments too.
-  #
-  # The sixth, trailryx-seal, is the `record` profile above.
   focus-export:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.39.0@sha256:94888c2e03d913cfbf61f1f8b2b56ce7604128d6bf9e313f28fa6596ca5dd020}
     networks:
       - core
     user: "10001:10001"
@@ -2457,54 +2564,33 @@ services:
       init-volumes:
         condition: service_completed_successfully
 
-  # A TEMPLATE A PERSON RUNS, not a loop, and the reason is that a loop is
-  # impossible here rather than unwanted.
+  # THE IDENTITY SWEEP, once a day on every box (CLAUDE.md invariant 103).
   #
-  # Measured 2026-09-01 against the published image, three ways:
+  # `idryx detect --every` (idryx 1.5.0) stays up, runs the detectors at once and then every 24 hours,
+  # and reads both gateway doors' streams anew each time. Until 1.25.0 this was a template a person
+  # started, because the image is distroless (no shell for a `sleep` loop) and `detect` had no interval.
   #
-  #   docker run --entrypoint /bin/sh ghcr.io/taipanbox/idryx:v1.0.0
-  #     stat /bin/sh: no such file or directory
-  #   docker run --entrypoint idryx ...
-  #     exec: "idryx": executable file not found in $PATH
-  #   docker run --entrypoint /usr/local/bin/service ... detect --help
-  #     usage: idryx detect [flags] <log.json>
+  # Findings go to the log in a form a person reads, and to its own stream on the bus, where heraldyx
+  # takes the severe ones to your mail and keeps the rest for the digest. The stream belongs to this
+  # service's uid, and nothing else runs as it: `idryx serve` keeps 65532 and never writes findings.
+  # The bus is mounted read-write for that one file; the modes keep it out of every other one
+  # (invariant 41).
   #
-  # `go-service.Dockerfile` builds on `gcr.io/distroless/static-debian12`, so
-  # there is no shell for a `sleep` loop to run in, and the binary is
-  # `/usr/local/bin/service` whatever the usage line calls itself. This service
-  # was written as a shell loop calling `idryx`, so it could not start on any
-  # image this estate builds or publishes, and nothing noticed because the
-  # `routines` profile is never enabled by install.sh.
-  #
-  # THE THREE WAYS OUT, AND WHY THIS ONE
-  #
-  # Publishing a shell-bearing idryx would put a shell back into a governance
-  # plane to buy a scheduler, which trades a security property for a
-  # convenience. `detect` has no `--interval` or `--watch`, so the loop cannot
-  # move into the binary either: it is a one-shot by design.
-  #
-  # So it becomes what it actually is, and the estate already has the shape:
-  # stack-k8s keeps its `drills` CronJob suspended until a person runs it. The
-  # compose equivalent is a service behind a profile no install ever enables,
-  # started by hand:
-  #
-  #   docker compose run --rm idryx-detect
-  #
-  # `manifest-is-true.sh` checks that install.sh never passes `--profile
-  # manual`, which is this file's answer to the `suspend: true` stack-k8s's own
-  # gate checks. The other two routines in the `routines` profile are unaffected
-  # and still loop: focus-export runs on the tokenfuse image and verdryx-drift
-  # on the console, and both of those have a shell.
+  # What is delivered is remembered in the process, so a container made anew (an upgrade, a reboot)
+  # says each standing finding once more.
   idryx-detect:
-    <<: *baseline
+    <<: [*restart, *baseline]
     pids_limit: 64
     mem_limit: 1g
-    restart: "no"
-    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.4.3@sha256:e72ef066c167f5419fffc56ed370cdbfadcf5198bd6a291d98e19eea5c9442c8}
+    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.5.0@sha256:a2a0b486b7a078bbba7805796a1c930f59f6c782881d5cffcf0346aaf0366f27}
     networks:
       - core
-    user: "65532:10001"
-    profiles: ["manual"]
+    user: "20004:10001"
+    environment:
+      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson
+      # The domain findings name your agents under. install.sh sets IDRYX_TRUST_DOMAIN only when
+      # RECORD_TRUST_DOMAIN has a capital letter, which idryx refuses at start (invariant 103).
+      IDRYX_TRUST_DOMAIN: ${IDRYX_TRUST_DOMAIN:-${RECORD_TRUST_DOMAIN:-local}}
     # The entrypoint by its real path, and the arguments straight to it, which
     # is exactly how stack-k8s's identity-sweep CronJob invokes the same work.
     entrypoint: ["/usr/local/bin/service"]
@@ -2516,8 +2602,10 @@ services:
       - tokenfuse:/var/lib/stack/events/tokenfuse-openai.ndjson
       - --format
       - human
+      - --every
+      - 24h
     volumes:
-      - events:/var/lib/stack/events:ro
+      - events:/var/lib/stack/events
     depends_on:
       init-volumes:
         condition: service_completed_successfully
@@ -2530,8 +2618,8 @@ services:
   # arguments, personal data in tool arguments, and the tool hold) sent to this
   # box's own broker. The image carries its scenarios since mockryx v0.1.1, so the
   # reason this launcher once gave for leaving the drill out no longer holds. It
-  # is the shape idryx-detect has: behind the `manual` profile, which no install
-  # ever passes, so nothing runs it on a schedule.
+  # sits behind the `manual` profile, which no install ever passes, so nothing
+  # runs it on a schedule.
   #
   # The broker's door needs a key, and the drill's key is one of the broker's own:
   # `drills-broker` in TOKENFUSE_MCP_KEYS and on the broker's static list, the
@@ -2569,23 +2657,25 @@ services:
       - ./drills/broker.key:/run/drills/broker.key:ro
       - ./drill-scenarios/mcp-ungranted-tool-held.yaml:/scenarios/mcp/mcp-ungranted-tool-held.yaml:ro
 
+  # THE QUALITY DRIFT CHECK, on a box that has a baseline (CLAUDE.md invariant 104). install.sh starts it
+  # when ROUTINE_VERDRYX_BASELINE names one and removes it when the name is taken away: with no baseline
+  # it could only say that it skipped.
   verdryx-drift:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
     networks:
       - core
     user: "10001:10001"
     profiles: ["routines"]
     environment:
       ROUTINE_INTERVAL: ${ROUTINE_INTERVAL:-3600}
-      # Empty means "skip", which is the honest default: a drift check needs a
-      # baseline somebody chose, and inventing one would compare against a
-      # number nobody stands behind. stack-up's routine skips for the same
-      # reason and says so.
+      # A drift check needs a baseline somebody chose; inventing one would
+      # compare against a number nobody stands behind. stack-up's routine skips
+      # without one for the same reason and says so.
       ROUTINE_VERDRYX_BASELINE: ${ROUTINE_VERDRYX_BASELINE:-}
     # The console image's ENTRYPOINT is the console server, and `command` alone
     # hands it /bin/sh as an argument, which it refuses (measured 2026-11-07).
@@ -2625,7 +2715,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 1g
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
     user: "20020:10001"
     profiles: ["slo-signal"]
     environment:
@@ -2665,8 +2755,7 @@ services:
   #
   #   docker compose --profile finops up -d costcrew
   #
-  # That is the same way `routines`, `manual` and the second half of `record`
-  # and `egress` are started here, and it is the right one for this add-on:
+  # That is the same way `manual` and `egress` are started here, and it is the right one for this add-on:
   # install.sh brings up on its own only the planes its own end-of-run checks
   # verify (typed, delegation), and a flag here would be a change to a script
   # that runs as root on somebody else's box for a console that has nothing
@@ -2727,7 +2816,7 @@ services:
     profiles: ["finops"]
     <<: *baseline
     pids_limit: 32
-    mem_limit: 64m
+    mem_limit: 512m # the same work as init-volumes, measured there
     # chown and chmod over paths other uids own, for the few seconds it lives.
     cap_add:
       - CHOWN
@@ -2741,8 +2830,65 @@ services:
       - sh
       - -euc
       - |
+        # The same two functions as init-volumes, letter for letter (volumes-are-reowned.sh compares them): the
+        # add-on's one-shot has the bus mounted beside the console's own volume.
+        own_walk() { # PATH [NAMES]: PATH is where the folder we stand in has to be
+          local here names e n
+          here="$$1"; names="$${2:-}"
+          [ "$$PWD" = "$$here" ] || own_lost "$$here"
+          own_names
+          for e in * .[!.]* ..?*; do
+            for n in $$names; do [ "$$n" != "$$e" ] || continue 2; done
+            if [ -d "./$$e" ] && [ ! -L "./$$e" ]; then
+              if cd -P "./$$e" 2>/dev/null; then
+                own_walk "$$here/$$e"
+                cd -P .. && [ "$$PWD" = "$$here" ] || own_lost "$$here"
+              else again=3; fi
+            fi
+          done
+        }
+        own_names() { # the names in this folder that are no folders, then the folder
+          local e open twice
+          open="$$(find . -maxdepth 0 -perm -0020 -exec echo g ";")$$(find . -maxdepth 0 -perm -0002 -exec echo o ";")"
+          twice=""; set --
+          if chown -h 0 . && chmod go-w .; then
+            if twice="$$(find . -maxdepth 1 ! -type d -links +1 -print -quit)" && [ -z "$$twice" ]; then
+              for e in * .[!.]* ..?*; do
+                if [ -d "./$$e" ] && [ ! -L "./$$e" ]; then continue; fi
+                if [ -e "./$$e" ] || [ -L "./$$e" ]; then set -- "$$@" "./$$e"; fi
+                if [ "$$#" -ge 100 ]; then chown -h "$$o" "$$@" || again=3; own_write 100; set --; fi
+              done
+              [ "$$#" = 0 ] || chown -h "$$o" "$$@" || again=3
+            else again=3; fi
+          else again=3; fi
+          chown -h "$$o" . || again=3; own_write 1
+          case "$$open" in "") ;; g) chmod g+w . ;; o) chmod o+w . ;; *) chmod go+w . ;; esac || again=3
+          if [ -n "$$twice" ]; then echo "$$PWD/$${twice#./} is a second name for a file, which can be another service's, so it was not given away and nothing was started. Remove that name from its volume and run this again" >&2; exit 1; fi
+        }
+        # A name given away is a changed file record, and the kernel cannot let go of one before it is on the disk: it is
+        # counted against mem_limit. So they are written out in parts, and that memory does not grow with the volume.
+        own_write() { given=$$((given + $$1)); if [ "$$given" -ge 5000 ]; then given=0; sync -f . 2>/dev/null || sync; fi; }
+        own_lost() { echo "$$1 is not the folder that was there a moment ago (it leads to $$PWD), so nothing in it was given away. Run this again; if it says the same, look at who writes in that volume" >&2; exit 1; }
+        own() {
+          o="$$1"; d="$$2"; shift 2; names="$$*"; set --
+          for n in $$names; do set -- "$$@" -path "$$d/$$n" -prune -o; done
+          case "$$o" in
+            *:*) set -- "$$@" "(" ! -user "$${o%%:*}" -o ! -group "$${o#*:}" ")" -print -quit ;;
+            *) set -- "$$@" ! -user "$$o" -print -quit ;;
+          esac
+          walks=0; rc=0
+          while ! other="$$(find "$$d" "$$@")" || [ -n "$$other" ]; do
+            if [ "$$walks" = 3 ]; then
+              if [ "$$rc" != 0 ] || [ -z "$$other" ]; then echo "$${other:-$$d} could not be given to $$o in three walks, so nothing was started" >&2; exit 1; fi
+              echo "$$other was made by another user behind each of three walks, so a service with the old user is still writing there. Run this again when it has been replaced" >&2; return 0
+            fi
+            walks=$$((walks + 1)); rc=0
+            ( again=0; given=0; at="$$(cd -P "$${d%/*}" && pwd -P)/$${d##*/}"; cd -P "$$d" || exit 1; own_walk "$$at" "$$names"; exit "$$again" ) || rc=$$?
+            [ "$$rc" = 0 ] || [ "$$rc" = 3 ] || exit "$$rc"
+          done
+        }
         mkdir -p /vol/costcrew
-        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew
+        own 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew
         [ -e /vol/events/costcrew.ndjson ] || : > /vol/events/costcrew.ndjson
         chown 10003:10001 /vol/events/costcrew.ndjson; chmod 0640 /vol/events/costcrew.ndjson
         echo "costcrew volumes ready"
@@ -2759,7 +2905,7 @@ services:
     pids_limit: 256
     mem_limit: 1g
     profiles: ["finops"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}
     networks:
       - agents
       - core
@@ -2858,7 +3004,7 @@ services:
     pids_limit: 128
     mem_limit: 512m
     profiles: ["crew"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}
     entrypoint: ["/usr/local/bin/costcrew-run"]
     command:
       # -due first: only cadence-due work, and exit 2 with nothing touched while the console's

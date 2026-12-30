@@ -110,3 +110,10 @@ Feature: the fire drills reach this box's MCP broker with a key of its own
     When the line add_env_default wrote bare comes back in quotes
     Then drills-reach-the-broker.sh fails, because the key read with a quote in front of it is refused 401
     # -> gates-have-teeth.sh "drills-broker: a bare .env line comes back quoted"
+
+  Scenario: a call that names no server reaches the one this box chose
+    Given a drill, which sends the broker no server name
+    When it calls a tool through the broker
+    Then the call goes to the typed plane, as if it had named it
+    # -> gates-have-teeth.sh "drills-broker: a call that names no server has nowhere to go"
+    # -> gates-have-teeth.sh "drills-broker: the default server is the web"

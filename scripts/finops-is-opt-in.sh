@@ -382,8 +382,8 @@ for n in sorted(subjects):
             note(f"{init_name[0]} never mounts {data_vol}, so a fresh named volume (root:root 0755) is one the console cannot write")
         else:
             d = re.escape(imounts[data_vol].rstrip("/"))
-            # 1.4.0 (invariant 49): the data volume is re-owned by a recursive chown (`chown -R`), which this accepts.
-            chown = re.search(r"chown\s+(?:-R\s+)?(?:-h\s+)?([0-9]+):([0-9]+)\s+" + d + r"(?=[\s&;]|$)", itext)
+            # 1.4.0 (invariant 49): the data volume is re-owned with everything in it (`own`), which this accepts.
+            chown = re.search(r"(?:ch)?own\s+(?:-R\s+)?(?:-h\s+)?([0-9]+):([0-9]+)\s+" + d + r"(?=[\s&;]|$)", itext)
             if not chown:
                 note(f"{init_name[0]} does not chown {imounts[data_vol]}, the console's data volume")
             elif uid is not None and (chown.group(1), chown.group(2)) != (uid, gid):
@@ -428,7 +428,8 @@ for _i, _l in enumerate(install.split("\n"), 1):
 # The third line is the static allow-list: a door admits a key only by name (invariant 47),
 # and the list holds a name only on a box that holds the key, so a box with no ceiling names nothing.
 # The fourth is the row that says who signs the add-on's image (invariant 44): it starts nothing.
-EXEMPT_CALLS = {"costcrew costcrew release.yml", "costcrew_ceiling_resolve", "costcrew_ceiling_apply", 'named="felyx broker costcrew"'}
+# The fifth is its key's row in the table of what a rotation changes (invariant 100), which starts nothing either.
+EXEMPT_CALLS = {"GATEWAY_COSTCREW_KEY|minted|GATEWAY_COSTCREW_KEY GATEWAY_CLIENT_KEYS|", "costcrew costcrew release.yml", "costcrew_ceiling_resolve", "costcrew_ceiling_apply", 'named="felyx broker costcrew"'}
 for no, l in code_lines:
     if no in table_lines or no in exempt_lines or l.strip() in EXEMPT_CALLS:
         continue

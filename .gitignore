@@ -6,6 +6,9 @@
 .keys-history
 .keys-history.kept
 .keys-lock
+.secrets-history*
+keyryx.retired-*/
+secrets.retired-*/
 .local-images
 policy.yaml
 environments/

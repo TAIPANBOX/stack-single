@@ -96,7 +96,7 @@ svc_of() {
     finops) echo "costcrew-init costcrew" ;;
     record) echo record-seal ;;
     routines) echo verdryx-drift ;;
-    manual) echo "idryx-detect mockryx-drill" ;;
+    manual) echo "mockryx-drill" ;;
     slo-signal) echo verdryx-slo ;;
     *) echo "" ;;
   esac
@@ -170,6 +170,7 @@ expect_removed() { # PROFILE SERVICE: removed under that profile
 expect_removed typed typryx
 expect_removed typed-risk-signal typryx-wardryx-proxy
 expect_removed openai-door tokenfuse-gateway-openai
+expect_removed routines verdryx-drift
 
 # B. operator-started profiles are never removed; a running one is re-upped at this run's pins.
 for s in costcrew costcrew-init scopyx; do
@@ -180,7 +181,7 @@ grep -q -E -- '--profile finops up -d( .*)? costcrew( |$)' <<<"$up_a" \
   || fail "B. the running costcrew of profile finops is not re-upped at this run's pins, so an upgrade would leave its old image running"
 grep -q -E -- '--profile egress up -d( .*)? scopyx( |$)' <<<"$up_a" \
   || fail "B. the running scopyx of profile egress is not re-upped at this run's pins, so an upgrade would leave its old image running"
-for s in verdryx-drift idryx-detect mockryx-drill; do
+for s in mockryx-drill; do
   grep -q -E -- " $s( |\$)" <<<"$removed_a $up_a" \
     && fail "B. $s is an operator-started service that is not running, and the installer removed or started it"
 done

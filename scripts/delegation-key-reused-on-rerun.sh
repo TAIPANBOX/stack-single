@@ -66,6 +66,8 @@ sed -n "${start},$((end - 1))p" install.sh >"$work/slice.sh"
 sed -n '/^# gateway-probe: begin$/,/^# gateway-probe: end$/p' install.sh >"$work/probe.sh"
 # And what reads .env as text before the slice sources it (CLAUDE.md invariant 101).
 sed -n '/^# env-judge: begin$/,/^# env-judge: end$/p' install.sh >>"$work/probe.sh"
+# What makes custody's roots stands above the commands, beside the `secrets` command that makes new ones (invariant 100).
+sed -n '/^keyryx_root_key() {/,/^}$/p; /^# record-signer: begin$/,/^# record-signer: end$/p; /^# keyryx-prepare: begin$/,/^# keyryx-prepare: end$/p' install.sh >>"$work/probe.sh"
 if ! grep -q '^gateway_probe_resolve()' "$work/probe.sh"; then
   echo "FAIL: install.sh has no '# gateway-probe: begin' .. 'end' block defining"
   echo "      gateway_probe_resolve, so the slice cannot be run as the real script runs it"

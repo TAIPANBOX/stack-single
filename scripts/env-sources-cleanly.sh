@@ -73,7 +73,7 @@ for n, l in code:
     if re.search(r"\beval\b.*\.env\b|\bset -a\b", l):
         say(f"install.sh:{n} evals .env or exports whatever is set")
 loads = [n for n, l in code if re.match(r"(?:\( )?env_load ", l)]
-unguarded = [n for n in loads if not re.match(r"\s*(?:\( )?env_load \S+(?:\s*\\\n)?\s*\|\| (?:die|cannot_measure) ", "\n".join(lines[n - 1:n + 1]))]
+unguarded = [n for n in loads if not re.match(r"\s*(?:\( )?env_load \S+(?:\s*\\\n)?\s*\|\| (?:die|cannot_measure|secrets_stop) ", "\n".join(lines[n - 1:n + 1]))]
 if len(loads) < 4:
     say(f"install.sh reads .env with env_load in {len(loads)} place(s), not in the preflight, status, the install and the delegation step")
 for n in unguarded:

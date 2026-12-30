@@ -63,6 +63,8 @@ change here is a change to something with root on somebody else's box.
 ./scripts/typed-data-mode.sh
 ./scripts/typed-risk-signal.sh
 ./scripts/tool-hold-is-seeded.sh
+./scripts/a-held-call-passes-once.sh
+./scripts/broker-fits-its-memory.sh
 ./scripts/policy-is-read-before-the-swap.sh
 ./scripts/finops-is-opt-in.sh
 ./scripts/closure-off-by-default.sh
@@ -121,6 +123,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/env-is-not-regenerated-over-a-stack.sh
 ./scripts/console-revoke-is-wired.sh
 ./scripts/bus-writers-are-probed.sh
+./scripts/routines-run-by-default.sh
 ./scripts/every-service-has-a-memory-limit.sh
 ./scripts/piped-tree-is-verified.sh
 ./scripts/downloads-are-retried.sh # invariants 44 and 84
@@ -132,6 +135,8 @@ change here is a change to something with root on somebody else's box.
 ./scripts/keys-and-units-are-bounded.sh
 ./scripts/peer-revocations-are-carried.sh
 ./scripts/keys-verb-is-safe.sh
+./scripts/every-minted-secret-has-a-rotation-class.sh
+./scripts/secrets-verb-is-safe.sh
 ./scripts/invariants-are-indexed.sh
 ./scripts/teeth-shards-cover-every-case.sh
 ./scripts/gates-have-teeth.sh   # invariant 8; needs a clean tree; TEETH_ONLY=REGEX runs the matching cases
@@ -193,8 +198,9 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 31 A secret is minted from a bounded read, so minting one ends on its own whatever SIGPIPE is set to.
 - 45 The installer's own migrations are exact, and the mail TLS mode is refused before anything installs.
 - 46 No credential reaches a process's argument list in what the installer runs.
-- 49 Every read-write volume of a non-root service is re-owned to its uid, recursively, on every up.
+- 49 Every read-write volume of a non-root service belongs to its uid, every file in it, after every up; root walks one only when something in it has another owner, and by folder, never by path.
 - 50 Every compose profile is installer-managed or operator-started, and the installer treats each kind by its own rule.
+- 104 The quality drift check runs on a box that names a baseline, and on no other.
 - 68 A tree below the box's rollback index is refused before anything changes, the floor moves only after a run with no failed check, and this is a guard against mistakes.
 - 76 The installer downloads the stack-k8s tree only when it builds from source, and outside that branch it unpacks and runs nothing it fetched without a check of a hash or a signature.
 - 81 A run that finds no `.env` never writes a fresh one over a stack whose volumes are already on the box, unless the operator says so.
@@ -256,6 +262,9 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 78 A person deciding a held tool call sees its arguments, sealed by wardryx to a key only the console holds: the preview key is made once by the pinned console, mode 0400 for the console's uid, never printed, and wardryx holds only its public half.
 - 79 The installer's ask through the MCP broker reads a call held for a person as held: it asks the same call again, at most four times in all, five seconds apart, and reads every other answer on the first try.
 - 89 Typed answers from Jev come with the hold: a tool call Jev did not answer waits for a person.
+- 102 On a new box the tool hold's floor asks for the argument preview, so a held call with arguments is granted only by a person who opened them; a policy file that is already there is never changed for it, and is told what to add.
+- 105 A held tool call is approved by a person who saw its arguments and then passes once, and CI walks that path on the box it installs.
+- 106 The MCP broker's calls at once, times the most one of them can hold, fit its memory limit.
 - 95 The wardryx a run starts reads `policy.yaml` before any container is replaced, and a file it refuses stops the run with wardryx's own words.
 
 ### Keyryx, the record and the seal
@@ -269,6 +278,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 63 The record seal pins the one ES384 kid of custody's trailryx-root key set, taken once at install, and refuses to pin a set that does not hold exactly one.
 - 86 Keyryx custody announces every key change on a stream of its own on the bus, and nothing in this launcher hands it a network admin key.
 - 99 A key custody holds is changed with one command, which moves this box's pins, asks every verifier and ends only under the witness's signed head; stopped anywhere, it is finished by `keys resume`.
+- 100 Every secret the installer makes has a rotation class; a rotation changes both ends at once and ends only when each plane refuses the old value; custody can start again from new roots with the old ones moved aside.
 
 ### The events bus and its writers
 
@@ -277,6 +287,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 21 The on-box chain verifier reads every stream and writes exactly one file.
 - 23 Every stream file on the bus is one heraldyx and idryx accept for its writer's source.
 - 41 No plane can write another plane's stream, and nobody but the setup script can create a file on the bus.
+- 103 The identity sweep runs once a day on every box, and its findings go to a stream of its own on the bus.
 - 52 The bus directory is traversable by others and writable by nobody but the setup script, so the FinOps console reaches its own stream.
 - 83 Every install asks the running box, producer by producer, that it can write its own stream and nothing else on the bus.
 

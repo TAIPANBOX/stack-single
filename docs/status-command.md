@@ -61,7 +61,7 @@ Both of Docker's image stores give the same verdict for the same bytes.
 - **A one-shot** (`init-volumes`, `costcrew-init`) is expected to have ended 0. Ending
   otherwise fails.
 - **A service whose profile is off** is skipped and named. A stopped service of a profile
-  you start yourself (`egress`, `egress-browser`, `finops`, `routines`, `manual`, `crew`) is
+  you start yourself (`egress`, `egress-browser`, `finops`, `manual`, `crew`) is
   skipped too. A service the stack keeps running that has stopped or keeps restarting
   fails, and the line gives its state.
 - **A container compose does not know** fails: one with this project's label and no

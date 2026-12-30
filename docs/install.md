@@ -38,9 +38,10 @@ there, is named in a line and is not copied. Up to 1.24.0 it was copied.
 Every profile in `compose.yaml` is one of two kinds, and the installer treats each by its own rule. The
 two lists are one table in `install.sh` (`PROFILES_INSTALLED` and `PROFILES_OPERATOR`).
 
-- **Installer-managed** (`record`, `typed`, `typed-risk-signal`, `delegation`, `openai-door`, `slo-signal`): this installer
+- **Installer-managed** (`record`, `typed`, `typed-risk-signal`, `delegation`, `openai-door`, `slo-signal`, `peer-sync`,
+  `routines`): this installer
   starts them from its own flags. A run that turns one off stops and removes its containers, by name.
-- **Operator-started** (`egress`, `egress-browser`, `finops`, `routines`, `manual`): you start them with
+- **Operator-started** (`egress`, `egress-browser`, `finops`, `manual`, `crew`): you start them with
   `docker compose --profile P up -d`, and the installer never removes them. A running container of one is
   started again at this run's pinned image, so an upgrade leaves no old image behind. A stopped one stays
   stopped. The closing report lists each one it kept, with its image.

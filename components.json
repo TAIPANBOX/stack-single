@@ -12,12 +12,12 @@
     "fact, made where it does.",
     "",
     "IT RUNS ITS ROUTINES AS LOOPS, NOT TIMERS. `schedules_routines` names the",
-    "ones every install starts: focus-export (both gateway doors, invariant 80),",
-    "verdryx-slo and the record seal. manifest-is-true.sh refuses a routine in",
-    "that map that sits behind a profile install.sh does not start, because",
-    "until 1.13.0 the map named focus-export and verdryx-drift while both sat",
-    "behind the operator's `routines` profile and ran on no box. verdryx-drift",
-    "still does, and is left out of the map for that reason.",
+    "ones the installer starts itself: focus-export (both gateway doors,",
+    "invariant 80), idryx-detect (once a day, invariant 103), verdryx-slo and the",
+    "record seal on every box, and verdryx-drift on a box that names a baseline",
+    "(ROUTINE_VERDRYX_BASELINE, invariant 104). manifest-is-true.sh refuses a",
+    "routine in that map that sits behind a profile install.sh does not start,",
+    "because until 1.13.0 the map named two that ran on no box.",
     "",
     "THE IMAGES ARE PART OF WHAT IT INSTALLS. Unlike the other two launchers this",
     "one BUILDS what it runs, from source it fetches, because there is no public",
@@ -70,6 +70,7 @@
           "tokenfuse-mcp-broker",
           "typryx",
           "typryx-wardryx-proxy",
+          "verdryx-drift",
           "verdryx-slo",
           "vouchryx",
           "vouchryx-peer-sync",
@@ -78,13 +79,13 @@
         ],
         "schedules_routines": {
           "focus-export": "focus-export",
+          "idryx-detect": "idryx-detect",
           "verdryx-slo": "verdryx-slo",
+          "verdryx-drift": "verdryx-drift",
           "record-seal": "trailryx-seal"
         },
         "manual_jobs": {
-          "idryx-detect": "A TEMPLATE a person runs, not a schedule, and not by preference. Measured 2026-09-01 on the published image: `go-service.Dockerfile` builds on distroless, so there is no /bin/sh for a loop, the binary is `/usr/local/bin/service` rather than `idryx`, and `detect` has no --interval or --watch. A loop is impossible here rather than unwanted. Publishing a shell-bearing idryx would put a shell back into a governance plane to buy a scheduler, which is a security property traded for a convenience.\\n\\nSo it takes the shape the estate already has for exactly this: stack-k8s keeps its `drills` CronJob suspended until a person runs it, and this is the compose equivalent, behind a profile no install enables. Run it with `docker compose run --rm idryx-detect`.\\n\\nVerified rather than asserted: manifest-is-true.sh requires the service to exist, to sit behind a profile, and requires install.sh never to pass that profile. That is this file's answer to the `suspend: true` stack-k8s's own gate checks.",
-          "mockryx-drill": "A TEMPLATE a person runs: `docker compose run --rm mockryx-drill`, behind the `manual` profile no install passes, the shape stack-k8s gives its suspended `drills` CronJob. It sends mockryx's broker drills (/scenarios/mcp in the image, which carries its scenarios since mockryx v0.1.1) to this box's own MCP broker, with the drills' key at the broker (`drills-broker` in TOKENFUSE_MCP_KEYS and on the broker's static list, the same secret in drills/broker.key, uid 65532, 0400), minted by install.sh (CLAUDE.md invariant 74). Only the broker drills: the gateway drills need a client key the gateway admits without a token, and the installer keeps the drills' gateway key off that list (invariant 53). The broker runs only with WITH_TYPED, WITH_EGRESS or WITH_BROWSER; without it mockryx refuses the run with exit 2. mockryx's own tool-hold drill asks an MCP server for an answer this box has no server to give, so the box mounts its own copy over it (drill-scenarios/mcp-ungranted-tool-held.yaml): its second call gets past the hold and is refused by the broker's vault, so it needs no server. CI runs both, the box's copy and mockryx's original with a stand-in server.",
-          "verdryx-drift": "A loop a person starts, not one an install does: `docker compose --profile routines up -d verdryx-drift`, behind the operator's `routines` profile, which install.sh never passes and never removes (CLAUDE.md invariant 50). A drift check needs a baseline somebody chose (ROUTINE_VERDRYX_BASELINE in .env) and a verdryx store a person's eval made; with neither it only prints that it skipped, so starting it on every box would report a routine that measures nothing. Until 1.13.0 components.json listed it under schedules_routines while it ran on no box; manifest-is-true.sh now refuses a scheduled routine behind a profile install.sh does not start."
+          "mockryx-drill": "A TEMPLATE a person runs: `docker compose run --rm mockryx-drill`, behind the `manual` profile no install passes, the shape stack-k8s gives its suspended `drills` CronJob. It sends mockryx's broker drills (/scenarios/mcp in the image, which carries its scenarios since mockryx v0.1.1) to this box's own MCP broker, with the drills' key at the broker (`drills-broker` in TOKENFUSE_MCP_KEYS and on the broker's static list, the same secret in drills/broker.key, uid 65532, 0400), minted by install.sh (CLAUDE.md invariant 74). Only the broker drills: the gateway drills need a client key the gateway admits without a token, and the installer keeps the drills' gateway key off that list (invariant 53). The broker runs only with WITH_TYPED, WITH_EGRESS or WITH_BROWSER; without it mockryx refuses the run with exit 2. mockryx's own tool-hold drill asks an MCP server for an answer this box has no server to give, so the box mounts its own copy over it (drill-scenarios/mcp-ungranted-tool-held.yaml): its second call gets past the hold and is refused by the broker's vault, so it needs no server. CI runs both, the box's copy and mockryx's original with a stand-in server."
         },
         "optional_addons": {
           "costcrew": "The FinOps console (CostCrew), an optional add-on in the `finops` profile. Started only by hand, `docker compose --profile finops up -d costcrew`; install.sh never passes that profile and never names the service. As shipped it cannot spend: no gateway is wired to it. It reads the gateway's spend, focus-export's folders, read only (CLAUDE.md invariant 80).",
@@ -120,18 +121,18 @@
         ],
         "pulls_images": [
           "ghcr.io/taipanbox/agent-conform:v2.1.0@sha256:ba5227acc8609ffb57d1331b5f0a4f86db49f3ae59ee312e7aa56b1e301debbf",
-          "ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77",
-          "ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3",
+          "ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc",
+          "ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7",
           "ghcr.io/taipanbox/heraldyx:v0.10.1@sha256:1d9a789f28a4f62015a3b519717273a58728a3202a2f552be26c035fafdf1dfb",
-          "ghcr.io/taipanbox/idryx:v1.4.3@sha256:e72ef066c167f5419fffc56ed370cdbfadcf5198bd6a291d98e19eea5c9442c8",
+          "ghcr.io/taipanbox/idryx:v1.5.0@sha256:a2a0b486b7a078bbba7805796a1c930f59f6c782881d5cffcf0346aaf0366f27",
           "ghcr.io/taipanbox/keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f",
           "ghcr.io/taipanbox/mockryx:v0.6.0@sha256:3856eed5dd9e3554d6247664a0377a7d7a08eda5610f056a22c9119448837476",
           "ghcr.io/taipanbox/scopyx:v1.3.2@sha256:f974ce3c8a64fbc8f11923ba6d8de2415e2ee5b837c4110e2115f65ecf1c4daf",
           "ghcr.io/taipanbox/scopyx:v1.3.2-chromium@sha256:e0a2ae51ee25f313324bd9ce12b51b9561e3a11fcc22bfeacae03cab732a9551",
           "ghcr.io/taipanbox/stack-caddy:v1.8.1@sha256:d9376051cc5ac9bb83de557bf3e7e861e26f6f6ae4556cd6ed5a32d1ce352c0a",
           "ghcr.io/taipanbox/stack-wg:v1.8.1@sha256:8996ce01a5b8a9d38a71b711f06653e23b54d5ad3e1578669be49ae8c79ba3ae",
-          "ghcr.io/taipanbox/tokenfuse-control-plane:v1.38.0@sha256:7efad5f930f48b9c45943e7e7eb2b3ef565e30515f16d05484c7bc642f0b99c0",
-          "ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd",
+          "ghcr.io/taipanbox/tokenfuse-control-plane:v1.39.0@sha256:61b0b065b7bbc2c743deb4360294ca6a9b3c61604ebc49c547bd40e743b6139e",
+          "ghcr.io/taipanbox/tokenfuse:v1.39.0@sha256:94888c2e03d913cfbf61f1f8b2b56ce7604128d6bf9e313f28fa6596ca5dd020",
           "ghcr.io/taipanbox/trailryx-node:v1.9.0@sha256:04232c404843939ec4475339dceb2314e7d6076b42cf9c546018fd0098ff2f59",
           "ghcr.io/taipanbox/typryx:v0.7.2@sha256:fff4a5e71df601422797615179747e08c486db74aa3039c9d34821429b0b8f0f",
           "ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd",
@@ -147,9 +148,9 @@
           "value": "init-volumes",
           "why": "A one-shot busybox container that creates the shared volume layout and exits. It is in `installs_services` because compose starts it and this list is what compose starts; estate-gates records separately that it is not a component of the product."
         },
-        "three_of_the_five_and_the_other_two_are_named": {
-          "value": "focus-export by default; --profile routines for verdryx-drift",
-          "why": "This deployment installed NO scheduler of any kind until 2026-08-28: the planes came up and the work that keeps them producing did not happen. estate-gates recorded six divergences from 2026-08-06, on the single-box install, the one most likely to be somebody's first look at the estate.\\n\\nThey run as loops rather than timers, because compose has no cron. focus-export runs on every box since 1.13.0, over both gateway doors, and the FinOps console reads what it writes (CLAUDE.md invariant 80). verdryx-drift stays behind the operator's `routines` profile: a drift check needs a baseline somebody chose (ROUTINE_VERDRYX_BASELINE), and with none it only says it skipped, so it is not in schedules_routines. qryx-trend is not included, and the reason is a fact rather than effort: it scans a SOURCE TREE, and there is none in these containers; mounting the operator's disk into a governance plane to look for crypto is a bigger decision than a missing routine. mockryx-drill and idryx-detect are here as templates a person runs (`manual_jobs`).\\n\\nThe record seal is the `record` profile, which install.sh starts by default."
+        "which_routines_run_and_which_are_named": {
+          "value": "focus-export and idryx-detect by default; verdryx-drift once a baseline is named",
+          "why": "This deployment installed NO scheduler of any kind until 2026-08-28: the planes came up and the work that keeps them producing did not happen. estate-gates recorded six divergences from 2026-08-06, on the single-box install, the one most likely to be somebody's first look at the estate.\\n\\nThey run as loops rather than timers, because compose has no cron. focus-export runs on every box since 1.13.0, over both gateway doors, and the FinOps console reads what it writes (CLAUDE.md invariant 80). idryx-detect makes a pass at start and every 24 hours on every box (invariant 103). verdryx-drift needs a baseline somebody chose, so install.sh starts it when ROUTINE_VERDRYX_BASELINE names one and removes it when the name is taken away (invariant 104). qryx-trend is not included, and the reason is a fact rather than effort: it scans a SOURCE TREE, and there is none in these containers; mounting the operator's disk into a governance plane to look for crypto is a bigger decision than a missing routine. mockryx-drill is here as a template a person runs (`manual_jobs`).\\n\\nThe record seal is the `record` profile, which install.sh starts by default."
         },
         "trailryx_seal_runs_under_a_local_name": {
           "value": "record-seal",

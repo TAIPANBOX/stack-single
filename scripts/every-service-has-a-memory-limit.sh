@@ -46,7 +46,7 @@ HEAVY = {
     "policy-db": "Postgres: shared buffers and one backend per connection",
     "scopyx-browser": "a Chromium renders whatever page it is handed",
     "idryx": "loads the whole bus stream of every plane it reads at start (--load), and the bus is not rotated",
-    "idryx-detect": "the same, as a one-shot",
+    "idryx-detect": "the same, once a day, and it stays up in between",
     "verdryx-slo": "reads 28 days of both doors' traces every run; killed, it writes no line, which reads as none (invariant 66)",
     "verdryx-drift": "reads verdryx's whole store",
     "record-seal": "seals the whole bus into its store",

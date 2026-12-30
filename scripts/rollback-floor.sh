@@ -452,7 +452,7 @@ version_line="$(grep -E '^x-stack-version: ' compose.yaml)"
 TREE_BESIDE="$(sed -n '/^tree_tmp_valid() {/,/^}/p; /^tree_is_beside() {/,/^}/p' install.sh)"
 [ -n "$TREE_BESIDE" ] || { echo "FAIL: install.sh has no tree_is_beside(); section 1 cannot be lifted"; exit 1; }
 # It takes the lock a key change holds, so the harness carries that block (invariant 99).
-KEYS_BLOCK="$(sed -n '/^# keys: begin$/,/^# keys: end$/p' install.sh)"
+KEYS_BLOCK="$(sed -n '/^# keys: begin$/,/^# keys: end$/p; /^# secrets: begin$/,/^# secrets: end$/p' install.sh)"
 [ -n "$KEYS_BLOCK" ] || { echo "FAIL: install.sh has no '# keys:' block; section 1 cannot be lifted"; exit 1; }
 tree_case() { # NAME DIR: runs section 1 as DIR/install-slice.sh
 	cases=$((cases + 1))

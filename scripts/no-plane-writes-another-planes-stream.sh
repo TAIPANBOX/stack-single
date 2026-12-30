@@ -20,7 +20,7 @@
 # the ones the scripts would set, not a reading of their text. A stream is a file
 # init-volumes creates under the bus directory. Its writer is the one service
 # that mounts the bus read-write and names that file in its environment or
-# command. Then:
+# command, a `--load source:path` left out: that is a file it reads. Then:
 #
 #   1. every stream has exactly one writer, and its owner is that writer's uid;
 #   2. no two streams share a writer uid, so no plane's uid can write another's;
@@ -39,6 +39,11 @@
 # name is fixed in its own code (genaryx CONSOLE_EVENTS_FILE, "console.ndjson"), so neither its
 # environment nor its command says the name. IMPLIED names it here, and the one fact that makes the
 # entry true is checked: the descriptor's directory is the bus the console mounts read-write.
+#
+# A stream made ahead of its writer. RESERVED names a file init-volumes makes for a service of this file
+# whose release that appends to it is not out yet: it belongs to that service's uid already, mode 0640,
+# and NOTHING writes it. The day a service names it, the entry is wrong and this gate says to take it out,
+# so a reservation can never hide a second writer.
 #
 # It refuses to report OK when it judged nothing (no stream, no writer, no
 # sandbox output): an empty result is "measured nothing", not a pass.
@@ -89,6 +94,9 @@ if not services:
 
 # stream -> the service that appends to it without naming it (see the header).
 IMPLIED = {"console.ndjson": "console"}
+
+# stream -> the service that will append to it in a later release (see the header).
+RESERVED = {"idryx-risk.ndjson": "idryx"}
 
 def uid_of(svc):
     user = str(services[svc].get("user", ""))
@@ -160,7 +168,10 @@ def writers_of(name):
             continue
         if not bus_rw(d):
             continue
-        blob = json.dumps({"environment": d.get("environment", {}), "command": d.get("command", [])})
+        # `--load source:path` names a file the service reads (idryx), never one it appends to.
+        cmd = d.get("command") or []
+        args = [c for i, c in enumerate(cmd) if i == 0 or cmd[i - 1] != "--load"]
+        blob = json.dumps({"environment": d.get("environment", {}), "command": args})
         if re.search(r"(?<![A-Za-z0-9._-])" + re.escape(name) + r"(?![A-Za-z0-9._-])", blob) \
                 or IMPLIED.get(name) == svc:
             out.append(svc)
@@ -190,11 +201,24 @@ for name, svc in sorted(IMPLIED.items()):
         problems.append("%s appends %s in %s (environments/single.json), which is not the bus it mounts "
                         "read-write (%s)" % (svc, name, desc_dir, ", ".join(t for t in targets if t) or "none"))
 
+for name in sorted(set(RESERVED) - set(streams)):
+    problems.append("%s is reserved for %s and init-volumes does not make it: take the entry out of RESERVED or make the file"
+                    % (name, RESERVED[name]))
 seen_uid = {}
 for name in streams:
     path = os.path.join(events, name)
     owner, mode = final.get(path, (None, None))
     ws = writers_of(name)
+    if name in RESERVED:
+        w = RESERVED[name]
+        if ws:
+            problems.append("%s is reserved for a later release of %s, and %s writes it now: take it out of RESERVED, so the "
+                            "one-writer rule judges it" % (name, w, ", ".join(ws)))
+        elif w not in services or owner_uid(owner) != uid_of(w):
+            problems.append("%s is reserved for %s and is owned by %s, not by the uid %s runs as" % (name, w, owner, w))
+        if mode is None or int(mode, 8) != 0o640:
+            problems.append("%s is mode %s, want 0640" % (name, mode))
+        continue
     if len(ws) != 1:
         problems.append("%s has %d writers (%s), want exactly one" % (name, len(ws), ", ".join(ws) or "none"))
         continue
@@ -236,6 +260,6 @@ if problems:
     for p in problems:
         print("FAIL no-plane-writes: " + p)
     sys.exit(1)
-print("OK: %d streams, each with one writer, its own uid and mode 0640; bus directory %s %s"
-      % (len(streams), downer, dmode))
+print("OK: %d streams, each with one writer, its own uid and mode 0640, and %d made ahead of its writer; bus directory %s %s"
+      % (len(streams) - len(RESERVED), len(RESERVED), downer, dmode))
 PY

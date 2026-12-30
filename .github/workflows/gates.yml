@@ -81,8 +81,14 @@ jobs:
         run: ./scripts/typed-risk-signal.sh
       - name: an agent whose error budget is spent is held for a person (invariant 66)
         run: ./scripts/slo-signal-is-wired.sh
+      - name: the identity sweep runs once a day, and the drift check where a baseline is named (invariants 103, 104)
+        run: ./scripts/routines-run-by-default.sh
       - name: a tool call nothing grants is held for a person, and an upgrade stops with the list (invariant 70)
         run: ./scripts/tool-hold-is-seeded.sh
+      - name: the walk of a held call stops at every step that could be wrong (invariant 105)
+        run: ./scripts/a-held-call-passes-once.sh
+      - name: the MCP broker's calls at once fit its memory (invariant 106)
+        run: ./scripts/broker-fits-its-memory.sh
       - name: the wardryx a run starts reads policy.yaml before any container is replaced (invariant 95)
         run: ./scripts/policy-is-read-before-the-swap.sh
       - name: the FinOps console is an optional add-on that leaves the core unchanged
@@ -224,6 +230,11 @@ jobs:
 
       - name: a key is changed with one command, and the change is finished wherever it stops (invariant 99)
         run: ./scripts/keys-verb-is-safe.sh
+
+      - name: every secret the installer makes has a rotation class (invariant 100)
+        run: ./scripts/every-minted-secret-has-a-rotation-class.sh
+      - name: a rotation changes both ends and is finished wherever it stops, and custody can be rekeyed (invariant 100)
+        run: ./scripts/secrets-verb-is-safe.sh
 
       - name: no installer message prints a key or secret value
         run: ./scripts/no-key-in-a-message.sh

@@ -436,7 +436,7 @@ run. Felyx authenticates with this key and never with your provider key.
 A console that carries genaryx invariant 24 can present a key of its own:
 `compose.yaml` already hands it `GENARYX_COPILOT_FUSE_KEY_REF`, which points at
 `GENARYX_COPILOT_FUSE_KEY` in `.env`, and such a console sends that key as
-`x-fuse-key`. The console pinned here (genaryx v0.2.0) carries it; an older one ignores
+`x-fuse-key`. The console pinned here (genaryx v0.3.0) carries it; an older one ignores
 the setting. Measured 2026-10-13 with two throwaway v1.1.44 consoles against a
 gateway holding client keys: with the key set, a question to Felyx was answered;
 with it empty, the gateway answered 401. To give Felyx a key:
@@ -767,13 +767,15 @@ x-fuse-run-id: <the run this fetch belongs to>
 }}
 ```
 
-- `X-Fuse-Mcp-Upstream: scopyx` picks the upstream; without it the broker would use its default.
+- `X-Fuse-Mcp-Upstream: scopyx` picks the upstream. Always send it for the web: since 1.25.0 a call that names none goes to the typed plane (`typryx`), and before that it went to scopyx.
 - `x-fuse-run-id` is required for scopyx: taint belongs to a run, and the broker refuses a call to a
   classified upstream that names none, before anything is forwarded. Use the id of the run whose
   model calls go through the gateway, so the label lands on the run that is judged.
 - `params._meta["scopyx/key"]` holds the handle; the broker replaces it with the key on the last hop and
   scopyx removes it at its door.
 - An answer whose label the gateway did not take is withheld.
+- A page over 1 MiB (`SCOPYX_MAX_BYTES`) arrives cut and marked as cut, and a screenshot over it is refused with its size.
+  The broker works on 8 calls at once: one more gets `-32011`, was not sent, and can be repeated after a second.
 
 **Needs agent tokens.** The broker reports the fetch to the gateway with its own client key, which
 exists only while agent tokens are on, the default. `WITH_EGRESS` or `WITH_BROWSER` with

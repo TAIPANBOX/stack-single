@@ -77,6 +77,9 @@ discard_copy() {
 trap discard_copy EXIT
 
 set -uo pipefail
+# The one case of volumes-are-reowned.sh that is about size alone (200000 files): small here, where the gate runs once
+# for each planted fault and none of them is about size. The gate's own run keeps the full number.
+export REOWN_MANY=2000
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 # Two switches, read before anything else. Unset, a run is the whole list.
@@ -419,11 +422,11 @@ run_case "slo-signal-is-wired: a comment naming the switch is not a fault" pass 
 # agent with no word, so these are the mutants of a T3 change, each planted where it would be silent.
 run_case "tool-hold-is-seeded: the block is never written" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "\ntool_hold_policy_apply\nslo_policy_apply\n", "\nslo_policy_apply\n")')" \
+	"$(py 'edit("install.sh", "\ntool_hold_policy_apply\ntool_hold_preview_say\n", "\ntool_hold_preview_say\n")')" \
 	"never calls tool_hold_policy_apply"
 run_case "tool-hold-is-seeded: the floor narrows to agent ids with a scheme" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "    \x27  target: \"*\"\x27 \\\n    \x27  when_no_grant: hold\x27", "    \x27  target: \"agent://*\"\x27 \\\n    \x27  when_no_grant: hold\x27")')" \
+	"$(py 'edit("install.sh", "    \x27  target: \"*\"\x27\n  if tool_hold_preview_wanted", "    \x27  target: \"agent://*\"\x27\n  if tool_hold_preview_wanted")')" \
 	"walks past it"
 run_case "tool-hold-is-seeded: the floor is written as a word wardryx refuses" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -547,7 +550,7 @@ run_case "tool-hold-is-seeded: all gives no warning" fail \
 	"prints no warning"
 run_case "tool-hold-is-seeded: status prints no line" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "  keys_unfinished\n  tool_hold_status\n", "  keys_unfinished\n")')" \
+	"$(py 'edit("install.sh", "  secrets_unfinished\n  tool_hold_status\n", "  secrets_unfinished\n")')" \
 	"status prints no line"
 run_case "tool-hold-is-seeded: nothing reads what wardryx loaded" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -557,6 +560,58 @@ run_case "tool-hold-is-seeded: the question runs another image" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.11.0@sha256:5d15ceb8", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.11.0@sha256:0001d23b")')" \
 	"not the one compose.yaml pins"
+run_case "tool-hold-is-seeded: a new box's floor does not ask for the preview" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "  if tool_hold_preview_wanted; then printf \x27%s\\n\x27 \x27  require_preview: true\x27; fi\n", "")')" \
+	"writes a floor with no require_preview"
+run_case "tool-hold-is-seeded: a new box with previews off asks for one all the same" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "tool_hold_previews_on() { [ -n \"$(tool_hold_env_get WARDRYX_PREVIEW_RECIPIENT)\" ]; }", "tool_hold_previews_on() { :; }")')" \
+	"with previews off asks for one"
+run_case "tool-hold-is-seeded: a policy file that was there is rewritten to ask for the preview" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "2>/dev/null; then tool_hold_floor_asks; return; fi", "2>/dev/null; then tool_hold_previews_on; return; fi")')" \
+	"a policy file that was there is rewritten"
+run_case "tool-hold-is-seeded: a demand in a form the installer does not know is dropped" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "        else print \"unclear \" $0\n", "")')" \
+	"loses the demand on the next run, without a word"
+run_case "tool-hold-is-seeded: a rule that lets an id with no scheme by is not named" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\n", "\n")')" \
+	"is not named in one line"
+run_case "tool-hold-is-seeded: half a block is written" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "  block=\"$(tool_hold_block)\" || return 1\n  case \"$block\" in \x27# tool-hold: begin\x27*$\x27\\n\x27\x27# tool-hold: end\x27) ;; *) return 1 ;; esac\n", "  block=\"$(tool_hold_block)\" || true\n")')" \
+	"a block that was cut half way"
+run_case "tool-hold-is-seeded: the hold turned off and on forgets that it asked" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\n  tool_hold_preview_keep\n", "\n")')" \
+	"turned off and on again no longer asks"
+run_case "tool-hold-is-seeded: a run that changed the file says it did not" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "[ \"$TOOL_HOLD_POLICY_CHANGED\" != 0 ] || kept=", "kept=")')" \
+	"was not changed"
+run_case "tool-hold-is-seeded: a box from an earlier release is not told what to add" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\ntool_hold_preview_say\n", "\n")')" \
+	"is not told in one line what to add"
+run_case "tool-hold-is-seeded: a first run cut short forgets that the box is new" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "typed_set_env TOOL_HOLD_PREVIEW 1", ":")')" \
+	"a floor with no require_preview"
+run_case "tool-hold-is-seeded: a person who took the preview off is asked on every run" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "|| [ -z \"$(tool_hold_env_get TOOL_HOLD_PREVIEW)\" ] || return 0", "|| true")')" \
+	"is asked on every run to put it back"
+run_case "tool-hold-is-seeded: a demand that is gone goes by without a word" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "    [ \"$was\" != 1 ] || TOOL_HOLD_PREVIEW_DROPPED=1\n", "")')" \
+	"is not told what to add"
+run_case "tool-hold-is-seeded: the preview key is made after the policy file" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\npreview_key_apply\nif [ ! -f policy.yaml ]; then\n", "\nif [ ! -f policy.yaml ]; then\n") or edit("install.sh", "\napprover_jwks_apply\n", "\napprover_jwks_apply\npreview_key_apply\n")')" \
+	"does not make the preview key before it writes a new policy.yaml"
 run_case "tool-hold-is-seeded: the pin goes below 2.6.0" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("compose.yaml", "wardryx:v2.11.0@", "wardryx:v2.5.1@")')" \
@@ -577,15 +632,15 @@ run_case "tool-hold-is-seeded: no block measured nothing" fail \
 # invariant 95: the wardryx a run starts reads policy.yaml before any container is replaced
 run_case "policy-is-read-before-the-swap: nothing asks" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\nslo_policy_apply\n")')" \
+	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\npolicy_file_check\n", "\ntool_hold_schemeless_say\n")')" \
 	"does not ask exactly once"
 run_case "policy-is-read-before-the-swap: the question comes before the last block" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\npolicy_file_check\nslo_policy_apply\n")')" \
+	"$(py 'edit("install.sh", "\nslo_policy_apply\ntool_hold_schemeless_say\npolicy_file_check\n", "\npolicy_file_check\nslo_policy_apply\n")')" \
 	"writes policy.yaml after the question"
 run_case "policy-is-read-before-the-swap: the question comes after the swap" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\nslo_policy_apply\n"); edit("install.sh", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npolicy_file_check\n")')" \
+	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\npolicy_file_check\n", "\ntool_hold_schemeless_say\n"); edit("install.sh", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npolicy_file_check\n")')" \
 	"before policy.yaml is read"
 run_case "policy-is-read-before-the-swap: a refusal is a note" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
@@ -688,7 +743,7 @@ run_case "bus-has-a-writer: a written volume is not mounted by init-volumes" fai
 # Mounted but given to the wrong owner: the same symptom with a subtler cause.
 run_case "bus-has-a-writer: a volume is owned by somebody else" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 65532:65532 /vol/scopyx", "chown 10001:10001 /vol/scopyx")')" \
+	"$(py 'edit("compose.yaml", "own 65532:65532 /vol/scopyx", "chown 10001:10001 /vol/scopyx")')" \
 	"neither the uid nor the gid matches"
 
 # A read-only mount is not a write, and must not be asked for an owner.
@@ -1801,7 +1856,7 @@ run_case "chain-verifier: its stream is given to another uid" fail \
 
 run_case "chain-verifier: its state volume has no owner" fail \
 	'./scripts/chain-verifier-is-contained.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10002:10002 /vol/conform; chmod 0775 /vol/conform\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10002:10002 /vol/conform; chmod 0775 /vol/conform\n", "")')" \
 	"does not chown /vol/conform"
 
 run_case "chain-verifier: another plane is told to write its stream" fail \
@@ -2172,8 +2227,18 @@ run_case "preview-key-is-wired: a pinned console that cannot make the key turns 
 
 run_case "preview-key-is-wired: an older console keeps the recipient" fail \
 	'./scripts/preview-key-is-wired.sh' \
-	"$(py 'edit("install.sh", "        typed_forget_env WARDRYX_PREVIEW_RECIPIENT\n", "")')" \
+	"$(py 'edit("install.sh", "  typed_forget_env WARDRYX_PREVIEW_RECIPIENT\n", "")')" \
 	"keeps WARDRYX_PREVIEW_RECIPIENT"
+
+run_case "preview-key-is-wired: a kept pair is taken as previews on whatever console runs" fail \
+	'./scripts/preview-key-is-wired.sh' \
+	"$(py 'edit("install.sh", "    if [ -n \"$(typed_env_get CONSOLE_IMAGE)\" ] || [ -n \"${CONSOLE_IMAGE:-}\" ]; then", "    if false; then")')" \
+	"without asking the console that runs"
+
+run_case "preview-key-is-wired: a console that cannot show arguments leaves held calls nobody can grant" fail \
+	'./scripts/preview-key-is-wired.sh' \
+	"$(py 'edit("install.sh", "  if tool_hold_strands; then", "  if false; then")')" \
+	"held calls are left that nobody can grant"
 
 run_case "preview-key-is-wired: the recipient is not handed to wardryx" fail \
 	'./scripts/preview-key-is-wired.sh' \
@@ -2222,7 +2287,7 @@ run_case "preview-key-is-wired: wardryx gets a recipient by default" fail \
 
 run_case "preview-key-is-wired: the key is made after the stack is up" fail \
 	'./scripts/preview-key-is-wired.sh' \
-	"$(py 'edit("install.sh", "approver_jwks_apply\npreview_key_apply\n", "approver_jwks_apply\n") or edit("install.sh", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npreview_key_apply\n")')" \
+	"$(py 'edit("install.sh", "\npreview_key_apply\nif [ ! -f policy.yaml ]; then\n", "\nif [ ! -f policy.yaml ]; then\n") or edit("install.sh", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npreview_key_apply\n")')" \
 	"before the up that starts the stack"
 
 run_case "preview-key-is-wired: a recipient outside base64url is accepted" fail \
@@ -2485,7 +2550,7 @@ run_case "typed-risk-signal: wardryx is pinned before when_absent" fail \
 
 run_case "typed-risk-signal: tokenfuse is pinned before it sent the tool call" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.39.0@sha256:94888c2e03d913cfbf61f1f8b2b56ce7604128d6bf9e313f28fa6596ca5dd020}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
 	"the broker sends no tool_call to the policy plane before it"
 
 run_case "typed-risk-signal: install.sh starts the proxy profile unconditionally" fail \
@@ -2542,6 +2607,11 @@ run_case "bus-names: init-volumes pre-creates a stream nobody accepts" fail \
 	'./scripts/bus-names-match-their-source.sh' \
 	"$(py 'edit("compose.yaml", "        [ -e /vol/events/tokenfuse.ndjson ] || : > /vol/events/tokenfuse.ndjson\n", "        [ -e /vol/events/events.ndjson ] || : > /vol/events/events.ndjson\n        [ -e /vol/events/tokenfuse.ndjson ] || : > /vol/events/tokenfuse.ndjson\n")')" \
 	"pre-creates events.ndjson on the bus"
+
+run_case "bus-names: the reserved risk file gets a writer before a reader knows it" fail \
+	'./scripts/bus-names-match-their-source.sh' \
+	"$(py 'edit("compose.yaml", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n", "      IDRYX_EVENTS: /var/lib/stack/events/idryx-risk.ndjson\n")')" \
+	"a file reserved for a later release"
 
 run_case "bus-names: a declaration widens the rule" fail \
 	'./scripts/bus-names-match-their-source.sh' \
@@ -2781,7 +2851,7 @@ run_case "bus-has-a-writer: the OpenAI door's file is not pre-created" fail \
 
 run_case "bus-names: the idryx pin goes back before the OpenAI door's row" fail \
 	'./scripts/bus-names-match-their-source.sh' \
-	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.4.3", "ghcr.io/taipanbox/idryx:v1.1.0")')" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.5.0", "ghcr.io/taipanbox/idryx:v1.1.0")')" \
 	"older than v1.2.0"
 
 run_case "bus-names: the heraldyx pin goes back before the OpenAI door's row" fail \
@@ -3388,7 +3458,7 @@ run_case "manifest-is-true: a manual job with no reason beside it" fail \
 	"$(py 'import json, collections
 p = "components.json"
 d = json.load(open(p), object_pairs_hook=collections.OrderedDict)
-d["components"][0]["checked"]["manual_jobs"]["idryx-detect"] = ""
+d["components"][0]["checked"]["manual_jobs"]["mockryx-drill"] = ""
 json.dump(d, open(p, "w"), indent=2)')" \
 	"gives no reason"
 
@@ -3553,7 +3623,7 @@ run_case "finops: its root filesystem becomes writable" fail \
 
 run_case "finops: its image is unpinned" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77}", "ghcr.io/taipanbox/costcrew:latest}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}", "ghcr.io/taipanbox/costcrew:latest}")')" \
 	"is not the pinned"
 
 run_case "finops: it is published on every address" fail \
@@ -3589,7 +3659,7 @@ run_case "finops: its stream cannot be read by the chain verifier" fail \
 
 run_case "finops: its data volume has no owner" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
 	"does not chown /vol/costcrew"
 
 run_case "finops: the one-shot stops waiting for init-volumes" fail \
@@ -3604,7 +3674,7 @@ run_case "finops: the console stops waiting for its one-shot" fail \
 
 run_case "finops: no console left to judge" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77}", "${COSTCREW_IMAGE:-registry.invalid/costcrew}")')" \
+	"$(py 'edit("compose.yaml", "${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}", "${COSTCREW_IMAGE:-registry.invalid/costcrew}")')" \
 	"measured NOTHING about the FinOps console"
 
 # The rendering half: text a parser accepts and compose does not.
@@ -3640,7 +3710,7 @@ json.dump(d, open(p, "w"), indent=2)')" \
 # The bus gates see the add-on's preparer as a preparer, and still judge it.
 run_case "bus-has-a-writer: the add-on's data volume is prepared by nobody" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
 	"no chown line there names /vol/costcrew"
 
 run_case "bus-has-a-writer: the add-on's stream is given to no one it runs as" fail \
@@ -3652,7 +3722,7 @@ run_case "bus-has-a-writer: the add-on's stream is given to no one it runs as" f
 # re-owned by init-volumes, and the wg container's socket group is the console's gid.
 run_case "bus-has-a-writer: the console's state volume is not re-owned" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10001:10001 /vol/consolestate\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10001:10001 /vol/consolestate\n", "")')" \
 	"no chown line there names /vol/consolestate"
 
 run_case "bus-has-a-writer: the wg socket's group is not the console's" fail \
@@ -3694,7 +3764,7 @@ run_case "finops: the owner default changes" pass \
 
 run_case "finops: the pinned tag moves" pass \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77}", "ghcr.io/taipanbox/costcrew:v0.6.1}")')"
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}", "ghcr.io/taipanbox/costcrew:v0.6.1}")')"
 
 run_case "finops: the loopback port moves" pass \
 	'./scripts/finops-is-opt-in.sh' \
@@ -4308,12 +4378,12 @@ edit("install.sh", "say \"installing docker and git\"\nexport DEBIAN_FRONTEND=no
 
 run_case "rollback-floor: the floor is not read again under the lock" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nkeys_unfinished\n", "keys_lock_install\nkeys_unfinished\n")')" \
+	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nsecrets_install_guard\nkeys_unfinished\n", "keys_lock_install\nsecrets_install_guard\nkeys_unfinished\n")')" \
 	"the run went on with the floor it read before the wait"
 
 run_case "rollback-floor: a first install does not read the floor under the lock" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nif [", "keys_lock_install\nif [")')" \
+	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nsecrets_install_guard\nif [", "keys_lock_install\nsecrets_install_guard\nif [")')" \
 	"section 1 went on with the floor it read before the wait"
 
 run_case "rollback-floor: the override is said at each reading" fail \
@@ -5483,6 +5553,11 @@ run_case "guest-door-routes: the broker's port forwards every route" fail \
 	"$(py 'edit("guest-door/Caddyfile", "reverse_proxy @agent tokenfuse-mcp-broker:4200 {", "reverse_proxy tokenfuse-mcp-broker:4200 {")')" \
 	":4200 forwards with"
 
+run_case "guest-door-routes: an idle connection outlives the door it goes to" fail \
+	'./scripts/guest-door-routes.sh' \
+	"$(py 'edit("guest-door/Caddyfile", "\t\treverse_proxy @agent tokenfuse-mcp-broker:4200 {\n\t\t\theader_up X-Guest-Door 1\n\t\t\tflush_interval -1\n\t\t\ttransport http {\n\t\t\t\tkeepalive 60s\n\t\t\t}\n", "\t\treverse_proxy @agent tokenfuse-mcp-broker:4200 {\n\t\t\theader_up X-Guest-Door 1\n\t\t\tflush_interval -1\n")')" \
+	":4200 keeps an idle connection"
+
 run_case "guest-door-routes: a loop is forwarded before it is answered" fail \
 	'./scripts/guest-door-routes.sh' \
 	"$(py 'edit("guest-door/Caddyfile", "\t\trespond @loop \"guest-door: a request that came back to the door\" 508\n\t\treverse_proxy @agent vouchryx:4310 {\n\t\t\theader_up X-Guest-Door 1\n\t\t}\n", "\t\treverse_proxy @agent vouchryx:4310 {\n\t\t\theader_up X-Guest-Door 1\n\t\t}\n\t\trespond @loop \"guest-door: a request that came back to the door\" 508\n")')" \
@@ -5495,7 +5570,7 @@ run_case "guest-door-routes: guest-door gets an admin endpoint" fail \
 
 run_case "guest-door-routes: guest-door sends a key from its environment" fail \
 	'./scripts/guest-door-routes.sh' \
-	"$(py 'edit("guest-door/Caddyfile", "\t\t\theader_up X-Guest-Door 1\n\t\t\tflush_interval -1\n\t\t}\n\t\trespond \"guest-door: not a route a guest is given\" 404\n\t}\n}\n\n# The MCP", "\t\t\theader_up X-Guest-Door 1\n\t\t\theader_up X-Fuse-Key {env.GATEWAY_KEY}\n\t\t\tflush_interval -1\n\t\t}\n\t\trespond \"guest-door: not a route a guest is given\" 404\n\t}\n}\n\n# The MCP")')" \
+	"$(py 'edit("guest-door/Caddyfile", "\t\t\theader_up X-Guest-Door 1\n\t\t\tflush_interval -1\n\t\t\ttransport http {\n\t\t\t\tkeepalive 60s\n\t\t\t}\n\t\t}\n\t\trespond \"guest-door: not a route a guest is given\" 404\n\t}\n}\n\n# The MCP", "\t\t\theader_up X-Guest-Door 1\n\t\t\theader_up X-Fuse-Key {env.GATEWAY_KEY}\n\t\t\tflush_interval -1\n\t\t}\n\t\trespond \"guest-door: not a route a guest is given\" 404\n\t}\n}\n\n# The MCP")')" \
 	"uses '{env.'"
 
 run_case "guest-door-routes: a call back answers every caller" fail \
@@ -5625,7 +5700,7 @@ run_case "no-provider-key-outside-the-gateway: the installer stops writing the k
 
 run_case "no-provider-key-outside-the-gateway: the key file is readable by everyone" fail \
 	'./scripts/no-provider-key-outside-the-gateway.sh' \
-	"$(py 'edit("install.sh", "chmod 0400 \"$tmp\"", "chmod 0444 \"$tmp\"")')" \
+	"$(py 'within("install.sh", "upstream_put", "chmod 0400 \"$tmp\"", "chmod 0444 \"$tmp\"")')" \
 	"does not set mode 0400 on the key file"
 
 run_case "no-provider-key-outside-the-gateway: the gateway's key file goes back to uid 10001" fail \
@@ -5881,6 +5956,21 @@ run_case "no-plane-writes: a reworded comment in init-volumes is not a fault" pa
 
 # The console journals every privileged command, a person's grant among them, and refuses one it cannot
 # journal; until 2026-11-12 no stream was made for it and this gate said OK.
+run_case "no-plane-writes: idryx serve and the sweep run as one uid" fail \
+	'./scripts/no-plane-writes-another-planes-stream.sh' \
+	"$(py 'edit("compose.yaml", "    user: \"20004:10001\"\n", "    user: \"65532:10001\"\n")')" \
+	"idryx.ndjson is owned by 20004:10001 but its writer idryx-detect runs as 65532"
+
+run_case "no-plane-writes: a file made ahead of its writer is given to another uid" fail \
+	'./scripts/no-plane-writes-another-planes-stream.sh' \
+	"$(py 'edit("compose.yaml", "chown 65532:10001 /vol/events/idryx-risk.ndjson", "chown 20004:10001 /vol/events/idryx-risk.ndjson")')" \
+	"is reserved for idryx and is owned by 20004:10001"
+
+run_case "no-plane-writes: a reserved file gets a writer and stays reserved" fail \
+	'./scripts/no-plane-writes-another-planes-stream.sh' \
+	"$(py 'edit("compose.yaml", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n      IDRYX_RISK_EVENTS: /var/lib/stack/events/idryx-risk.ndjson\n")')" \
+	"take it out of RESERVED"
+
 run_case "no-plane-writes: the console's stream is not created" fail \
 	'./scripts/no-plane-writes-another-planes-stream.sh' \
 	"$(py 'edit("compose.yaml", "        [ -e /vol/events/console.ndjson ] || : > /vol/events/console.ndjson\n        chown 10001:10001 /vol/events/console.ndjson; chmod 0640 /vol/events/console.ndjson\n", "")')" \
@@ -5990,7 +6080,7 @@ run_case "keyryx-alerts: a link planted at the findings file is not removed" fai
 
 run_case "keyryx-alerts: the findings file is given away with a chown that follows links" fail \
 	'./scripts/keyryx-alerts-reach-readers.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson", "chown -R 20100:10001 /vol/keyryxalerts/keyryx.ndjson")')" \
+	"$(py 'edit("compose.yaml", "chown -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson", "chown 20100:10001 /vol/keyryxalerts/keyryx.ndjson")')" \
 	"without chown -h"
 
 run_case "keyryx-alerts: heraldyx is handed the findings directory, not the file" fail \
@@ -6597,12 +6687,12 @@ run_case "profiles-off-are-removed: a running operator-started container is not 
 
 run_case "profiles-off-are-removed: a profile the two lists leave out is refused" fail \
 	'./scripts/profiles-off-are-removed.sh' \
-	"$(py 'edit("install.sh", "PROFILES_OPERATOR=\"egress egress-browser finops routines manual crew\"", "PROFILES_OPERATOR=\"egress egress-browser finops manual crew\"")')" \
-	"compose.yaml's profile routines is in neither"
+	"$(py 'edit("install.sh", "PROFILES_OPERATOR=\"egress egress-browser finops manual crew\"", "PROFILES_OPERATOR=\"egress egress-browser finops crew\"")')" \
+	"compose.yaml's profile manual is in neither"
 
 run_case "profiles-off-are-removed: the record plane left out of the installer list keeps record-seal under WITH_RECORD=0" fail \
 	'./scripts/profiles-off-are-removed.sh' \
-	"$(py 'edit("install.sh", "PROFILES_INSTALLED=\"record typed typed-risk-signal delegation openai-door slo-signal peer-sync\"", "PROFILES_INSTALLED=\"typed typed-risk-signal delegation openai-door slo-signal peer-sync\"")')" \
+	"$(py 'edit("install.sh", "PROFILES_INSTALLED=\"record typed typed-risk-signal", "PROFILES_INSTALLED=\"typed typed-risk-signal")')" \
 	"D. with WITH_RECORD=0 the running record-seal is not removed"
 
 run_case "finops-is-opt-in: the installer-managed list names the add-on, so the installer could start it" fail \
@@ -6627,23 +6717,83 @@ run_case "profiles-off-are-removed: a comment beside the profile table is not a 
 
 run_case "volumes-are-reowned: the gateway's traces are re-owned without -R, so its old journal stays uid 10001" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20010:10001 /vol/traces", "chown 20010:10001 /vol/traces")')" \
+	"$(py 'edit("compose.yaml", "own 20010:10001 /vol/traces gateway-openai gateway-bedrock;", "chown -h 20010:10001 /vol/traces;")')" \
 	"tokenfuse-gateway (uid 20010) writes traces"
 
 run_case "volumes-are-reowned: typryx's ledger volume is never re-owned" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20005:10001 /vol/typryx; chmod 0775 /vol/typryx\n", "        chmod 0775 /vol/typryx\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20005:10001 /vol/typryx; chmod 0775 /vol/typryx\n", "        chmod 0775 /vol/typryx\n")')" \
 	"typryx (uid 20005) writes typryxdata"
 
 run_case "volumes-are-reowned: a comment in init-volumes is not a fault" pass \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n", "        # a comment about the cloud volume is not a fault\n        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n", "        # a comment about the cloud volume is not a fault\n        own 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n")')" \
 	""
 
 run_case "volumes-are-reowned: a recursive chown may follow a link" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20013:10001 /vol/cloud", "chown -R 20013:10001 /vol/cloud")')" \
+	"$(py 'edit("compose.yaml", "own 20013:10001 /vol/cloud", "chown -R 20013:10001 /vol/cloud")')" \
 	"has no -h"
+
+run_case "volumes-are-reowned: a volume is walked by path again" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "own 20013:10001 /vol/cloud", "chown -R -h 20013:10001 /vol/cloud")')" \
+	"goes by path"
+
+run_case "volumes-are-reowned: an ordinary re-install walks every volume" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "|| [ -n \"$$other\" ]; do", "|| [ -n \"$$other\" ] || [ \"$$walks\" = 0 ]; do")')" \
+	"an ordinary re-install walks a volume"
+
+run_case "volumes-are-reowned: only the top of a volume decides whether it is walked" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "find \"$$d\" \"$$@\"", "find \"$$d\" -prune \"$$@\"")')" \
+	"one old file deep inside"
+
+run_case "volumes-are-reowned: a folder is entered and nobody asks where it is" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "[ \"$$PWD\" = \"$$here\" ] || own_lost \"$$here\"\n          own_names", ":\n          own_names")')" \
+	"a folder of another volume was given away"
+
+run_case "volumes-are-reowned: a name in the walk is given away through a link" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit_all("compose.yaml", "chown -h \"$$o\" \"$$@\"", "chown \"$$o\" \"$$@\"")')" \
+	"a changed uid with a link in the tree"
+
+run_case "volumes-are-reowned: the top of a volume is given away before what is in it, and it alone is looked at" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "          own_names\n", "          chown -h \"$$o\" .\n          own_names\n") or edit("compose.yaml", "find \"$$d\" \"$$@\"", "find \"$$d\" -prune \"$$@\"")')" \
+	"after a run cut at chown"
+
+run_case "volumes-are-reowned: a folder that went away stops the one-shot" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "              else again=3; fi", "              else exit 1; fi")')" \
+	"a folder that went away during the walk"
+
+run_case "volumes-are-reowned: hidden names are left to the old owner" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit_all("compose.yaml", "for e in * .[!.]* ..?*; do", "for e in *; do")')" \
+	"after a first start"
+
+run_case "volumes-are-reowned: the gateway is given the other doors' folders" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "/vol/traces gateway-openai gateway-bedrock;", "/vol/traces;")')" \
+	"an ordinary re-install walks a volume"
+
+run_case "volumes-are-reowned: the archive's modes are set in a folder wardryx can write" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        chown 0:10001 /vol/events/wardryx-policy-archive\n", "")')" \
+	"chmod follows a link"
+
+run_case "volumes-are-reowned: the archive's folder is taken and its group can still write it" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        chmod 0750 /vol/events/wardryx-policy-archive\n        find", "        find")')" \
+	"while its group can write the folder"
+
+run_case "volumes-are-reowned: the add-on's one-shot has another own" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "            [ \"$$rc\" = 0 ] || [ \"$$rc\" = 3 ] || exit \"$$rc\"\n          done\n        }\n        mkdir -p /vol/costcrew\n", "          done\n        }\n        mkdir -p /vol/costcrew\n")')" \
+	"carries another own"
 
 run_case "volumes-are-reowned: a planted folder link is left for the chown" fail \
 	'./scripts/volumes-are-reowned.sh' \
@@ -6652,8 +6802,8 @@ run_case "volumes-are-reowned: a planted folder link is left for the chown" fail
 
 run_case "volumes-are-reowned: a door's folder is opened by its path again" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "( cd /vol/traces/gateway-bedrock && pwd -P | grep -x \x27.*/traces/gateway-bedrock\x27 >/dev/null && chmod 0775 . )", "chmod 0775 /vol/traces/gateway-bedrock")')" \
-	"follows a link planted at /vol/traces/gateway-bedrock"
+	"$(py 'edit("compose.yaml", "( cd /vol/focus/gateway-bedrock && pwd -P | grep -x \x27.*/focus/gateway-bedrock\x27 >/dev/null && chmod 0755 . )", "chmod 0755 /vol/focus/gateway-bedrock")')" \
+	"follows a link planted at /vol/focus/gateway-bedrock"
 
 run_case "volumes-are-reowned: the folder entered is not compared with its name" fail \
 	'./scripts/volumes-are-reowned.sh' \
@@ -6670,10 +6820,66 @@ run_case "volumes-are-reowned: a link among the checkpoints is not removed" fail
 	"$(py 'edit("compose.yaml", "        find /vol/checkpoints -maxdepth 1 -type l -print -exec rm -f {} +\n", "")')" \
 	"follows a link planted at /vol/checkpoints/"
 
+run_case "volumes-are-reowned: the walk gives up a volume without saying so when a chown is refused" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if [ \"$$rc\" != 0 ] || [ -z \"$$other\" ]; then echo", "if false; then echo")')" \
+	"init-volumes goes on past a failed chown (call"
+
+run_case "volumes-are-reowned: the way back up is not asked where it leads" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "cd -P .. && [ \"$$PWD\" = \"$$here\" ] || own_lost \"$$here\"", "cd -P ..")')" \
+	"a folder carried away during the walk"
+
+run_case "volumes-are-reowned: a file made behind the walk keeps its old owner" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if [ \"$$walks\" = 3 ]; then", "if [ \"$$walks\" = 1 ]; then")')" \
+	"after two files made behind the walk"
+
+run_case "volumes-are-reowned: a name made of two of the names left alone is left alone too" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "for n in $$names; do [ \"$$n\" != \"$$e\" ] || continue 2; done", "case \" $$names \" in *\" $$e \"*) continue ;; esac")')" \
+	"gateway-openai gateway-bedrock does not belong to"
+
+run_case "volumes-are-reowned: a second name in the archive gives a stream away" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        find /vol/events/wardryx-policy-archive -maxdepth 1 ! -type d -links +1 -exec rm -f {} \";\"\n", "")')" \
+	"a stream linked into the archive"
+
+run_case "volumes-are-reowned: a second name in the traces volume gives the gateway's journal away" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "&& [ -z \"$$twice\" ]; then", "&& twice=\"\"; then")')" \
+	"a second name made behind the look"
+
+run_case "volumes-are-reowned: the names in a folder are judged while others can write it" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if chown -h 0 . && chmod go-w .; then", "if chown -h 0 .; then")')" \
+	"are judged while somebody else can write it"
+
+run_case "volumes-are-reowned: a folder loses its mode in the walk" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "*) chmod go+w . ;; esac", "*) : ;; esac")')" \
+	"does not have its mode after the walk"
+
+run_case "volumes-are-reowned: the archive is closed only when a look found something" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        chown 0:10001 /vol/events/wardryx-policy-archive\n        chmod 0750 /vol/events/wardryx-policy-archive\n", "        if [ -n \"$$(find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -print -quit)\" ]; then\n        chown 0:10001 /vol/events/wardryx-policy-archive\n        chmod 0750 /vol/events/wardryx-policy-archive\n        fi\n")')" \
+	"is looked at before root has taken and closed it"
+
+run_case "volumes-are-reowned: what was given away is never written out on the way" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit_all("compose.yaml", "given=0; sync -f . 2>/dev/null || sync; fi; }", "given=0; fi; }")')" \
+	"nothing was written out on the way"
+
+# This one needs the pinned busybox under the one-shot's own limits: a book of owners has no limit on processes.
+run_case "volumes-are-reowned: a deep tree runs the one-shot out of processes" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit_all("compose.yaml", "                own_walk \"$$here/$$e\"\n                cd -P .. && [ \"$$PWD\" = \"$$here\" ] || own_lost \"$$here\"\n", "                ( own_walk \"$$here/$$e\" ) || exit 1\n                cd -P ..\n")')" \
+	"a tree 60 folders deep"
+
 # A failed chown stops the one-shot (check F of volumes-are-reowned.sh, CLAUDE.md invariant 72).
 run_case "volumes-are-reowned: init-volumes goes on past a failed chown" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R -h 20101 /vol/keyryx && chmod 0700 /vol/keyryx\n")')" \
+	"$(py 'edit("compose.yaml", "        chown 0:10001 /vol/checkpoints; chmod 0750 /vol/checkpoints\n", "        chown 0:10001 /vol/checkpoints && chmod 0750 /vol/checkpoints\n")')" \
 	"init-volumes goes on past a failed chown (call"
 
 run_case "volumes-are-reowned: costcrew-init goes on past a failed chown" fail \
@@ -6683,7 +6889,7 @@ run_case "volumes-are-reowned: costcrew-init goes on past a failed chown" fail \
 
 run_case "volumes-are-reowned: a chown and its chmod on two lines still stop the body (must pass)" pass \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R -h 20101 /vol/keyryx\n        chmod 0700 /vol/keyryx\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        own 20101 /vol/keyryx\n        chmod 0700 /vol/keyryx\n")')" \
 	""
 
 run_case "record-plane-is-on-by-default: an unset WITH_RECORD turns the record plane off again" fail \
@@ -6759,7 +6965,7 @@ run_case "scopyx-broker: scopyx stops taking the key in the call" fail \
 
 run_case "scopyx-broker: the browser stops taking the key in the call" fail \
 	"$G21" \
-	"$(py 'edit("compose.yaml", "      SCOPYX_BACKEND: chromium\n      SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}\n      # As on scopyx above: the broker hands the key over in params._meta.\n      SCOPYX_ACCEPT_KEY_IN_META: \"1\"\n", "      SCOPYX_BACKEND: chromium\n      SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}\n")')" \
+	"$(py 'edit("compose.yaml", "      SCOPYX_BACKEND: chromium\n      SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}\n      # A longer page is cut here and marked as cut; the broker takes answers of 2 MiB (CLAUDE.md invariant 106).\n      SCOPYX_MAX_BYTES: \"1048576\"\n      # As on scopyx above: the broker hands the key over in params._meta.\n      SCOPYX_ACCEPT_KEY_IN_META: \"1\"\n", "      SCOPYX_BACKEND: chromium\n      SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}\n")')" \
 	"scopyx-browser does not take the key in params._meta"
 
 run_case "scopyx-broker: scopyx joins the agents network" fail \
@@ -6949,32 +7155,32 @@ run_case "console-proofs: the archive directory is open to other" fail \
 
 run_case "console-proofs: the archive directory is owned by another plane" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R -h 10002:10001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "own 20001:10001 /vol/events/wardryx-policy-archive;", "own 10002:10001 /vol/events/wardryx-policy-archive;")')" \
 	"want wardryx's uid"
 
 run_case "console-proofs: the archive directory is in a group the console is not in" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R -h 20001:20001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "own 20001:10001 /vol/events/wardryx-policy-archive;", "own 20001:20001 /vol/events/wardryx-policy-archive;")')" \
 	"not a group the console runs in"
 
 run_case "console-proofs: the archive is given away without a recursive chown" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown 20001:10001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "own 20001:10001 /vol/events/wardryx-policy-archive;", "chown 20001:10001 /vol/events/wardryx-policy-archive;")')" \
 	"a version in the archive is owned by"
 
 run_case "console-proofs: versions an earlier wardryx wrote stay 0600" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "        find /vol/events/wardryx-policy-archive -type f -exec chmod 0640 {} +\n", "")')" \
+	"$(py 'edit("compose.yaml", "        find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} + || true\n", "")')" \
 	"does not make a version an earlier wardryx wrote readable"
 
 run_case "console-proofs: versions are made readable by everyone" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "-type f -exec chmod 0640 {} +", "-type f -exec chmod 0644 {} +")')" \
+	"$(py 'edit("compose.yaml", "-type f ! -perm 0640 -exec chmod 0640 {} +", "-type f ! -perm 0640 -exec chmod 0644 {} +")')" \
 	"want 0640"
 
 run_case "console-proofs: versions are made writable by the group" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "-type f -exec chmod 0640 {} +", "-type f -exec chmod 0660 {} +")')" \
+	"$(py 'edit("compose.yaml", "-type f ! -perm 0640 -exec chmod 0640 {} +", "-type f ! -perm 0640 -exec chmod 0660 {} +")')" \
 	"want 0640"
 
 run_case "console-proofs: wardryx names no archive, so there is nothing to read" fail \
@@ -7344,7 +7550,7 @@ run_case "costcrew-reads-spend: an idle door gets a file written for it" fail \
 
 run_case "costcrew-reads-spend: the console is pinned below the empty-folder fix" fail \
 	"$CRS" \
-	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.13.0@", "ghcr.io/taipanbox/costcrew:v0.10.2@")')" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.14.0@", "ghcr.io/taipanbox/costcrew:v0.10.2@")')" \
 	"older than v0.11.0"
 
 run_case "costcrew-reads-spend: install.sh stops checking the export" fail \
@@ -7363,8 +7569,195 @@ run_case "costcrew-reads-spend: a longer export interval (must pass)" pass \
 
 run_case "manifest-is-true: a scheduled routine sits behind an operator profile" fail \
 	'./scripts/manifest-is-true.sh' \
-	"$(py 'edit("components.json", "\"verdryx-slo\": \"verdryx-slo\",", "\"verdryx-slo\": \"verdryx-slo\",\n          \"verdryx-drift\": \"verdryx-drift\",")')" \
+	"$(py 'edit("install.sh", " peer-sync routines\"", " peer-sync\"")')" \
 	"A routine no install starts is not scheduled"
+
+# invariants 103 and 104: the identity sweep runs by itself, and the drift check where a baseline is named.
+RBD='./scripts/routines-run-by-default.sh'
+
+run_case "routines-run-by-default: the sweep goes back behind a profile" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "    user: \"20004:10001\"\n", "    user: \"20004:10001\"\n    profiles: [\"manual\"]\n")')" \
+	"so an install does not start the sweep"
+
+run_case "routines-run-by-default: the sweep runs once and stops" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "      - --every\n      - 24h\n", "")')" \
+	"runs with --every None"
+
+run_case "routines-run-by-default: the sweep is not started again after a reboot" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "  idryx-detect:\n    <<: [*restart, *baseline]\n", "  idryx-detect:\n    <<: *baseline\n")')" \
+	"a reboot or a crash ends the sweep for good"
+
+run_case "routines-run-by-default: the idryx pin goes back before --every" fail \
+	"$RBD" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.5.0", "ghcr.io/taipanbox/idryx:v1.4.3")')" \
+	"idryx 1.5.0 is the first that takes --every"
+
+run_case "routines-run-by-default: the sweep does not read the OpenAI door" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "      - --load\n      - tokenfuse:/var/lib/stack/events/tokenfuse-openai.ndjson\n      - --format\n", "      - --format\n")')" \
+	"an agent of that door is never judged"
+
+run_case "routines-run-by-default: the findings stay in the log" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n", "")')" \
+	"its findings never reach heraldyx"
+
+run_case "routines-run-by-default: the findings carry a fixed trust domain" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "${IDRYX_TRUST_DOMAIN:-${RECORD_TRUST_DOMAIN:-local}}", "${IDRYX_TRUST_DOMAIN:-local}")')" \
+	"trust domain is 'local', want 'acme.example'"
+
+run_case "routines-run-by-default: a capital letter in the trust domain reaches idryx" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "low=\"$(printf '"'%s'"' \"$td\" | LC_ALL=C tr '"'[:upper:]' '[:lower:]'"')\"", "low=\"$td\"")')" \
+	"a domain with a capital letter: got"
+
+run_case "routines-run-by-default: the drift check starts with no baseline" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "  VERDRYX_DRIFT_ON=0\n  [ -z \"$base\" ] || VERDRYX_DRIFT_ON=1\n", "  VERDRYX_DRIFT_ON=1\n")')" \
+	"no baseline anywhere: got"
+
+run_case "routines-run-by-default: a saved baseline is forgotten on a plain re-run" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "    base=\"$(slo_env_get ROUTINE_VERDRYX_BASELINE)\"\n", "    base=\"\"\n")')" \
+	"a plain re-run with a saved baseline: got"
+
+run_case "routines-run-by-default: an empty baseline does not take the saved one away" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "slo_env_drop ROUTINE_VERDRYX_BASELINE; fi", ":; fi")')" \
+	"the saved baseline after an empty one: got"
+
+run_case "routines-run-by-default: the drift profile is never started" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "if [ \"$VERDRYX_DRIFT_ON\" = 1 ]; then UP_PROFILES+=(--profile routines); fi\n", "")')" \
+	"does not start the routines profile"
+
+run_case "routines-run-by-default: the block is gone (measured nothing)" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "# routines: begin\n", "# routines block\n")')" \
+	"the installer was NOT measured"
+
+run_case "routines-run-by-default: a comment is reworded (must pass)" pass \
+	"$RBD" \
+	"$(py 'edit("install.sh", "# Two routines of the box that need", "# Two of the routines here that need")')"
+
+run_case "drills-broker: a call that names no server has nowhere to go" fail \
+	'./scripts/drills-reach-the-broker.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_MCP_UPSTREAM: http://typryx:4320/mcp\n", "")')" \
+	"the broker has no default server"
+
+run_case "drills-broker: the default server is the web" fail \
+	'./scripts/drills-reach-the-broker.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_MCP_UPSTREAM: http://typryx:4320/mcp\n", "      TOKENFUSE_MCP_UPSTREAM: http://scopyx:4300/\n")')" \
+	"not the typed plane"
+
+# invariant 106: the broker fits its memory. Each fault takes the sum over the limit, leaves a number to the image, or
+# lets a tool server take or send what the broker refuses.
+run_case "broker-memory: twice the calls in the same memory" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"8\"", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"16\"")')" \
+	"over the broker's limit"
+
+run_case "broker-memory: the memory limit goes back to 512m" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "(CLAUDE.md invariant 106).\n    mem_limit: 1g\n", "(CLAUDE.md invariant 106).\n    mem_limit: 512m\n")')" \
+	"over the broker's limit of 512 MiB"
+
+run_case "broker-memory: the largest answer is left to the image" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES: \"2097152\"\n", "")')" \
+	"does not set TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES"
+
+run_case "broker-memory: the largest request is left to the image" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_MAX_BODY_BYTES: \"1048576\"\n", "")')" \
+	"does not set TOKENFUSE_MAX_BODY_BYTES"
+
+run_case "broker-memory: a request typryx takes is refused by the broker" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_MAX_BODY_BYTES: \"1048576\"", "TOKENFUSE_MAX_BODY_BYTES: \"65536\"")')" \
+	"which typryx and scopyx take"
+
+run_case "broker-memory: a browser page is longer than an answer" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 's = open("compose.yaml").read(); i = s.index("\n  scopyx-browser:\n"); j = s.index("SCOPYX_MAX_BYTES: \"1048576\"", i); open("compose.yaml", "w").write(s[:j] + "SCOPYX_MAX_BYTES: \"33554432\"" + s[j + 27:])')" \
+	"scopyx-browser: a page of 32 MiB"
+
+run_case "broker-memory: the broker is gone (measured nothing)" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "\n  tokenfuse-mcp-broker:\n", "\n  tokenfuse-mcp-door:\n")')" \
+	"measured NOTHING"
+
+run_case "broker-memory: fewer calls (must pass)" pass \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"8\"", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"6\"")')"
+
+# invariant 105: a held call, approved by a person who saw it, passes once.
+HCO='./scripts/a-held-call-passes-once.sh'
+
+run_case "a-held-call-passes-once: the walk stops looking at the second repeat" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "if held(\"2+2\", \"one approval opened the call twice\") == first:", "if False:")')" \
+	"B. opens-twice: the walk ends OK"
+
+run_case "a-held-call-passes-once: the walk never repeats the approved call" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "if call(\"2+2\")[0] != \"passed\":", "if False:")')" \
+	"B. repeat-held: the walk"
+
+run_case "a-held-call-passes-once: the walk does not try other arguments" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "if held(\"3+1\", \"the grant opened a call with other arguments\") == first:", "if False:")')" \
+	"B. opens-others: the walk"
+
+run_case "a-held-call-passes-once: the walk does not try a bare key" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "refused(decide(first), \"approver_statement_required\", \"an admin key alone decided a held call\")", "pass")')" \
+	"B. key-approves: the walk ends OK"
+
+run_case "a-held-call-passes-once: the walk does not try an unread call" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "refused(decide(first, statement(first, seen[\"tool_call_digest\"], \"none\")), \"approver_statement_mismatch\",\n        \"a person who was not shown the arguments approved the call\")", "pass")')" \
+	"B. unread-approved: the walk ends OK"
+
+run_case "a-held-call-passes-once: the walk does not try a call too long to show" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "refused(decide(long_call, statement(long_call, unseen[\"tool_call_digest\"], \"none\")), \"preview_required\",\n        \"a call whose arguments are too long to be shown was approved\")", "pass")')" \
+	"B. long-approved: the walk ends OK"
+
+run_case "a-held-call-passes-once: the walk signs a statement wardryx would refuse" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "\"typ\": \"approver-statement+jwt\"", "\"typ\": \"JWT\"")')" \
+	"A. the walk does not end OK"
+
+run_case "a-held-call-passes-once: the walk prints the statement" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "status, answer = decide(first, statement(first, seen[\"tool_call_digest\"], seen[\"pvd\"]))\n", "status, answer = decide(first, statement(first, seen[\"tool_call_digest\"], seen[\"pvd\"]))\nprint(answer)\n")')" \
+	"prints a key, a token or a statement"
+
+run_case "a-held-call-passes-once: the workflow stops walking the path" fail \
+	"$HCO" \
+	"$(py 'edit(".github/workflows/install.yml", "          sudo python3 \"$GITHUB_WORKSPACE/.github/held-call.py\" /opt/agent-stack\n", "          true\n")')" \
+	"does not walk the path"
+
+run_case "a-held-call-passes-once: the document forgets that the pass is one" fail \
+	"$HCO" \
+	"$(py 'edit("docs/holds-and-record.md", "passes once", "passes")')" \
+	"does not say: passes once"
+
+run_case "a-held-call-passes-once: the walk is gone (measured nothing)" fail \
+	"$HCO" \
+	"$(py 'import os
+os.remove(".github/held-call.py")')" \
+	"measured NOTHING"
+
+run_case "a-held-call-passes-once: a comment in the walk is reworded (must pass)" pass \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "# DER: SEQUENCE { INTEGER r, INTEGER s }, both short for P-256;", "# DER: SEQUENCE { INTEGER r, INTEGER s }, each short for P-256;")')"
+
 # invariant 81 (stack-single#62): no fresh .env over a stack whose volumes are already on the box.
 EGV='./scripts/env-is-not-regenerated-over-a-stack.sh'
 
@@ -7490,6 +7883,11 @@ run_case "bus-writers: the table names the wrong uid" fail \
 	"$BWP" \
 	"$(py 'edit("install.sh", "20005:10001:-:typryx.ndjson", "20006:10001:-:typryx.ndjson")')" \
 	"BUS_WRITERS asks about typryx.ndjson as uid 20006"
+
+run_case "bus-writers: the file made ahead of its writer drops out of the table" fail \
+	'./scripts/bus-writers-are-probed.sh' \
+	"$(py 'edit("install.sh", " 65532:10001:-:idryx-risk.ndjson", "")')" \
+	"idryx-risk.ndjson is created on the bus for uid 65532 and BUS_WRITERS does not ask about it"
 
 run_case "bus-writers: the probe drops a writer's extra group" fail \
 	"$BWP" \
@@ -7753,13 +8151,13 @@ CAT='./scripts/console-reads-the-assure-tabs.sh'
 
 run_case "console-assure: the console goes back to genaryx-console" fail \
 	"$CAT" \
-	"$(py 'edit("compose.yaml", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}\n    networks:\n      - core\n      - agents\n", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx-console:v1.14.0@sha256:583fcbe19330c461c6de7784f383620feaabf3f7474f977917570b6dfd3641ca}\n    networks:\n      - core\n      - agents\n")')" \
+	"$(py 'edit("compose.yaml", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}\n    networks:\n      - core\n      - agents\n", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx-console:v1.14.0@sha256:583fcbe19330c461c6de7784f383620feaabf3f7474f977917570b6dfd3641ca}\n    networks:\n      - core\n      - agents\n")')" \
 	"not genaryx's own release image"
 
 run_case "console-assure: a routine runs another console image" fail \
 	"$CAT" \
 	"$(py 's = open("compose.yaml").read()
-a = "ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3"
+a = "ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7"
 i = s.rindex(a)
 open("compose.yaml", "w").write(s[:i] + "ghcr.io/taipanbox/genaryx:v0.1.1@sha256:" + "1" * 64 + s[i + len(a):])')" \
 	"the console's image is one pin"
@@ -7816,7 +8214,7 @@ run_case "console-image: the approver key set is asked of the first image compos
 
 run_case "console-image: the preview key is asked of the first image compose lists" fail \
 	'./scripts/preview-key-is-wired.sh' \
-	"$(py 'edit("install.sh", "    img=\"$(console_image)\" || img=\"\"\n", "    img=\"$(\"${COMPOSE[@]}\" config --images console 2>/dev/null | head -1)\" || img=\"\"\n")')" \
+	"$(py 'edit("install.sh", "\n    img=\"$(console_image)\" || img=\"\"\n", "\n    img=\"$(\"${COMPOSE[@]}\" config --images console 2>/dev/null | head -1)\" || img=\"\"\n")')" \
 	"did not set WARDRYX_PREVIEW_RECIPIENT"
 
 run_case "console-assure: a box built from source keeps the old console tag" fail \
@@ -8580,7 +8978,7 @@ run_case "peer-revocations: a peer with no address is written with no line" fail
 
 run_case "peer-revocations: the carrier leaves the installer-managed profiles" fail \
 	"$PRC" \
-	"$(py 'edit("install.sh", " slo-signal peer-sync\"", " slo-signal\"")')" \
+	"$(py 'edit("install.sh", " slo-signal peer-sync routines\"", " slo-signal routines\"")')" \
 	"not in PROFILES_INSTALLED"
 
 run_case "peer-revocations: a comment above the address rule is reworded (must pass)" pass \
@@ -8849,6 +9247,234 @@ run_case "keys-verb: there is no compose.yaml (measured nothing)" fail \
 run_case "keys-verb: a reworded comment is not a fault" pass \
 	'KEYS_ONLY="static|rotate trailryx-root$" ./scripts/keys-verb-is-safe.sh' \
 	"$(py 'edit("install.sh", "# ---- one at a time ----", "# ---- one change at a time ----")')"
+
+# invariant 100: every secret the installer makes has a rotation class, a rotation changes both ends at once and ends
+# when each plane refuses the old value, and custody can start again from new roots with the old ones moved aside.
+
+run_case "minted-secret: the installer makes a secret nobody gave a class" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "  add_env_default CLOSURE_SECRET \"$(gen 48)\"", "  add_env_default NEW_PLANE_KEY \"$(gen 40)\"\n  add_env_default CLOSURE_SECRET \"$(gen 48)\"")')" \
+	"makes a secret that no row of SECRETS_TABLE is for"
+
+run_case "minted-secret: a row is taken out of the table" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "CLOSURE_SECRET|internal|CLOSURE_SECRET|closure/secret\n", "")')" \
+	"makes CLOSURE_SECRET, which has no rotation class"
+
+run_case "minted-secret: an outside secret has no word on what to do" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "    SMTP_PASS) echo ", "    SMTP_PASX) echo ")')" \
+	"secrets_advice does not say what to do about it"
+
+run_case "minted-secret: the retired keys can be committed" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit(".gitignore", "keyryx.retired-*/\n", "")')" \
+	".gitignore does not name keyryx.retired-*/"
+
+run_case "minted-secret: compose hands a credential nobody gave a class" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "OPENAI_DOOR_CLIENT_KEYS|external|OPENAI_DOOR_CLIENT_KEYS|\n", "")')" \
+	"hands OPENAI_DOOR_CLIENT_KEYS to a service, and no row of SECRETS_TABLE is for it"
+
+run_case "minted-secret: a service mounts keys nobody gave a class" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "TYPRYX_OPENAI_KEY_FILE|typed\n", "TYPRYX_OPENAI_KEY_FILE|\n")')" \
+	"mounts ./typed into a service"
+
+run_case "secrets-verb: an entry the operator added is not named" fail \
+	'SECRETS_ONLY="^list" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_added", "if [ -n \"$key\" ] && secrets_holds \"$known\" \"$key\"; then continue; fi", "continue")')" \
+	"an entry the operator added, or the second door's keys, is not named"
+
+run_case "secrets-verb: a stopped plane keeps the old value" fail \
+	'SECRETS_ONLY="a stopped plane" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_running", "docker ps -a --filter", "docker ps --filter")')" \
+	"is stopped with another value than .env"
+
+run_case "secrets-verb: a stopped plane that cannot be made again is passed over" fail \
+	'SECRETS_ONLY="a stopped plane" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_asleep", "|| secrets_stop \"$svc is stopped and holds", "|| true \"$svc is stopped and holds"); within("install.sh", "secrets_carry", "[ -z \"$SECRETS_ASLEEP\" ] || secrets_stop", "true || secrets_stop")')" \
+	"a stopped plane that cannot be made again: ended 0"
+
+run_case "secrets-verb: a stopped plane is started" fail \
+	'SECRETS_ONLY="a stopped plane" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_asleep", "up --no-start --no-deps \"$svc\"", "up -d --no-deps \"$svc\"")')" \
+	"was stopped, and was started"
+
+run_case "secrets-verb: there is no secrets command" fail \
+	'SECRETS_ONLY="static" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "# secrets: begin\n", "# secretz: begin\n")')" \
+	"there is no \`secrets\` command"
+
+run_case "secrets-verb: an install goes on over an open rotation" fail \
+	'SECRETS_ONLY="static" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "\nrollback_floor_check\nsecrets_install_guard\nkeys_unfinished", "\nrollback_floor_check\nkeys_unfinished")')" \
+	"an install does not stop at a rotation that is open"
+
+run_case "secrets-verb: one end is changed and the other is not" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_swapped", "*) out=\"$out$before${SECRETS_NEW[i]}\" ;;", "*) out=\"$out$before${SECRETS_NEW[i]}\"; break ;;")')" \
+	"still holds the old CLOUDS in"
+
+run_case "secrets-verb: a value is changed inside a longer word" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_swapped", "*[A-Za-z0-9_-]*) out=", "no-such-pair) out=")')" \
+	"a line of .env that holds no rotated secret was changed"
+
+run_case "secrets-verb: the old value is not shown to its plane" fail \
+	'SECRETS_ONLY="still taken" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_judge", "[ \"$new_said\" = taken ] && [ \"$old_said\" = refused ]", "[ \"$new_said\" = taken ]")')" \
+	"wardryx keeps the old value: ended 0"
+
+run_case "secrets-verb: no answer counts as a refusal" fail \
+	'SECRETS_ONLY="still taken" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_door", "401|403) echo refused ;; *) echo unknown", "401|403) echo refused ;; *) echo refused")')" \
+	"a plane that says nothing: ended 1"
+
+run_case "secrets-verb: the database keeps its old password" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_carry", "|| secrets_db_alter \"${SECRETS_NEW[i]}\"", "|| true")')" \
+	"the database keeps another password than .env"
+
+run_case "secrets-verb: a plane that runs with an old value is not looked for" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_holders", "if secrets_holds \"$env\" \"$old\"; then", "if false; then")')" \
+	"tokenfuse-cloud runs with another value than .env"
+
+run_case "secrets-verb: a plane Docker does not show is a clean one" fail \
+	'SECRETS_ONLY="Docker does not say" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_holders", "[ \"$left\" -gt 0 ] || secrets_stop \"Docker did not show", "[ \"$left\" -gt 0 ] || break || secrets_stop \"Docker did not show")')" \
+	"Docker does not say for a minute: ended"
+
+run_case "secrets-verb: a plane that reads a key file is not started again" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_restart", "  secrets_runs \"$2\" || return 0\n", "  return 0\n")')" \
+	"record-seal started before a file it reads was changed"
+
+run_case "secrets-verb: the operator's own keys are changed on the box alone" fail \
+	'SECRETS_ONLY="rotate one name" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_class", "[ \"$(tool_hold_env_get GATEWAY_IDENTITY_MINTED)\" != 1 ] || class=internal", "class=internal")')" \
+	"a key of the operator's own file was changed on the box alone"
+
+run_case "secrets-verb: resume makes a third value" fail \
+	'SECRETS_ONLY="a plane that does not come back" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_finish", "if ! secrets_marked ready \"$id\"; then", "if true; then")')" \
+	"resume ended with a value the first run did not make"
+
+run_case "secrets-verb: what was typed is repeated" fail \
+	'SECRETS_ONLY="refused" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_main", "die \"there is no secret of that name;", "die \"there is no secret of that name, $name;")')" \
+	"what was typed is repeated"
+
+run_case "secrets-verb: a rekey goes on without the word" fail \
+	'SECRETS_ONLY="refused" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_begin", "[ \"$word\" = rekey ] || die", "[ -n \"$word\" ] || die")')" \
+	"refused, rekey, another word: ended 0"
+
+run_case "secrets-verb: the held calls are not named" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_begin", "if secrets_pending; then secrets_pending_said; else", "if secrets_pending; then :; else")')" \
+	"are not counted and named"
+
+run_case "secrets-verb: held calls wardryx did not list are none" fail \
+	'SECRETS_ONLY="custody dead" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_pending", "[ \"$TOOL_HOLD_STATUS\" = 200 ] || return 1", "[ \"$TOOL_HOLD_STATUS\" = 200 ] || return 0")')" \
+	"held calls wardryx did not list are not said to be unknown"
+
+run_case "secrets-verb: a rekey deletes the old keys" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_move", "mv \"$STACK_DIR/keyryx\" \"$dir/keyryx\"", "rm -rf \"$STACK_DIR/keyryx\"")')" \
+	"the old keyryx/root.key is not in"
+
+run_case "secrets-verb: a rekey leaves the old pins" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_pin", "    keys_pins_apply \"$key\"\n", "    :\n")')" \
+	"TRAILRYX_KEYRYX_KID is not the new custody"
+
+run_case "secrets-verb: the old public keys are not kept" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_save", "for name in wardryx-approval trailryx-root keyryx.delegation-root; do", "for name in wardryx-approval; do")')" \
+	"the public half of the old record key is not kept"
+
+run_case "secrets-verb: a way back is offered after the volumes are emptied" fail \
+	'SECRETS_ONLY="back by hand" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_stop", "&& ! secrets_marked emptied \"$SECRETS_REKEY\"; then", "; then")')" \
+	"a way back is offered after a volume was emptied"
+
+run_case "secrets-verb: a rekey does not wait for the witness" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_revoke", "if keys_until \"\" keys_covered key_revoked \"$last\"; then", "if false; then")')" \
+	"the witness was not waited for"
+run_case "minted-secret: a volume nobody said holds no key" fail \
+	'./scripts/every-minted-secret-has-a-rotation-class.sh' \
+	"$(py 'edit("compose.yaml", "\nvolumes:\n", "\nvolumes:\n  newstate:\n")')" \
+	"the volume newstate is in no row"
+
+run_case "minted-secret: a webhook is handed to a service" fail \
+	'./scripts/every-minted-secret-has-a-rotation-class.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_CLOUD_HOST: 0.0.0.0\n", "      TOKENFUSE_CLOUD_HOST: 0.0.0.0\n      HERALDYX_WEBHOOK: ${HERALDYX_WEBHOOK:-}\n")')" \
+	"hands HERALDYX_WEBHOOK to a service"
+
+run_case "minted-secret: a key is made with wg genkey" fail \
+	'./scripts/every-minted-secret-has-a-rotation-class.sh' \
+	"$(py 'edit("install.sh", "# secrets: begin\n", "# secrets: begin\nnew_tunnel_key() { wg genkey; }\n")')" \
+	"makes a secret that no row of SECRETS_TABLE is for: new_tunnel_key"
+
+run_case "secrets-verb: an install goes on over an open rekey" fail \
+	'SECRETS_ONLY="an install and" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_install_guard", "&& [ \"${SECRETS_I_OP[id]}\" = rotate ] && secrets_marked swapped \"$id\"; then", "; then")')" \
+	"an install went on over an open rekey"
+
+run_case "secrets-verb: a rekey says that nothing was changed" fail \
+	'SECRETS_ONLY="disk inside" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_no_start", "if [ -n \"${SECRETS_REKEY:-}\" ]; then", "if false; then")')" \
+	"and says that nothing was changed"
+
+run_case "secrets-verb: a one-off with an old value is passed over" fail \
+	'SECRETS_ONLY="a one-off" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_carry", "\n  secrets_oneoffs", "\n  :")')" \
+	"a one-off with an old value is not named"
+
+run_case "secrets-verb: a peer is not told" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_finish", "still takes the old root", "is fine")')" \
+	"a peer is not told"
+
+run_case "secrets-verb: two names hold one value" fail \
+	'SECRETS_ONLY="one value" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_twins", "= \"$v\" ]", "= \"$v.\" ]")')" \
+	"one value under two names, rotate: ended 1"
+
+run_case "secrets-verb: a killed rekey does not say how to go back" fail \
+	'SECRETS_ONLY="back by hand" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_unfinished", "then rekey_undo_words \"$id\"; echo; fi", "then :; fi")')" \
+	"does not say how to undo it"
+
+run_case "secrets-verb: the model does not know who holds a value" fail \
+	'SECRETS_ONLY="^static" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_CLOUD_HOST: 0.0.0.0\n", "      TOKENFUSE_CLOUD_HOST: 0.0.0.0\n      SPARE: ${GATEWAY_ADMIN}\n")')" \
+	"compose hands GATEWAY_ADMIN to tokenfuse-cloud and the model does not know"
+
+run_case "secrets-verb: what stops is not said at the terminal" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_rotate", "note \"agent calls are refused", "true \"agent calls are refused")')" \
+	"what stops is not said before it starts: agent calls"
+
+run_case "secrets-verb: a plane Docker still lists for a moment ends the rekey" fail \
+	'SECRETS_ONLY="slow to stop" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_quiet", "left=15\n", "left=1\n")')" \
+	"a plane Docker lists 1 time(s) after its stop: rekey ended"
+
+run_case "secrets-verb: a plane that never stops is passed over" fail \
+	'SECRETS_ONLY="slow to stop" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_quiet", "|| secrets_stop \"$svc $why\"", "|| break")')" \
+	"a plane that never stops: ended 0"
+
+run_case "secrets-verb: a plane that is up again is not looked for" fail \
+	'SECRETS_ONLY="slow to stop" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_quiet", "        again=1\n", "")')" \
+	"a plane that is up again: the volumes were moved under"
+# end of invariant 100
 
 
 run_case "teeth-shards-cover-every-case: the shard filter is gone, so every shard runs everything" fail \

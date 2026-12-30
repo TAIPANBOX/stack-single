@@ -40,8 +40,19 @@ lines = src.splitlines()
 problems = []
 
 
+# keyryx_prepare is written above the preflight because `keys rekey` makes new roots with it too (invariant 100). What
+# counts is where it runs, so its body is passed over, and a call of it above the preflight is a side effect.
+defined, inside = set(), False
+for i, l in enumerate(lines, 1):
+    inside = (inside or l == "# keyryx-prepare: begin") and l != "# keyryx-prepare: end"
+    if inside:
+        defined.add(i)
+
+
 def first_line(pattern, skip_comment=True):
     for i, l in enumerate(lines, 1):
+        if i in defined:
+            continue
         if skip_comment and l.lstrip().startswith("#"):
             continue
         if re.search(pattern, l):
@@ -59,6 +70,7 @@ SIDE_EFFECTS = {
     "apt-get": r'^\s*apt-get\s',
     "systemctl": r'^\s*systemctl\s',
     "mkdir": r'^\s*mkdir\s',
+    "keyryx_prepare": r'^keyryx_prepare\b(?!\()',
     "a download": r'^\s*(curl\s[^|]*-o|fetch)\s',
     "a clone": r'^\s*git clone',
 }

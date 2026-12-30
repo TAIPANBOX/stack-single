@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Enforces invariant 49 of CLAUDE.md (1.4.0, D7 and D8): every volume a service mounts read-write
-# is given to that service's uid, recursively, by a root one-shot on every `up`. The uid is read
+# belongs to that service's uid, every file in it, after a root one-shot on every `up`. The uid is read
 # from compose.yaml's own `user:` line for the service, never written into this script.
 #
 # WHY. A named volume keeps the owner of the files an earlier release wrote, and the one-shots
@@ -16,9 +16,9 @@
 #   B. THE ONE-SHOTS. Every root service (`user: "0:0"`) whose command is a shell body: init-volumes
 #      and any add-on one-shot such as costcrew-init. Each body is lifted out of compose.yaml and run
 #      in a scratch root with chown and chmod RECORDED, not run for real.
-#   C. THE RE-OWN. A writer's volume must be given to its uid by a recursive chown (`chown -R`) at
-#      the one-shot path that mounts that volume, or below it. A non-recursive chown is not a re-own:
-#      it leaves the files an earlier uid wrote where they were.
+#   C. THE RE-OWN. A file two folders inside a writer's volume must be given to its uid at the one-shot path that
+#      mounts that volume, or below it. The top alone is not a re-own: it leaves the files an earlier uid wrote
+#      where they were. A volume whose top is root's holds one named file for its writer, and that file is asked.
 #   D. SHARED VOLUMES. `events` and `checkpoints` are shared bus volumes with one owner per file
 #      (CLAUDE.md invariants 10 and 41, gated by bus-has-a-writer.sh and
 #      no-plane-writes-another-planes-stream.sh). They are excluded here, and the exclusion is printed.
@@ -26,6 +26,7 @@
 #      WG_SOCKET_GID, mode 2770), and bus-has-a-writer.sh requires that group to be the gid of every
 #      non-root service that writes it (the console, whose user is pinned from 2026-11-12).
 #   E. MEASURED SOMETHING. The gate refuses to report OK when it found no writer, or no one-shot body.
+#   H. THE CASES, RUN (scripts/testdata/reown/): what the walk does and when it does not walk, in the pinned busybox.
 #   G. A PLANTED LINK IS NOT FOLLOWED. The one-shots run as root in trees another uid writes: the
 #      gateway owns `traces`, focus-export owns `focus`, and before 1.4.0 a plane could write the bus
 #      directory. Each folder and file a body gives away by name below such a mount is replaced by a
@@ -117,6 +118,11 @@ if ! grep -q 'mkdir -p /vol/' "$scratch/bodies/init-volumes.sh" 2>/dev/null; the
 fi
 
 # Run each body in its own scratch root, with chown and chmod recorded and nothing owned for real.
+# Nothing is owned for real in A, F and G, so the look at owners is answered here: each folder has something to give once,
+# and again after a refusal. One walk of each volume, as on a box, and not three.
+# shellcheck disable=SC2016
+LOOK='find() { case "$*" in *" -user "*) k="$SEEN/$(printf %s "$1" | tr / _)"; if [ ! -e "$k" ] || [ -s "$NO" ]; then : >"$k"; echo "$1"; fi ;; *) command find "$@" ;; esac; }'
+seen() { rm -rf "$scratch/seen"; mkdir "$scratch/seen"; printf 'SEEN="%s"\nNO="%s"\n%s\n' "$scratch/seen" "$1" "$LOOK"; }
 LOG="$scratch/chown.log"
 : >"$LOG"
 for f in "$scratch"/bodies/*.sh; do
@@ -124,9 +130,16 @@ for f in "$scratch"/bodies/*.sh; do
   mkdir -p "$root"
   # Every volume the body names is mounted in the scratch root, as compose mounts it, before the body runs.
   for v in $(grep -o '/vol/[A-Za-z0-9_-]*' "$f" | sort -u); do mkdir -p "$root$v"; done
+  # A file an earlier uid wrote, two folders down, in every place the body gives an owner to.
+  for v in $(sed -nE 's#^ *([^#]*; )?own [0-9:]+ (/vol/[^ ;]*).*#\2#p' "$f"); do mkdir -p "$root$v/probe/in"; : >"$root$v/probe/in/f"; done
   sed "s#/vol/#$root/vol/#g; s#/vol\([ \"]\)#$root/vol\1#g" "$f" >"$root.body"
-  cat >"$root.run" <<PRELUDE
-chown() { echo "\$(basename "$f" .sh) chown \$*" >>"$LOG"; }
+  seen /dev/null >"$root.run"
+  cat >>"$root.run" <<PRELUDE
+chown() { # a name given from inside its folder is recorded with the folder in front
+  l="\$(basename "$f" .sh) chown"
+  for a; do case "\$a" in .) a="\$(pwd -P)" ;; ./*) a="\$(pwd -P)/\${a#./}" ;; esac; l="\$l \$a"; done
+  echo "\$l" >>"$LOG"
+}
 chmod() { echo "\$(basename "$f" .sh) chmod \$*" >>"$LOG"; }
 PRELUDE
   cat "$root.body" >>"$root.run"
@@ -147,8 +160,21 @@ for f in "$scratch"/bodies/*.sh; do
   root="$scratch/root-$b"
   calls="$(grep -c "^$b chown " "$LOG" || true)"
   i=1
+  # The walk is one function, so its calls are refused in the first volume it walks; every other chown is a line of
+  # its own and is refused one by one.
+  walked="$(sed -nE 's#^ *([^\#]*; )?own [0-9:]+ (/vol/[^/ ;]*).*#\2/#p' "$f" | sort -u)"; first="${walked%%$'\n'*}"
   while [ "$i" -le "$calls" ]; do
-    { printf '__c=0\nchown() { __c=$((__c + 1)); [ "$__c" != %s ] || return 1; }\nchmod() { :; }\n' "$i"; cat "$root.body"; } >"$root.fail"
+    call="$(grep "^$b chown " "$LOG" | sed -n "${i}p")/"; at="/vol/${call##*/vol/}"; at="/vol/$(cut -d/ -f3 <<<"$at")/"
+    case "$call" in *" -h "*) if [ "$at" != "$first" ] && grep -qxF "$at" <<<"$walked"; then i=$((i + 1)); continue; fi ;; esac
+    # Counted in a file: a chown inside the walk runs in a subshell, and a variable set there is lost.
+    # Once refused, the same call is refused again: own looks at what is left and walks once more.
+    : >"$root.count"; : >"$root.no"
+    { seen "$root.no"; printf 'COUNT="%s"; NTH=%s\n' "$root.count" "$i"
+      cat <<'PRELUDE'
+chown() { echo . >>"$COUNT"; if [ "$(grep -c . "$COUNT")" = "$NTH" ]; then echo "$PWD $*" >"$NO"; fi; [ "$PWD $*" != "$(cat "$NO")" ]; }
+chmod() { :; }
+PRELUDE
+      cat "$root.body"; } >"$root.fail"
     fails_tried=$((fails_tried + 1))
     if sh -eu "$root.fail" >/dev/null 2>&1; then
       fail "$b goes on past a failed chown (call $i: chown $(grep "^$b chown " "$LOG" | sed -n "${i}p" | cut -d' ' -f3- | sed "s#$root##g")) and ends 0: under sh -e a command before && does not stop the body"
@@ -163,7 +189,8 @@ fi
 # G. A PLANTED LINK IS NOT FOLLOWED.
 while read -r b _ words; do
   case " $words " in
-    *" -R "*) case " $words " in *" -h "*) ;; *) fail "$b gives a tree away with a recursive chown that has no -h: chown ${words//$scratch\/root-$b/}" ;; esac ;;
+    *" -R "*) case " $words " in *" -h "*) ;; *) fail "$b gives a tree away with a recursive chown that has no -h: chown ${words//$scratch\/root-$b/}" ;; esac
+      fail "$b walks a tree with chown -R, which goes by path: a folder swapped for a link on the way gives away another volume. Use own: chown ${words//$scratch\/root-$b/}" ;;
   esac
 done < <(grep ' chown ' "$LOG" || true)
 mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
@@ -177,7 +204,7 @@ plant() { # NAME PATH PRELUDE STOPS: run init-volumes with PATH a link to a dire
   mkdir -p "$root/vol/keyryx/victim" "$(dirname "$root$2")"
   chmod 0700 "$root/vol/keyryx/victim"
   ln -s "$root/vol/keyryx/victim" "$root$2"
-  { printf 'ROOT="%s"\nLINK="%s"\nchown() { :; }\n%s\n' "$root" "$root$2" "$3"
+  { seen /dev/null; printf 'ROOT="%s"\nLINK="%s"\nchown() { :; }\n%s\n' "$root" "$root$2" "$3"
     sed "s#/vol/#$root/vol/#g; s#/vol\([ \"]\)#$root/vol\1#g" "$scratch/bodies/init-volumes.sh"; } >"$scratch/link.run"
   sh -eu "$scratch/link.run" >"$scratch/link.out" 2>&1 || rc=$?
   links_tried=$((links_tried + 1))
@@ -202,7 +229,7 @@ for d in /vol/traces/gateway-openai /vol/traces/gateway-bedrock /vol/focus/gatew
   rm -rf "$root"
   for v in $(grep -o '/vol/[A-Za-z0-9_-]*' "$scratch/bodies/init-volumes.sh" | sort -u); do mkdir -p "$root$v"; done
   echo kept >"$root$d"
-  { printf 'chown() { :; }\n'; sed "s#/vol/#$root/vol/#g; s#/vol\([ \"]\)#$root/vol\1#g" "$scratch/bodies/init-volumes.sh"; } >"$scratch/file.run"
+  { seen /dev/null; printf 'chown() { :; }\n'; sed "s#/vol/#$root/vol/#g; s#/vol\([ \"]\)#$root/vol\1#g" "$scratch/bodies/init-volumes.sh"; } >"$scratch/file.run"
   if sh -eu "$scratch/file.run" >"$scratch/file.out" 2>&1; then fail "init-volumes ends 0 with a plain file at $d"; fi
   v="${d#/vol/}"
   if ! grep -q "$d is a file" "$scratch/file.out" || ! grep -q "agent-stack_${v%%/*}" "$scratch/file.out"; then
@@ -215,7 +242,8 @@ for f in $(grep -o '\[ -e /vol/\(events\|checkpoints\)/[a-z.-]* \]' "$scratch/bo
 done
 [ "$links_tried" -ge 20 ] || fail "only $links_tried planted link(s) were tried, so what the one-shot follows was not measured"
 
-python3 - "$scratch" "$LOG" <<'PY'
+rc=0
+python3 - "$scratch" "$LOG" <<'PY' || rc=$?
 import json, re, sys
 out, log = sys.argv[1], sys.argv[2]
 m = json.load(open(out + "/mounts.json"))
@@ -254,8 +282,9 @@ for name, s in sorted(services.items()):
         checked += 1
         ok = False
         for b, target in owner:
+            roots = any(o == b and "0" == w[-2].split(":")[0] and w[-1].endswith(target) for o, w in chowns)
             for oneshot, words in chowns:
-                if oneshot != b or "-R" not in words:
+                if oneshot != b or "-h" not in words:
                     continue
                 owners = [w for w in words if re.match(r"^\d+(:\d+)?$", w)]
                 paths = [w for w in words if w.startswith("/")]
@@ -263,11 +292,11 @@ for name, s in sorted(services.items()):
                     continue
                 # The sandbox root is in front of the path; the volume's own path is what follows /vol/.
                 norm = [p[p.find("/vol/"):] if "/vol/" in p else p for p in paths]
-                if any(p == target or p.startswith(target + "/") for p in norm):
+                if any(p.startswith(target + "/") and (roots or p.endswith("/probe/in/f")) for p in norm):
                     ok = True
         if not ok:
             target = owner[0][1]
-            problems.append(f"{name} (uid {uid}) writes {vol} read-write at {rw['path']}, and no one-shot gives {target} to {uid} with a recursive chown, so a file an earlier uid wrote stays unwritable")
+            problems.append(f"{name} (uid {uid}) writes {vol} read-write at {rw['path']}, and no one-shot gives a file inside {target} to {uid}, so a file an earlier uid wrote stays unwritable")
 
 if checked == 0:
     print("FAIL: no read-write volume of a non-root service was found, so this gate measured nothing")
@@ -277,15 +306,55 @@ for p in problems:
 print(f"checked {checked} read-write volume mount(s); excluded as shared bus volumes: {', '.join(sorted(excluded)) or 'none'}")
 sys.exit(1 if problems else 0)
 PY
-rc=$?
 if [ "$rc" -eq 2 ]; then
   fail "the gate measured nothing"
 elif [ "$rc" -ne 0 ]; then
   problems=$((problems + 1))
 fi
 
+# H. THE CASES, RUN. First start, re-install, one old file, a changed uid, a run cut at every chown, a folder swapped
+#    for a link between the look and the step, one that goes or is carried away, a file made behind the walk, a deep
+#    tree, a folder of 200000 files, a second name for a file, the policy archive. In the pinned busybox, as root with
+#    the capabilities, the pids_limit and the mem_limit the one-shot has; with no Docker, on the same cases over a book
+#    of owners, and said so.
+#    The add-on's one-shot carries the same two functions, so they are compared and run once.
+fns() { sed -n '/^own_walk() {/,/^mkdir /p' "$scratch/bodies/$1.sh" | grep -v '^mkdir '; }
+if [ -z "$(fns init-volumes)" ]; then
+  fail "init-volumes has no own_walk and own, so nothing re-owns a volume by folder and the cases were not run"
+else
+  for f in "$scratch"/bodies/*.sh; do
+    b="$(basename "$f" .sh)"
+    [ "$(fns "$b")" = "$(fns init-volumes)" ] || fail "$b carries another own than init-volumes, so what is measured on one is not true of the other"
+  done
+  mkdir -p "$scratch/cases"
+  cp scripts/testdata/reown/cases.sh "$scratch/bodies/init-volumes.sh" "$scratch/cases/"
+  chmod -R a+rX "$scratch/cases"; chmod a+x "$scratch"
+  setting() { sed -n "/^  init-volumes:/,/^    command:/s/^    $1: //p" compose.yaml; }
+  IMG="$(setting image)" PIDS="$(setting pids_limit)" MEM="$(setting mem_limit)"
+  if [ -z "$PIDS" ] || [ -z "$MEM" ]; then fail "init-volumes has no pids_limit or no mem_limit in compose.yaml, so the cases do not run under what the one-shot has"; fi
+  rc=0
+  if docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+    where="the pinned busybox"
+    # /vol is a volume, as on a box: the container's own layer is another file system and costs other memory.
+    docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
+      --pids-limit "${PIDS:-32}" --memory "${MEM:-64m}" --memory-swap "${MEM:-64m}" \
+      --security-opt no-new-privileges -v /vol -v "$scratch/cases:/cases:ro" -e R= -e MODEL= -e T=/t -e MANY="${REOWN_MANY:-200000}" -e BODY=/cases/init-volumes.sh \
+      "$IMG" sh -c 'mkdir /t && exec sh /cases/cases.sh' >"$scratch/cases.out" 2>&1 || rc=$?
+  else
+    where="a book of owners (no Docker here; CI runs the pinned busybox)"
+    mkdir -p "$scratch/model/t"
+    sed "s#/vol/#$scratch/model/vol/#g" "$scratch/bodies/init-volumes.sh" >"$scratch/model/body"
+    R="$scratch/model" MODEL="$PWD/scripts/testdata/reown/owners.py" OWNERS="$scratch/model/book" T="$scratch/model/t" BODY="$scratch/model/body" \
+      sh scripts/testdata/reown/cases.sh >"$scratch/cases.out" 2>&1 || rc=$?
+  fi
+  grep '^FAIL ' "$scratch/cases.out" | sed "s#$scratch/model##g" || true
+  if [ "$rc" -ne 0 ] || ! grep -qx 'cases ok' "$scratch/cases.out"; then fail "the re-own is wrong in $where (exit $rc): $(tail -4 "$scratch/cases.out")"; fi
+  grep '^[0-9]* files of an old user' "$scratch/cases.out" || true
+  echo "the cases ran in $where"
+fi
+
 if [ "$problems" -ne 0 ]; then
   printf 'volumes-are-reowned: %d problem(s)\n' "$problems"
   exit 1
 fi
-echo "OK: volumes-are-reowned (invariant 49): every read-write volume of a non-root service is re-owned to its uid, recursively, on every up"
+echo "OK: volumes-are-reowned (invariant 49): every read-write volume of a non-root service belongs to its uid, every file in it, after every up, and an ordinary re-install walks nothing"

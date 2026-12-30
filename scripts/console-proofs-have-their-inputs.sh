@@ -51,7 +51,7 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/console-proofs.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
 python3 - "$work" <<'PY'
-import json, os, posixpath, re, subprocess, sys
+import json, os, posixpath, re, shutil, subprocess, sys
 
 work = sys.argv[1]
 root = os.getcwd()
@@ -193,11 +193,15 @@ else:
     sdir = posixpath.join(itarget.replace("/vol", sandbox, 1), rel)
     os.makedirs(sdir, exist_ok=True)
     planted = posixpath.join(sdir, "0123456789ab.json")
+    sdir, planted = os.path.realpath(sdir), os.path.realpath(planted)
     open(planted, "w").close()  # a version an earlier wardryx wrote, 0600 on a real box
+    # A file's mode is set for real, because the body looks whether it took; a folder's is recorded alone.
+    modes = 'for a; do if [ -f "$a" ]; then %s "$1" "$a"; fi; done\n' % shutil.which("chmod")
     for tool in ("chown", "chmod"):
         p = os.path.join(shims, tool)
         with open(p, "w") as f:
-            f.write('#!/bin/sh\necho "%s $*" >> "%s"\n' % (tool, log))
+            # A name given from inside its folder (`own`, invariant 49) is recorded with the folder in front.
+            f.write('#!/bin/sh\nl=%s\nfor a; do case "$a" in .) a="$(pwd -P)" ;; ./*) a="$(pwd -P)/${a#./}" ;; esac; l="$l $a"; done\necho "$l" >> "%s"\n%s' % (tool, log, modes if tool == "chmod" else ""))
         os.chmod(p, 0o755)
     env = dict(clean)
     env["PATH"] = shims + os.pathsep + env.get("PATH", "/usr/bin:/bin")
@@ -207,14 +211,14 @@ else:
     script = cmd[-1].replace("$$", "$").replace("/vol", sandbox)
     rr = subprocess.run(["sh"] + cmd[1:-1] + [script], env=env, capture_output=True, text=True)
     if rr.returncode != 0:
-        bad("init-volumes did not run in the sandbox: %s" % (rr.stderr or rr.stdout).strip()[-200:])
+        problems.append("init-volumes did not run in the sandbox: %s" % (rr.stderr or rr.stdout).strip()[-200:])
 
     chowns, chmods = [], []
     if os.path.exists(log):
         for line in open(log):
             parts = line.split()
             flags = [x for x in parts[1:] if x.startswith("-")]
-            args = [x for x in parts[1:] if not x.startswith("-")]
+            args = [os.path.realpath(x) if x.startswith("/") else x for x in parts[1:] if not x.startswith("-")]
             if len(args) < 2:
                 continue
             rec = (args[0], args[1:], any("R" in x for x in flags))
@@ -251,7 +255,7 @@ else:
     fwho = last(chowns, planted)
     fu, fg = uid_gid(fwho)
     if (fu, fg) != (du, dg) or fu is None:
-        problems.append("a version in the archive is owned by %s, not %s:%s like its directory (a recursive chown is what reaches the ones an earlier wardryx wrote)" % (fwho, du, dg))
+        problems.append("a version in the archive is owned by %s, not %s:%s like its directory (`own` is what reaches the ones an earlier wardryx wrote)" % (fwho, du, dg))
     fmode = last(chmods, planted)
     if fmode is None:
         problems.append("init-volumes does not make a version an earlier wardryx wrote readable: it is 0600 and the console reads it as \"not archived\"")

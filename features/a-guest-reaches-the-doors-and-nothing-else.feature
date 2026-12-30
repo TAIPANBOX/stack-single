@@ -125,3 +125,9 @@ Feature: a guest of another project reaches the doors and nothing else
     Then guest-callback fails, naming the run of the installer that would put it right
     # -> gates-have-teeth.sh "status-reads-what-runs: guest-callback's configuration is not compared"
     # -> gates-have-teeth.sh "status-reads-what-runs: guest-callback's configuration is read without core's subnets"
+
+  Scenario: a guest calls again after a quiet minute
+    Given the gateway and the broker end a connection that has been idle for 75 seconds
+    When a guest's next call comes through guest-door
+    Then guest-door has let the idle connection go first and opens a new one
+    # -> gates-have-teeth.sh "guest-door-routes: an idle connection outlives the door it goes to"

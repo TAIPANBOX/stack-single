@@ -134,6 +134,50 @@ Feature: A tool call nothing grants waits for a person
     # -> gates-have-teeth.sh "tool-hold-is-seeded: nothing reads what wardryx loaded"
     # -> gates-have-teeth.sh "tool-hold-is-seeded: what wardryx loaded is read off the bus again"
 
+  Scenario: A new box grants a held call only to a person who opened its arguments
+    Given a box with no policy.yaml and a console that can show a call
+    When the installer writes the starter policy
+    Then the floor says require_preview: true and the pinned wardryx loads it
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a new box's floor does not ask for the preview"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: the preview key is made after the policy file"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a first run cut short forgets that the box is new"
+
+  Scenario: A new box with previews off does not ask for one
+    Given a box with no policy.yaml and a console that cannot make a preview key
+    Then the field is left out and one line says so
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a new box with previews off asks for one all the same"
+
+  Scenario: A policy file that is already there is not changed for it
+    Given a box from an earlier release
+    Then its policy.yaml stays byte for byte and one line says what to add
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a policy file that was there is rewritten to ask for the preview"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a box from an earlier release is not told what to add"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a run that changed the file says it did not"
+
+  Scenario: A demand a person wrote is never dropped in silence
+    Given a floor that asks for the preview in any form YAML has
+    When the installer runs again, or the hold is turned off and on
+    Then the floor still asks
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a demand in a form the installer does not know is dropped"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: the hold turned off and on forgets that it asked"
+
+  Scenario: A person who takes the demand off is told once and not asked again
+    Given a floor that asks for the preview, and a person who writes false or takes the line out
+    When the installer runs again, and again
+    Then the first run says that the block no longer asks and the next ones say nothing
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a person who took the preview off is asked on every run"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a demand that is gone goes by without a word"
+
+  Scenario: The block is written whole or not at all
+    When the installer fails half way through the block
+    Then policy.yaml stays as it was and the run stops
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: half a block is written"
+
+  Scenario: A rule of the operator's that lets an agent by is named
+    Given a rule on agent://*, which an id with no scheme passes by
+    Then one line names it and the file is not changed
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a rule that lets an id with no scheme by is not named"
+
   Scenario: The pin is one pin
     Given the image install.sh asks with and the image compose.yaml runs
     Then they are one digest, of 2.6.0 or later

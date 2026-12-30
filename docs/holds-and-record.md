@@ -43,6 +43,15 @@ Run it as root, like `status`: it reads the admin key from `.env` and sends it o
 
 A grant asks for an agent token, so a holder of a static key cannot borrow a granted name: the broker reports the static key, and the call is refused. An agent that really calls with a static key takes `--static-key`, and then its id is the caller's word. On a box with `WITH_AGENT_TOKENS=0` a grant asks for nothing, and the command says so. A grant also lists `none`, the source scopyx sends when it asks about the same agent's fetch.
 
+**On a new box a held call is granted only by a person who opened its arguments.** The rule that holds carries `require_preview: true`: the console shows the arguments, and wardryx refuses a grant from anybody who did not open them (`403 preview_required`). It covers every held tool call of the box. A call with no arguments is granted as before. One whose arguments cannot be shown, over 12 KiB for one, can be refused, or its tool given with `agent-allow`. On a box with a console that cannot show arguments the line is left out, and the run says so. A `policy.yaml` that was there before is not changed for it: the run prints what to add, under `- name: tool-hold`:
+
+```yaml
+  target: "*"
+  require_preview: true
+```
+
+then `docker compose restart wardryx`. To go without it, leave the line out. A `require_preview: false` in the managed block is the same thing: the next run takes the line out, says so once, and does not ask again. In the managed block the installer keeps the demand in whatever form it was written and says so when it had to guess (CLAUDE.md invariant 102). An installer before 1.25.0 writes the block without the line: after a rollback the next run of 1.25.0 or later says once that the demand is gone and what to add. A `CONSOLE_IMAGE` that cannot show arguments stops the run while the block asks for them, because nobody could grant such a call.
+
 **What a new box comes with.** One block in `policy.yaml` between two marker lines the installer alone writes. Every other line of the file stays yours.
 
 | Rule | What it is for |
@@ -68,10 +77,29 @@ TOOL_HOLD=1 ./install.sh                # turns it on, and shows anything still 
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `TOOL_HOLD` | `1` | `0` removes the block and its grants, and is kept in `.env`. `1` in the environment turns the hold on over whatever the question found: a line in `.env` never does that |
+| `TOOL_HOLD_PREVIEW` | not set | Written by the installer, not by you: `1`, the block asks for the argument preview; `0`, it was taken out, and no run asks for it again. The block in `policy.yaml` is what decides |
 
 **Going back.** `TOOL_HOLD=0 ./install.sh` first, and only then an older tree or image. A wardryx older than 2.6.0 refuses `when_no_grant` and `grant_tool` at load, and with the doors failing closed that refuses every call. The block goes with `TOOL_HOLD=0`; a `grant_tool` you wrote yourself outside the markers has to go by hand. Grants written through `agent-allow` can stay in the store: 2.5.1 reads past the key. The rollback index does not move for this: the wrong order stops loudly and refuses, and an older tree is safe once the block is out.
 
-**What a person can do about one call.** The console lists each hold with the tool and its target. An approval there lets that one call through once: the agent repeats the same call, with the same arguments, within the grant's lifetime (10 minutes at most), and nothing has to be copied to it. A repeat that is worse than what the person saw (other arguments, another rule, a new signal, a higher cost, a weaker identity) is held again as a hold of its own. The console also shows the grant's `approval_token`, which still works when sent as `x-fuse-approval-token`. For anything that will come again, the answer is a grant. While nobody has answered, a repeat of the same held call returns the approval already waiting, at most 8 approvals wait for one call, and at most 20 per agent (`WARDRYX_PENDING_PER_AGENT`), so an agent repeating a call does not flood the queue.
+### One held call, from the hold to its answer
+
+1. **The call is held.** The agent gets an error (`-32004`) that names the approval and says what to do: once a person
+   approves, send the same call, with the same arguments, again. A client that reads the error's `data` finds
+   `kind: approval_required`, the `approval_id`, `retry: same_call` and how many seconds to wait.
+2. **A person decides in the console.** Each hold is listed with its tool and target. The person opens the arguments,
+   which only the console can read, and approves or denies with a passkey. On a box installed at 1.25.0 or later a call
+   with arguments can be approved only after they were opened, and one whose arguments are over 12 KiB cannot be shown
+   and so cannot be approved: deny it, or give the agent the tool. An admin key alone approves nothing.
+3. **The repeat passes once.** Nothing has to be copied to the agent. The approval lives 10 minutes at most.
+4. **Anything else is held again.** A second repeat, other arguments, or a call worse than the one the person saw
+   (another rule, a new signal, a higher cost, a weaker identity) is a hold of its own.
+
+For a call that will come again, give the agent the tool with `agent-allow` instead.
+
+While nobody has answered, a repeat of the same held call returns the approval already waiting, at most 8 approvals wait
+for one call, and at most 20 per agent (`WARDRYX_PENDING_PER_AGENT`), so an agent repeating a call does not flood the
+queue. The grant also has an `approval_token`, which still works when sent as `x-fuse-approval-token`; an agent that
+repeats its call does not need it.
 
 To make a grant pass only when its token is presented, give wardryx `WARDRYX_GRANT_DELIVERY: token` in the `environment` of its service in a `compose.override.yaml`; `.env` does not pass it.
 

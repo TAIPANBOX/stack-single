@@ -136,6 +136,10 @@ shows the set and pins it on trust, so read that list. If you changed the root y
 
 **If Docker does not answer**, nothing is taken as done. The command waits, then stops with the change open.
 
+**New roots.** When a root key or a copy of `keyryx/` got out, changing the keys is not enough, because the root opens
+all of them. `./install.sh keys rekey --why '...'` starts custody and the witness from new roots
+([after-a-compromise.md](after-a-compromise.md)).
+
 **By hand.** keyryx (pin `v0.2.3`) rotates and revokes only on its admin socket, inside custody's data
 directory, for root and custody's own uid. There is no network admin key: keyryx refuses to
 start if `KEYRYX_ADMIN_KEYS` holds anything, and this launcher never sets it (CLAUDE.md

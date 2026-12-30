@@ -153,8 +153,8 @@ into `./closure/secret`, readable only by the console. Nothing prints it, and a
 re-run keeps it. To turn closing off again, remove `CLOSURE_SECRET` and
 `CLOSURE_SECRET_FILE` from `.env` and run `docker compose up -d`.
 
-It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.38.0 and
-the console from genaryx v0.2.0; an older image ignores the setting.
+It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.39.0 and
+the console from genaryx v0.3.0; an older image ignores the setting.
 
 ## Approvals and the console's approver key
 
@@ -183,7 +183,8 @@ From wardryx 2.7.0 the person deciding a held tool call sees its arguments, buil
 from the bytes the approval is bound to, with secrets and personal data hidden by fixed rules.
 wardryx seals that preview to the console's preview key, keeps only the ciphertext until the hold
 is decided or 24 hours pass, and records whether the person opened it. A person may deny without
-opening it; a grant without it is recorded as unseen.
+opening it; a grant without it is refused where the hold's rule carries `require_preview: true`,
+which a box installed with 1.25.0 or later has (CLAUDE.md invariant 102), and recorded as unseen where the policy does not ask for the preview.
 
 The installer makes the preview key once with the pinned console image (`genaryx-web
 preview-key`, ML-KEM-768 with X25519), before the stack starts: `preview/preview.key`, mode 0400,
@@ -192,7 +193,8 @@ into the console alone and never printed. Its public half is kept at `preview-pu
 and set as `WARDRYX_PREVIEW_RECIPIENT`. A re-run keeps both. If only one of the two is there, the
 installer stops rather than make a pair that cannot open what was sealed. A pinned image that
 cannot make the key stops the install; a `CONSOLE_IMAGE` you named that cannot turns the preview
-off, and the run says so. The key is not rotated by the installer: a preview sealed to an old key
+off, a kept pair or not, and the run says so; while the tool hold asks for the preview it stops the
+install instead, because nobody could grant a held call. The key is not rotated by the installer: a preview sealed to an old key
 can no longer be opened, so rotating means removing both files while no hold is waiting.
 
 ## The console
@@ -202,7 +204,7 @@ All of it is Apache-2.0 and public, the console included: Genaryx went open on
 [`genaryx`](https://github.com/TAIPANBOX/genaryx) like anything else, and needs
 no token.
 
-The console runs genaryx's own release image, `ghcr.io/taipanbox/genaryx:v0.2.0`
+The console runs genaryx's own release image, `ghcr.io/taipanbox/genaryx:v0.3.0`
 (pinned by digest), signed by genaryx's release workflow and checked before it is pulled, like
 every image here. `BUILD_FROM_SOURCE=1` builds it from genaryx's own `Dockerfile` instead,
 which pulls the engine images it copies (wardryx, tokenfuse, trailryx-node) by digest, each checked

@@ -1097,6 +1097,7 @@ stack_checks() { fail="$CASE_FAIL"; unmeasured="$CASE_UNMEASURED"; }
 browser_profile_status() { :; }
 journal_status() { :; }
 keys_unfinished() { :; }
+secrets_unfinished() { :; }
 tool_hold_status() { :; }
 # shellcheck disable=SC1090,SC1091
 . "$SANDBOX/lifted.sh"
