@@ -74,7 +74,7 @@ What is wired now, and what is not:
   has written some. heraldyx 0.10.0 can check checkpoints against the key statements
   custody publishes, and that gate stays off here for the same reason: there is nothing
   for it to check yet.
-- **the witness's findings are mailed** by heraldyx (pin `v0.10.1`; v0.8.0 is the first release
+- **the witness's findings are mailed** by heraldyx (pin `v0.11.0`; v0.8.0 is the first release
   that renders the keyryx source), at `ALERT_MIN_SEVERITY`, `high` by default; the
   medium ones go in the digest. heraldyx reads them through a read-only mount.
 - **the console shows them** as incidents: the console reads `GENARYX_EVENTS_EXTRA`,

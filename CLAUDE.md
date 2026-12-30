@@ -65,6 +65,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/tool-hold-is-seeded.sh
 ./scripts/a-held-call-passes-once.sh
 ./scripts/broker-fits-its-memory.sh
+./scripts/risk-levels-are-written.sh
 ./scripts/policy-is-read-before-the-swap.sh
 ./scripts/finops-is-opt-in.sh
 ./scripts/closure-off-by-default.sh
@@ -288,6 +289,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 23 Every stream file on the bus is one heraldyx and idryx accept for its writer's source.
 - 41 No plane can write another plane's stream, and nobody but the setup script can create a file on the bus.
 - 103 The identity sweep runs once a day on every box, and its findings go to a stream of its own on the bus.
+- 107 `idryx serve` gives every agent one risk level from the evidence this box feeds it and alone writes it to the bus, and a held call's address is the console's own.
 - 52 The bus directory is traversable by others and writable by nobody but the setup script, so the FinOps console reaches its own stream.
 - 83 Every install asks the running box, producer by producer, that it can write its own stream and nothing else on the bus.
 

@@ -123,7 +123,7 @@
           "ghcr.io/taipanbox/agent-conform:v2.1.0@sha256:ba5227acc8609ffb57d1331b5f0a4f86db49f3ae59ee312e7aa56b1e301debbf",
           "ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc",
           "ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7",
-          "ghcr.io/taipanbox/heraldyx:v0.10.1@sha256:1d9a789f28a4f62015a3b519717273a58728a3202a2f552be26c035fafdf1dfb",
+          "ghcr.io/taipanbox/heraldyx:v0.11.0@sha256:00f98ed70d570069c06fa388b29ee14c2bfe91cd83bbce69545df78689b0cf00",
           "ghcr.io/taipanbox/idryx:v1.5.0@sha256:a2a0b486b7a078bbba7805796a1c930f59f6c782881d5cffcf0346aaf0366f27",
           "ghcr.io/taipanbox/keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f",
           "ghcr.io/taipanbox/mockryx:v0.6.0@sha256:3856eed5dd9e3554d6247664a0377a7d7a08eda5610f056a22c9119448837476",

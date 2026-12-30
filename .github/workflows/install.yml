@@ -663,10 +663,18 @@ jobs:
           done
           echo "events that name an agent: $agents; identity findings on the bus: $found"
           if [ "$agents" -gt 0 ] && [ "$found" -eq 0 ]; then echo "::error::the gateways' streams name agents and the sweep wrote no finding"; exit 1; fi
-          if [ "$(sudo docker compose exec -T console stat -c %s /var/lib/stack/events/idryx-risk.ndjson)" != 0 ]; then
-            echo "::error::idryx-risk.ndjson is reserved, and something wrote it"; exit 1
-          fi
           sudo docker stats --no-stream --format 'idle sweep: {{.Name}} memory {{.MemUsage}} cpu {{.CPUPerc}} pids {{.PIDs}}' "$sid"
+
+      # Invariant 107, on every leg, after this leg's traffic: each agent the gateways' streams name has a risk
+      # level, in idryx's answer and on the bus, the planes this box does not feed are declared out, heraldyx takes
+      # the file for idryx's, and a restarted idryx repeats nothing. And the broker holds the console's own address.
+      - name: every agent has a risk level, on the bus as in idryx
+        run: |
+          sudo python3 "$GITHUB_WORKSPACE/.github/risk-levels.py" /opt/agent-stack --restart
+          cd /opt/agent-stack
+          base="$(sudo docker compose exec -T tokenfuse-mcp-broker printenv TOKENFUSE_APPROVAL_URL_BASE || true)"
+          origin="$(sudo docker compose exec -T console printenv GENARYX_WEB_ORIGIN || true)"
+          if [ -z "$base" ] || [ "$base" != "$origin" ]; then echo "::error::the broker names $base for an approval, and the console signs at $origin"; exit 1; fi
 
       # Invariants 41 and 61, on every leg. The console journals a person's grant in its own stream and
       # signs it with its approver key, and refuses a grant it cannot do both for. So: the stream is the

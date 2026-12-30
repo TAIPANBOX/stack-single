@@ -97,19 +97,12 @@ for f, uid in sorted(created.items()):
         bad("BUS_WRITERS asks about %s as uid %s, and the bus gives it to uid %s" % (f, rows[f][0], uid))
 for f in sorted(set(rows) - set(created)):
     bad("BUS_WRITERS names %s, which nothing creates on the bus" % f)
-# A file made ahead of its writer (scripts/no-plane-writes-another-planes-stream.sh, RESERVED, which holds that nothing
-# writes it): the box is asked about it as the uid it was given to, and no service has to mount the bus for it yet.
-RESERVED = {"idryx-risk.ndjson": "idryx"}
 def rw_bus(d):
     return any(v.get("source") == "events" and not v.get("read_only") for v in d.get("volumes") or [])
 for f, (uid, gid, extra) in sorted(rows.items()):
     want_extra = set() if extra == "-" else set(extra.split(","))
     match = [n for n, d in svc.items() if rw_bus(d) and str(d.get("user", "")) == "%s:%s" % (uid, gid)
              and set(str(x) for x in (d.get("group_add") or [])) == want_extra]
-    if f in RESERVED:
-        if str(svc.get(RESERVED[f], {}).get("user", "")) != "%s:%s" % (uid, gid):
-            bad("BUS_WRITERS asks about %s, made ahead of its writer, as %s:%s, and %s does not run as that" % (f, uid, gid, RESERVED[f]))
-        continue
     if not match:
         bad("BUS_WRITERS asks about %s as %s:%s with groups %s, and no service that writes the bus runs as that"
             % (f, uid, gid, sorted(want_extra) or "none"))

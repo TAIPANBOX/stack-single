@@ -85,7 +85,10 @@ TOOL_HOLD=1 ./install.sh                # turns it on, and shows anything still 
 
 1. **The call is held.** The agent gets an error (`-32004`) that names the approval and says what to do: once a person
    approves, send the same call, with the same arguments, again. A client that reads the error's `data` finds
-   `kind: approval_required`, the `approval_id`, `retry: same_call` and how many seconds to wait.
+   `kind: approval_required`, the `approval_id`, `retry: same_call` and how many seconds to wait. An MCP client of
+   revision 2026-07-28 that can show its user an address gets one in place of the error:
+   `https://<CONSOLE_DOMAIN>/approvals/<id>`, which opens the hold in the console after sign-in and decides nothing by
+   itself. It opens where the console does, so on a device that has a tunnel to this box.
 2. **A person decides in the console.** Each hold is listed with its tool and target. The person opens the arguments,
    which only the console can read, and approves or denies with a passkey. On a box installed at 1.25.0 or later a call
    with arguments can be approved only after they were opened, and one whose arguments are over 12 KiB cannot be shown

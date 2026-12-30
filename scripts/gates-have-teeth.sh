@@ -2608,10 +2608,10 @@ run_case "bus-names: init-volumes pre-creates a stream nobody accepts" fail \
 	"$(py 'edit("compose.yaml", "        [ -e /vol/events/tokenfuse.ndjson ] || : > /vol/events/tokenfuse.ndjson\n", "        [ -e /vol/events/events.ndjson ] || : > /vol/events/events.ndjson\n        [ -e /vol/events/tokenfuse.ndjson ] || : > /vol/events/tokenfuse.ndjson\n")')" \
 	"pre-creates events.ndjson on the bus"
 
-run_case "bus-names: the reserved risk file gets a writer before a reader knows it" fail \
+run_case "bus-names: the heraldyx pin goes back before the risk levels" fail \
 	'./scripts/bus-names-match-their-source.sh' \
-	"$(py 'edit("compose.yaml", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n", "      IDRYX_EVENTS: /var/lib/stack/events/idryx-risk.ndjson\n")')" \
-	"a file reserved for a later release"
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v0.11.0@", "ghcr.io/taipanbox/heraldyx:v0.10.1@")')" \
+	"idryx-risk.ndjson is on this bus and compose.yaml pins heraldyx v0.10.1"
 
 run_case "bus-names: a declaration widens the rule" fail \
 	'./scripts/bus-names-match-their-source.sh' \
@@ -2856,7 +2856,7 @@ run_case "bus-names: the idryx pin goes back before the OpenAI door's row" fail 
 
 run_case "bus-names: the heraldyx pin goes back before the OpenAI door's row" fail \
 	'./scripts/bus-names-match-their-source.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v0.10.1", "ghcr.io/taipanbox/heraldyx:v0.4.0")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v0.11.0", "ghcr.io/taipanbox/heraldyx:v0.4.0")')" \
 	"older than v0.5.0"
 
 echo "=== and what they must NOT catch ==="
@@ -5961,15 +5961,15 @@ run_case "no-plane-writes: idryx serve and the sweep run as one uid" fail \
 	"$(py 'edit("compose.yaml", "    user: \"20004:10001\"\n", "    user: \"65532:10001\"\n")')" \
 	"idryx.ndjson is owned by 20004:10001 but its writer idryx-detect runs as 65532"
 
-run_case "no-plane-writes: a file made ahead of its writer is given to another uid" fail \
+run_case "no-plane-writes: the risk journal is given to another uid" fail \
 	'./scripts/no-plane-writes-another-planes-stream.sh' \
 	"$(py 'edit("compose.yaml", "chown 65532:10001 /vol/events/idryx-risk.ndjson", "chown 20004:10001 /vol/events/idryx-risk.ndjson")')" \
-	"is reserved for idryx and is owned by 20004:10001"
+	"idryx-risk.ndjson is owned by 20004:10001 but its writer idryx runs as 65532"
 
-run_case "no-plane-writes: a reserved file gets a writer and stays reserved" fail \
+run_case "no-plane-writes: the sweep writes the risk journal too" fail \
 	'./scripts/no-plane-writes-another-planes-stream.sh' \
 	"$(py 'edit("compose.yaml", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n      IDRYX_RISK_EVENTS: /var/lib/stack/events/idryx-risk.ndjson\n")')" \
-	"take it out of RESERVED"
+	"idryx-risk.ndjson has 2 writers"
 
 run_case "no-plane-writes: the console's stream is not created" fail \
 	'./scripts/no-plane-writes-another-planes-stream.sh' \
@@ -6109,7 +6109,7 @@ run_case "bus-names: the witness's findings file loses its keyryx stem" fail \
 
 run_case "bus-names: the heraldyx pin goes back before the keyryx source" fail \
 	'./scripts/bus-names-match-their-source.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v0.10.1@", "ghcr.io/taipanbox/heraldyx:v0.7.0@")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v0.11.0@", "ghcr.io/taipanbox/heraldyx:v0.7.0@")')" \
 	"keyryx.ndjson is on this bus and compose.yaml pins heraldyx v0.7.0"
 
 
@@ -7884,7 +7884,7 @@ run_case "bus-writers: the table names the wrong uid" fail \
 	"$(py 'edit("install.sh", "20005:10001:-:typryx.ndjson", "20006:10001:-:typryx.ndjson")')" \
 	"BUS_WRITERS asks about typryx.ndjson as uid 20006"
 
-run_case "bus-writers: the file made ahead of its writer drops out of the table" fail \
+run_case "bus-writers: the risk journal drops out of the table" fail \
 	'./scripts/bus-writers-are-probed.sh' \
 	"$(py 'edit("install.sh", " 65532:10001:-:idryx-risk.ndjson", "")')" \
 	"idryx-risk.ndjson is created on the bus for uid 65532 and BUS_WRITERS does not ask about it"
@@ -8119,7 +8119,7 @@ run_case "keyryx-custody: keyryx is pinned back to v0.1.5" fail \
 
 run_case "keyryx-custody: heraldyx is pinned below 0.10.0" fail \
 	"$KCA" \
-	"$(py 'edit("compose.yaml", "heraldyx:v0.10.1@sha256:1d9a789f28a4f62015a3b519717273a58728a3202a2f552be26c035fafdf1dfb", "heraldyx:v0.9.1@sha256:ad1b03a2007a2163cc55378899c9640becf2e4f4d70cef83c6840528bbe7bc6e")')" \
+	"$(py 'edit("compose.yaml", "heraldyx:v0.11.0@sha256:00f98ed70d570069c06fa388b29ee14c2bfe91cd83bbce69545df78689b0cf00", "heraldyx:v0.9.1@sha256:ad1b03a2007a2163cc55378899c9640becf2e4f4d70cef83c6840528bbe7bc6e")')" \
 	"0.10.0 is the first that renders keyryx-custody.ndjson"
 
 run_case "keyryx-custody: the README loses the admin commands" fail \
@@ -8143,7 +8143,7 @@ run_case "keyryx-custody: the comment on custody's stream is reworded (must pass
 
 run_case "bus-names: the heraldyx pin goes back before custody's stream" fail \
 	'./scripts/bus-names-match-their-source.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v0.10.1@", "ghcr.io/taipanbox/heraldyx:v0.9.1@")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v0.11.0@", "ghcr.io/taipanbox/heraldyx:v0.9.1@")')" \
 	"keyryx-custody.ndjson is on this bus and compose.yaml pins heraldyx v0.9.1"
 
 # ---- console-reads-the-assure-tabs (CLAUDE.md invariant 87) ---------------------------
@@ -8650,6 +8650,82 @@ run_case "broker-callers: mcp_status names no agent" fail \
 	"$BCK" \
 	"$(py 'edit("install.sh", "\"x-fuse-agent-id: agent://local.invalid/install-check\"$", "\"x-fuse-trace: none\"$")')" \
 	"tools/list names no agent (x-fuse-agent-id)"
+
+# ---- invariant 107: the risk level of an agent ----
+RL='./scripts/risk-levels-are-written.sh'
+run_case "risk-levels: the levels stay in idryx" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "      IDRYX_RISK_EVENTS: /var/lib/stack/events/idryx-risk.ndjson\n", "")')" \
+	"no level leaves idryx"
+
+run_case "risk-levels: idryx serve and the sweep name agents under two domains" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "      IDRYX_TRUST_DOMAIN: ${IDRYX_TRUST_DOMAIN:-${RECORD_TRUST_DOMAIN:-local}}\n      # The planes", "      IDRYX_TRUST_DOMAIN: local\n      # The planes")')" \
+	"one agent would have two names on the bus"
+
+run_case "risk-levels: a plane nobody feeds is counted" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "      IDRYX_RISK_PLANES: spend_firewall\n", "      IDRYX_RISK_PLANES: spend_firewall,skills\n")')" \
+	"a plane nobody feeds makes every agent unknown"
+
+run_case "risk-levels: the planes are left to idryx" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "      IDRYX_RISK_PLANES: spend_firewall\n", "")')" \
+	"IDRYX_RISK_PLANES counts all six"
+
+run_case "risk-levels: the gateway's own journal is declared quiet" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "      IDRYX_RISK_QUIET: tokenfuse-openai.ndjson\n", "      IDRYX_RISK_QUIET: tokenfuse-openai.ndjson,tokenfuse.ndjson\n")')" \
+	"not the OpenAI door's journal alone"
+
+run_case "risk-levels: idryx serve stops re-reading" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "      - serve\n      - --addr\n      - 0.0.0.0:8081\n", "      - serve\n      - --refresh\n      - \"0\"\n      - --addr\n      - 0.0.0.0:8081\n")')" \
+	"idryx refuses to start with it"
+
+run_case "risk-levels: idryx serve is given the sweep's journal" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "      IDRYX_RISK_PLANES: spend_firewall\n", "      IDRYX_RISK_PLANES: spend_firewall\n      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n")')" \
+	"the findings are idryx-detect's to write"
+
+run_case "risk-levels: the heraldyx pin goes back before the words for a level" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v0.11.0@", "ghcr.io/taipanbox/heraldyx:v0.10.1@")')" \
+	"heraldyx 0.11.0 is the first"
+
+run_case "risk-levels: an approval's address has a path" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_APPROVAL_URL_BASE: https://${CONSOLE_DOMAIN:?set by install.sh}\n", "      TOKENFUSE_APPROVAL_URL_BASE: https://${CONSOLE_DOMAIN:?set by install.sh}/approvals\n")')" \
+	"not an https origin with no path"
+
+run_case "risk-levels: an approval's address is the alerts' link" fail \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_APPROVAL_URL_BASE: https://${CONSOLE_DOMAIN:?set by install.sh}\n", "      TOKENFUSE_APPROVAL_URL_BASE: ${ALERT_CONSOLE_URL:-}\n")')" \
+	"and the console signs approvals at"
+
+run_case "risk-levels: the walk does not compare the bus with idryx" fail \
+	"$RL" \
+	"$(py 'edit(".github/risk-levels.py", "        if said[agent] != level:\n", "        if False:\n")')" \
+	"C. other-level: the walk ends OK"
+
+run_case "risk-levels: the walk does not see a repeated level" fail \
+	"$RL" \
+	"$(py 'edit(".github/risk-levels.py", "        if last.get(e[\"agent_id\"]) == now and", "        if False and")')" \
+	"C. repeats: the walk ends OK"
+
+run_case "risk-levels: the install workflow stops looking" fail \
+	"$RL" \
+	"$(py 'edit(".github/workflows/install.yml", "          sudo python3 \"$GITHUB_WORKSPACE/.github/risk-levels.py\" /opt/agent-stack --restart\n", "          true\n")')" \
+	"the install workflow does not look at the levels"
+
+run_case "risk-levels: the operator is not told about skills" fail \
+	"$RL" \
+	"$(py 'edit_all("docs/what-does-not-run.md", "`skills`", "skills")')" \
+	"does not tell the operator about \`skills\`"
+
+run_case "risk-levels: a reworded comment beside the planes (must pass)" pass \
+	"$RL" \
+	"$(py 'edit("compose.yaml", "# The planes of evidence this box feeds, which is", "# The planes of evidence that this box feeds, which is")')"
 
 # ---- CLAUDE.md invariant 93: a rate on every key, a budget on every unit ----------------------------
 KUB='./scripts/keys-and-units-are-bounded.sh'

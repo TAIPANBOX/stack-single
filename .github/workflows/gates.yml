@@ -89,6 +89,8 @@ jobs:
         run: ./scripts/a-held-call-passes-once.sh
       - name: the MCP broker's calls at once fit its memory (invariant 106)
         run: ./scripts/broker-fits-its-memory.sh
+      - name: every agent has a risk level from what this box feeds, and one writer puts it on the bus (invariant 107)
+        run: ./scripts/risk-levels-are-written.sh
       - name: the wardryx a run starts reads policy.yaml before any container is replaced (invariant 95)
         run: ./scripts/policy-is-read-before-the-swap.sh
       - name: the FinOps console is an optional add-on that leaves the core unchanged

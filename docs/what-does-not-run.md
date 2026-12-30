@@ -48,8 +48,61 @@ may bring many together. idryx takes no capital letter in a trust domain, so for
 `Acme.Example` the installer hands it `acme.example`.
 
 `idryx.ndjson` carries no hash chain, so the chain verifier says so once, as
-`chain_unchained` (low). `idryx-risk.ndjson` beside it is empty: a later release of
-idryx writes the agents' risk levels there.
+`chain_unchained` (low).
+
+### The risk level of an agent
+
+`idryx serve` gives every agent one level, `critical`, `high`, `elevated`, `unknown` or
+`baseline`, with the findings it stands on. The console draws it under Identity. When a
+level or its reasons change, `idryx serve` also writes `agent_risk` to
+`idryx-risk.ndjson` on the bus: heraldyx mails a rise to `high` or `critical`, and
+counts the rest in the daily summary. Each level is written once more a day.
+
+A level can only stand on what idryx reads. It has six planes of evidence, and this box
+feeds one of them:
+
+| Plane | Fed here | What it takes |
+|---|---|---|
+| `spend_firewall` | yes, by the journals of both gateway doors | nothing |
+| `registry` | no | `--load agents:<file>` or `--load passport:<file>` |
+| `permissions` | no | an export of cloud roles, such as `--load aws_iam:<file>` |
+| `egress` | no | flow records, `--load egress:<file>` |
+| `mcp` | no | an inventory of MCP servers, `--load mcp:<file>` |
+| `skills` | no | the reports of `tokenfuse skill-scan`, `--load skills:<file>` |
+
+The five are declared out of the count (`IDRYX_RISK_PLANES`), or every agent here would
+be `unknown`. So **`baseline` on this box means that the gateways' records hold nothing
+against the agent**. It says nothing of its cloud roles or its skills, and the console
+and each record on the bus list the planes declared out beside the level.
+
+To feed a plane, mount its file, add its `--load` to the ones in compose.yaml and its
+name to the planes, in `compose.override.yaml`. A list there replaces the whole command,
+so repeat every line of it:
+
+```yaml
+services:
+  idryx:
+    environment:
+      IDRYX_RISK_PLANES: spend_firewall,skills
+    volumes:
+      - ./skills:/skills:ro
+    command:
+      - serve
+      - --addr
+      - 0.0.0.0:8081
+      - --load
+      - tokenfuse:/var/lib/stack/events/tokenfuse.ndjson
+      - --load
+      - tokenfuse:/var/lib/stack/events/tokenfuse-openai.ndjson
+      - --load
+      - skills:/skills
+```
+
+An agent no skills report names is then `unknown` until one does. `tokenfuse-openai.ndjson`
+is declared quiet (`IDRYX_RISK_QUIET`), because it is empty on a box without the OpenAI
+door. If neither door had a record for 48 hours, an agent with nothing against it turns
+`unknown` until one comes. Leave `--db` and `--refresh 0` out: idryx does not start with either beside the
+risk journal.
 
 ### The quality drift check, once you name a baseline
 

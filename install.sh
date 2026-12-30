@@ -2392,7 +2392,7 @@ browser_profile_status() {
 #
 # STACK_VERSION is what the journal records: the newest docs/releases/vX.Y.Z.md, the same
 # number as x-stack-version in compose.yaml (scripts/version-is-one-number.sh).
-STACK_VERSION="1.25.0"
+STACK_VERSION="1.26.0"
 # Raised only when an older tree has become unsafe to run on a box that ran this one, and
 # only with a line in that release's notes that starts `security:` or `irreversible:` and
 # names `rollback index N` (scripts/rollback-floor.sh).
@@ -11601,7 +11601,10 @@ $CONSOLE_ACCESS_NOTE
       cd $STACK_DIR && ${COMPOSE[*]} down     # stop, keeping every volume
 
   The error budget is measured every six hours (verdryx-slo; SLO_SIGNAL=0 turns
-  it off), agent identities are swept once a day (idryx-detect), and the gateway's
+  it off), agent identities are swept once a day (idryx-detect), and every agent has
+  a risk level in the console, counted from the gateways' records alone: registry,
+  permissions, egress, mcp and skills are declared out (docs/what-does-not-run.md,
+  "The risk level of an agent"). The gateway's
   spend is exported for FinOps every 15 minutes, over both doors (focus-export),
   where the FinOps console reads it once you start it. Quality drift is checked
   once you name a baseline: ROUTINE_VERDRYX_BASELINE=<id> ./install.sh. The crypto
