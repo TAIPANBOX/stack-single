@@ -317,8 +317,8 @@ mockryx https://github.com/TAIPANBOX/mockryx/.github/workflows/release.yml@refs/
 scopyx https://github.com/TAIPANBOX/scopyx/.github/workflows/release.yml@refs/tags/v1.3.2
 stack-caddy https://github.com/TAIPANBOX/stack-k8s/.github/workflows/tunnel-images.yml@refs/tags/v1.8.1
 stack-wg https://github.com/TAIPANBOX/stack-k8s/.github/workflows/tunnel-images.yml@refs/tags/v1.8.1
-tokenfuse https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.38.0
-tokenfuse-control-plane https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.38.0
+tokenfuse https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.39.0
+tokenfuse-control-plane https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.39.0
 trailryx-node https://github.com/TAIPANBOX/trailryx/.github/workflows/release.yml@refs/tags/v1.9.0
 typryx https://github.com/TAIPANBOX/typryx/.github/workflows/release.yml@refs/tags/v0.7.2
 vouchryx https://github.com/TAIPANBOX/vouchryx/.github/workflows/release.yml@refs/tags/v1.0.2
@@ -361,7 +361,7 @@ chmod +x "$scratch/bin"/* "$scratch/cosign-stub"
 
 cat > "$scratch/refs.sh" <<'SH'
 refs=(
-  "ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd"
+  "ghcr.io/taipanbox/tokenfuse:v1.39.0@sha256:94888c2e03d913cfbf61f1f8b2b56ce7604128d6bf9e313f28fa6596ca5dd020"
   "ghcr.io/taipanbox/wardryx:v2.11.0@sha256:5d15ceb8013e400eaffd20178295d70747fac4d6cee19c0af0dc63cafc9a79c5"
   "ghcr.io/taipanbox/vouchryx:v0.8.0@sha256:2e1848151118de3dd69d2d68918fd50eee29859fdc47fb6fd3092914fe73022a"
 )
@@ -421,7 +421,7 @@ else
   if [ "$n_verify" -ne 3 ] || [ "$n_pull" -ne 3 ]; then
     fail "the run verified $n_verify and pulled $n_pull of the 3 TAIPANBOX images"
   fi
-  for ref in "tokenfuse:v1.38.0" "wardryx:v2.11.0" "vouchryx:v0.8.0"; do
+  for ref in "tokenfuse:v1.39.0" "wardryx:v2.11.0" "vouchryx:v0.8.0"; do
     v=$(grep -n "^verify .*taipanbox/$ref" "$scratch/log" | head -1 | cut -d: -f1)
     p=$(grep -n "^pull .*taipanbox/$ref" "$scratch/log" | head -1 | cut -d: -f1)
     if [ -z "$v" ] || [ -z "$p" ] || [ "$v" -ge "$p" ]; then
