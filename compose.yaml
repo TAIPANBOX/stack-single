@@ -2806,7 +2806,7 @@ services:
     pids_limit: 256
     mem_limit: 1g
     profiles: ["finops"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}
     networks:
       - agents
       - core
@@ -2905,7 +2905,7 @@ services:
     pids_limit: 128
     mem_limit: 512m
     profiles: ["crew"]
-    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.13.0@sha256:70e6b42b83fd1b9a8d856e6ad3192e16f25aa0d03238056e393db41961dedc77}
+    image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}
     entrypoint: ["/usr/local/bin/costcrew-run"]
     command:
       # -due first: only cadence-due work, and exit 2 with nothing touched while the console's

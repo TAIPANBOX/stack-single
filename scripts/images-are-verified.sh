@@ -308,7 +308,7 @@ SH
 # 2026-12-29 for every image compose.yaml pins.
 cat > "$scratch/identities" <<'TXT'
 agent-conform https://github.com/TAIPANBOX/agent-stack-go/.github/workflows/release.yml@refs/tags/v2.1.0
-costcrew https://github.com/TAIPANBOX/costcrew/.github/workflows/release.yml@refs/tags/v0.13.0
+costcrew https://github.com/TAIPANBOX/costcrew/.github/workflows/release.yml@refs/tags/v0.14.0
 genaryx https://github.com/TAIPANBOX/genaryx/.github/workflows/release.yml@refs/tags/v0.2.0
 heraldyx https://github.com/TAIPANBOX/heraldyx/.github/workflows/release.yml@refs/tags/v0.10.1
 idryx https://github.com/TAIPANBOX/idryx/.github/workflows/release.yml@refs/tags/v1.5.0
