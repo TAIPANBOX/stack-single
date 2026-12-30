@@ -4541,7 +4541,7 @@ secrets_install_guard() {
   die "$(secrets_said "${SECRETS_OPEN[0]}"), started ${SECRETS_I_WHEN[${SECRETS_OPEN[0]}]}, is not finished, and an install in the middle of it would start planes that do not know each other. Finish it first: ./install.sh secrets resume. Nothing was changed."
 }
 secrets_stop() { # WHY: it stays open
-  local undo="" id="${SECRETS_PREPARING:-}"
+  local undo="" id="${SECRETS_PREPARING:-}" why
   if [ -n "$id" ]; then
     # Nothing on the box has changed yet, so there is nothing to finish. Unwritten, the mark leaves it open, and a
     # resume prepares it again.
@@ -4551,8 +4551,12 @@ secrets_stop() { # WHY: it stays open
       [ -n "${SECRETS_REKEY:-}" ] || die "$1 Nothing was changed."
     fi
   fi
+  # A plane can need another at its start or to answer, and one that is stopped is nowhere else in the message.
+  why="$(awk 'NF && $1 !~ /init/ { print $1 }' <<<"${SECRETS_SLEEPS:-}" | sort -u | paste -sd' ' -)"
+  [ -z "$why" ] || why="
+   Stopped on this box, which another plane can need: $why. Start it with docker start and resume."
   if [ -n "${SECRETS_REKEY:-}" ] && ! secrets_marked emptied "$SECRETS_REKEY"; then undo="$(rekey_undo_words "$SECRETS_REKEY")"; fi
-  die "$1
+  die "$1$why
    It is not finished and stays open in $SECRETS_JOURNAL. When that is put right:
      ./install.sh secrets resume$undo"
 }

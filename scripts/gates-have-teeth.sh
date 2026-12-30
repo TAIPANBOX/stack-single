@@ -9034,7 +9034,7 @@ run_case "secrets-verb: a rekey says that nothing was changed" fail \
 
 run_case "secrets-verb: a one-off with an old value is passed over" fail \
 	'SECRETS_ONLY="a one-off" ./scripts/secrets-verb-is-safe.sh' \
-	"$(py 'within("install.sh", "secrets_carry", "  secrets_oneoffs\n", "  :\n")')" \
+	"$(py 'within("install.sh", "secrets_carry", "\n  secrets_oneoffs", "\n  :")')" \
 	"a one-off with an old value is not named"
 
 run_case "secrets-verb: a peer is not told" fail \

@@ -781,6 +781,12 @@ def _():
             fail(f"a stopped plane that {what}: resume ended {rc}: {tail(out)}")
         b.settled(f"a stopped plane that {what}", untouched=[n for n in b.old if n not in ("SCOPYX", "SCOPYXAGENT")], asleep=["scopyx"])
 
+    # The gateway does not answer while a plane it needs is stopped: the message says which are.
+    b = Box(asleep=["tokenfuse-cloud"], silent=["tokenfuse-gateway"])
+    rc, out = b.run("secrets", "rotate", "GATEWAY_ADMIN", "--why", "x")
+    if rc == 0 or "Stopped on this box, which another plane can need: tokenfuse-cloud." not in out:
+        fail(f"a stopped plane another needs is not named: {rc}: {tail(out)}")
+
 @part("refused")
 def _():
     secret = "SEKRET-what-was-typed"
