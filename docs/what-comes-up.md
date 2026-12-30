@@ -181,6 +181,8 @@ On an installed box, set `TOKENFUSE_DLP_PII` in `/opt/agent-stack/.env` and run
 `off`, `shadow`, `mask` and `block`, and so does tokenfuse, which exits at start on a
 value it cannot read rather than switching detection off.
 
+Personal numbers of thirteen countries are off until you name a file of them, once for every gateway and the MCP broker: `TOKENFUSE_PII_CONFIG=/path/pii.json ./install.sh`. The file is TokenFuse's ([what it may hold](https://github.com/TAIPANBOX/tokenfuse/blob/v1.42.0/docs/13-security-hardening.md)); it is kept at `/opt/agent-stack/pii/pii.json` on later runs, a changed one restarts the doors, and `TOKENFUSE_PII_CONFIG=off` ends it.
+
 ### Which models an agent may use (you write it, nothing is seeded)
 
 A policy can name the models its agents may use. wardryx 1.5.0 reads `allow_models`:

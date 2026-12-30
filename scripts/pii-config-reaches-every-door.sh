@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# CLAUDE.md invariant 28: the countries whose personal numbers are looked for are one file, off until an operator gives
+# it, and every gateway and the MCP broker read the same one.
+#
+# WHAT IT HOLDS
+#
+#   A. compose.yaml as Docker Compose resolves it with every profile on. The subjects are found by image and command, so a
+#      new door is judged. With no setting each door's variable is empty, which tokenfuse reads as unset. With the
+#      setting each names the one path, in a read-only mount of ./pii, and a TOKENFUSE_PII_CONFIG in the operator's shell,
+#      which is a path of the host, does not reach a door. Each door is tokenfuse v1.42.0 or later: an older one passes
+#      over the file without a word.
+#   B. the `# pii-config:` block of install.sh, run in a scratch STACK_DIR: nothing given writes nothing; a file is
+#      copied, 0444, kept on a re-run and replaced by a changed one, which restarts all three doors; `off` ends it; a file
+#      that is missing, too large or no JSON object is refused with nothing written and none of it printed.
+#   C. identity_check of install.sh, with a stand-in for docker: the gateway image is given the file, and what it refuses,
+#      or an image that does not know the setting, stops the run.
+#   D. the order: refused before the first package, put in place after the image has read it, doors restarted at the end.
+#
+# It refuses to report OK when it measured nothing: no door, no block, no Docker.
+#
+# Scenarios: features/an-operator-turns-countries-on.feature. Teeth: scripts/gates-have-teeth.sh, "pii-config: ...".
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+problems=0
+fail() { printf 'FAIL: %s\n' "$*"; problems=$((problems + 1)); }
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/pii-config.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+
+# ---- A. compose ---------------------------------------------------------------
+if ! docker compose version >/dev/null 2>&1; then
+  fail "no docker compose here, so compose.yaml measured NOTHING"
+else
+  python3 - "$scratch" <<'PY' || problems=$((problems + 1))
+import json, os, re, subprocess, sys
+
+scratch, root, bad = sys.argv[1], os.getcwd(), []
+PATH = "/etc/tokenfuse/pii/pii.json"
+VAR = {"gateway": "TOKENFUSE_PII_CONFIG", "broker": "TOKENFUSE_MCP_PII_CONFIG"}
+needed = sorted(set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*):\?", open("compose.yaml").read())))
+
+
+def resolved(setting):
+    envfile = os.path.join(scratch, ".env")
+    with open(envfile, "w") as f:
+        f.writelines("%s=placeholder\n" % n for n in needed)
+        if setting:
+            f.write("GATEWAY_PII_CONFIG='%s'\n" % setting)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("COMPOSE_", "TOKENFUSE_", "GATEWAY_"))}
+    env["TOKENFUSE_PII_CONFIG"] = "/home/op/pii.json"
+    r = subprocess.run(["docker", "compose", "--project-directory", root, "--env-file", envfile, "-f",
+                        os.path.join(root, "compose.yaml"), "--profile", "*", "config", "--format", "json"],
+                       capture_output=True, text=True, env=env)
+    if r.returncode != 0:
+        print("FAIL: docker compose config failed, so this measured NOTHING: " + (r.stderr.strip().splitlines() or ["?"])[-1])
+        sys.exit(1)
+    return json.loads(r.stdout)["services"]
+
+
+def role(s):
+    if not str(s.get("image", "")).startswith("ghcr.io/taipanbox/tokenfuse:"):
+        return None
+    return {"/usr/local/bin/tokenfuse": "gateway", "mcp-broker": "broker"}.get(" ".join(s.get("command") or []))
+
+
+for setting in ("", PATH):
+    services = resolved(setting)
+    doors = {n: role(s) for n, s in sorted(services.items()) if role(s)}
+    if set(doors.values()) != {"gateway", "broker"}:
+        print("FAIL: compose.yaml has no gateway or no MCP broker, so this measured NOTHING")
+        sys.exit(1)
+    for name, kind in doors.items():
+        s = services[name]
+        got = (s.get("environment") or {}).get(VAR[kind])
+        if got is None:
+            bad.append("%s sets no %s, so the file never reaches it" % (name, VAR[kind]))
+        elif got != setting:
+            bad.append("%s reads %s=%r where .env says %r" % (name, VAR[kind], got, setting))
+        mounts = [v for v in s.get("volumes") or [] if v.get("target") == os.path.dirname(PATH)]
+        if [(v.get("source"), v.get("read_only")) for v in mounts] != [(os.path.join(root, "pii"), True)]:
+            bad.append("%s does not mount ./pii read only at %s" % (name, os.path.dirname(PATH)))
+        v = re.search(r":v(\d+)\.(\d+)\.(\d+)@", s["image"])
+        if not v or tuple(map(int, v.groups())) < (1, 42, 0):
+            bad.append("%s is %s: tokenfuse before v1.42.0 passes over the file without a word" % (name, s["image"].split("@")[0]))
+for b in sorted(set(bad)):
+    print("FAIL: " + b)
+if bad:
+    sys.exit(1)
+print("compose: %s read one file, and no file unless .env names it" % ", ".join(doors))
+PY
+fi
+
+# ---- B and C. install.sh --------------------------------------------------------
+BLOCK="$(sed -n '/^# pii-config: begin$/,/^# pii-config: end$/p' install.sh)"
+IDB="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.sh)"
+GET="$(sed -n '/^identity_env_get() {/,/^}/p' install.sh)"
+if [ -z "$BLOCK" ] || [ -z "$IDB" ] || [ -z "$GET" ]; then
+  fail "install.sh has no pii-config block, no identity-files block or no identity_env_get, so the installer measured NOTHING"
+else
+  printf '%s\n%s\n%s\n' "$GET" "$IDB" "$BLOCK" >"$scratch/lib.sh"
+  # What docker says is in $DOCKER_LOGS, and what it was asked goes to $box/docker.log.
+  cat >"$scratch/stub.sh" <<'STUB'
+note() { printf 'note: %s\n' "$*"; }
+die() { printf 'die: %s\n' "$*"; exit 1; }
+sleep() { :; }
+docker() {
+  local all="$*"
+  printf '%s\n' "$all" >>"$STACK_DIR/docker.log"
+  case "$1" in
+    run) local a; for a in "$@"; do case "$a" in *:/etc/tokenfuse/identity:ro) cp -p "${a%%:*}/pii.json" "$STACK_DIR/staged.json" 2>/dev/null || true ;; esac; done ;;
+    logs) printf '%s\n' "$DOCKER_LOGS" ;;
+    ps) printf 'cid-%s\n' "${all##*service=}" ;;
+  esac
+}
+STUB
+  box() { local d; d="$(mktemp -d "$scratch/box.XXXXXX")"; printf 'SENTINEL=1\n' >"$d/.env"; printf '%s' "$d"; }
+  run() { # BOX COMMANDS [NAME=VALUE...]
+    local d="$1" what="$2"; shift 2
+    env -i PATH="$PATH" HOME="$d" TMPDIR="$scratch" STACK_DIR="$d" NET=agent-stack_core "$@" bash -c '
+      set -euo pipefail
+      . "$1"; . "$2"; eval "$3"; printf "rc=0 changed=%s\n" "$PII_CONFIG_CHANGED"' _ "$scratch/stub.sh" "$scratch/lib.sh" "$what" 2>&1
+  }
+  both='pii_config_resolve; pii_config_apply; pii_config_restart'
+  secret=allowed-value-of-somebody
+  good="$scratch/good.json"; printf '{"version":1,"packs":{"de":"mask"},"allow":[{"kind":"pii_email","values":["%s"]}]}\n' "$secret" >"$good"
+  next="$scratch/next.json"; printf '{"version":1,"packs":{"de":"block"}}\n' >"$next"
+  line="GATEWAY_PII_CONFIG='/etc/tokenfuse/pii/pii.json'"
+  mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+
+  d="$(box)"; out="$(run "$d" "$both")"
+  case "$out" in *"rc=0 changed=0"*) ;; *) fail "nothing given: $out" ;; esac
+  [ "$(cat "$d/.env")" = SENTINEL=1 ] && [ -z "$(ls -A "$d/pii")" ] && [ ! -e "$d/docker.log" ] \
+    || fail "nothing given, and a default box was changed"
+
+  out="$(run "$d" "$both" TOKENFUSE_PII_CONFIG="$good")"
+  case "$out" in *"rc=0 changed=0"*) ;; *) fail "a usable file was not taken: $out" ;; esac
+  grep -qxF -- "$line" "$d/.env" && grep -qx SENTINEL=1 "$d/.env" || fail "a file was given and .env does not name it"
+  cmp -s "$good" "$d/pii/pii.json" || fail "the file kept is not the file given"
+  [ "$(mode "$d/pii/pii.json") $(mode "$d/pii")" = "444 755" ] || fail "the kept file cannot be read by every door's uid"
+  ! grep -qF "$secret" <<<"$out" || fail "the installer printed what the file holds"
+
+  out="$(run "$d" "$both")"
+  { [ "$(grep -cxF -- "$line" "$d/.env")" = 1 ] && cmp -s "$good" "$d/pii/pii.json"; } || fail "a re-run that names no file lost it: $out"
+  out="$(run "$d" "$both" TOKENFUSE_PII_CONFIG="$good")"
+  case "$out" in *changed=0*) ;; *) fail "the same file again restarts the doors: $out" ;; esac
+  out="$(run "$d" "$both" TOKENFUSE_PII_CONFIG="$next")"
+  cmp -s "$next" "$d/pii/pii.json" || fail "a changed file did not replace the one kept"
+  for s in tokenfuse-gateway tokenfuse-gateway-openai tokenfuse-mcp-broker; do
+    grep -qx "restart cid-$s" "$d/docker.log" 2>/dev/null || fail "a changed file does not restart $s, which reads it at start only"
+  done
+
+  out="$(run "$d" "$both" TOKENFUSE_PII_CONFIG=off)"
+  [ "$(cat "$d/.env")" = SENTINEL=1 ] && [ ! -e "$d/pii/pii.json" ] || fail "off did not take the file away: $out"
+
+  refuses() { # LABEL FILE [COMMANDS FIRST]
+    local d out; d="$(box)"
+    out="$(run "$d" "${3:-}$both" TOKENFUSE_PII_CONFIG="$2")"
+    case "$out" in
+      *rc=0*) fail "$1 was taken" ;;
+      *"die: TOKENFUSE_PII_CONFIG "*"Nothing was installed."*) ;;
+      *) fail "$1 was refused in other words: $out" ;;
+    esac
+    [ "$(cat "$d/.env")" = SENTINEL=1 ] && [ ! -e "$d/pii" ] || fail "$1 was refused after something was written"
+    ! grep -qF "$secret" <<<"$out" || fail "$1 was refused by a line that prints what the file holds"
+  }
+  : >"$scratch/empty.json"
+  printf '{"version":1,"allow":"%s"' "$secret" >"$scratch/cut.json"
+  printf '["%s"]' "$secret" >"$scratch/list.json"
+  { printf '{"version":1}'; head -c 262144 /dev/zero | tr '\0' ' '; } >"$scratch/long.json"
+  refuses "a file that is not there" "$scratch/nowhere.json"
+  refuses "a directory" "$scratch"
+  refuses "an empty file" "$scratch/empty.json"
+  refuses "a file that is no JSON" "$scratch/cut.json"
+  refuses "a JSON list" "$scratch/list.json"
+  refuses "a file over tokenfuse's 256 KiB" "$scratch/long.json"
+  refuses "a JSON list on a box with no python3" "$scratch/list.json" 'command() { [ "$2" != python3 ] && builtin command "$@"; }; '
+
+  d="$(box)"; printf '%s\n' "$line" >>"$d/.env"; out="$(run "$d" "$both")"
+  case "$out" in *rc=0*) fail ".env names a file that is gone, and the run went on: no gateway would start" ;; esac
+
+  # C. the gateway image reads it.
+  check='pii_config_resolve; identity_door main; identity_check img; '
+  up='tokenfuse gateway listening serving one door /v1/messages client auth: ON (1 key(s))'
+  d="$(box)"; printf "GATEWAY_CLIENT_KEYS='aaaaaaaaaaaaaaaaaaaaaaaa:k'\n" >>"$d/.env"
+  out="$(run "$d" "$check$both" TOKENFUSE_PII_CONFIG="$good" DOCKER_LOGS="$up packs of personal data file=true")"
+  case "$out" in *rc=0*) ;; *) fail "a file the gateway image takes was refused: $out" ;; esac
+  grep -q '^run .* -e TOKENFUSE_PII_CONFIG=/etc/tokenfuse/identity/pii.json ' "$d/docker.log" && cmp -s "$good" "$d/staged.json" \
+    && [ "$(mode "$d/staged.json")" = 444 ] || fail "the gateway image was not given the file before it was put in place"
+  d="$(box)"; printf "GATEWAY_CLIENT_KEYS='aaaaaaaaaaaaaaaaaaaaaaaa:k'\n" >>"$d/.env"; before="$(cat "$d/.env")"
+  out="$(run "$d" "$check$both" TOKENFUSE_PII_CONFIG="$good" DOCKER_LOGS='tokenfuse: refusing to start: TOKENFUSE_PII_CONFIG /x: packs: there is no pack `xx`')"
+  case "$out" in *rc=0*) fail "a file the gateway image refuses was put in place" ;; *"the file of countries"*) ;; *) fail "the image refused the file, and the installer does not say which file: $out" ;; esac
+  [ "$(cat "$d/.env")" = "$before" ] && [ ! -e "$d/pii" ] || fail "the image refused the file after it was put in place"
+  out="$(run "$d" "$check$both" TOKENFUSE_PII_CONFIG="$good" DOCKER_LOGS="$up")"
+  case "$out" in *"does not read TOKENFUSE_PII_CONFIG"*) ;; *) fail "an image that does not know the setting was taken: $out" ;; esac
+fi
+
+# ---- D. order -------------------------------------------------------------------
+at() { grep -nE "$1" install.sh | head -n 1 | cut -d: -f1; }
+resolve="$(at '^pii_config_resolve$')" apt="$(at '^[[:space:]]*apt-get ')" image="$(at '^door_identity_check ')"
+apply="$(at '^pii_config_apply$')" removed="$(at '^profiles_off_remove$')" restart="$(at '^pii_config_restart$')"
+if [ -z "$resolve" ] || [ -z "$apt" ] || [ -z "$image" ] || [ -z "$apply" ] || [ -z "$removed" ] || [ -z "$restart" ]; then
+  fail "install.sh never calls pii_config_resolve, pii_config_apply or pii_config_restart, or this gate no longer finds what they stand beside"
+elif [ "$resolve" -gt "$apt" ]; then fail "the file is refused after the first package install"
+elif [ "$apply" -lt "$image" ]; then fail "the file is put in place before the gateway image has read it"
+elif [ "$restart" -lt "$removed" ]; then fail "the doors are restarted before they are up"
+fi
+
+if [ "$problems" -gt 0 ]; then
+  printf '\n%d problem(s). See CLAUDE.md invariant 28.\n' "$problems"
+  exit 1
+fi
+echo "OK: one file of countries for every gateway and the MCP broker, off until an operator gives it; kept, replaced and"
+echo "    ended by TOKENFUSE_PII_CONFIG, refused before a package is installed, and read by the gateway image first"

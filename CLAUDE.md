@@ -72,6 +72,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/no-owner-quotes.sh
 ./scripts/firewall-is-enforce.sh
 ./scripts/pii-is-shadow.sh
+./scripts/pii-config-reaches-every-door.sh
 ./scripts/identity-files-are-checked.sh
 ./scripts/demo-issuer-and-smtp-tls.sh
 ./scripts/checks-survive-a-closed-pipe.sh
