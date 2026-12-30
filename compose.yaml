@@ -26,7 +26,7 @@ name: agent-stack
 # The release this file belongs to, the same number as STACK_VERSION in install.sh: a piped
 # install fetches the two in separate requests, and refuses a pair that are not one tree.
 # A top-level x- key is no part of any service, so it recreates no container.
-x-stack-version: "1.25.0"
+x-stack-version: "1.26.0"
 
 x-restart: &restart
   restart: unless-stopped
@@ -356,9 +356,9 @@ services:
         # under a uid nothing else runs as. The journal is opened by one process at a time.
         [ -e /vol/events/idryx.ndjson ] || : > /vol/events/idryx.ndjson
         chown 20004:10001 /vol/events/idryx.ndjson; chmod 0640 /vol/events/idryx.ndjson
-        # The identity plane's risk levels. NOTHING writes this file yet: it is made here for the uid
-        # `idryx serve` runs as, so the release that starts writing it finds it on every box. An empty
-        # file raises nothing in a reader. Its own file and its own uid, because one journal has one writer.
+        # The identity plane's risk levels (CLAUDE.md invariant 107): written by `idryx serve` when a level
+        # or its reasons change. Its own file and its own uid, because one journal has one writer, and made
+        # here because idryx cannot create a file in this directory.
         [ -e /vol/events/idryx-risk.ndjson ] || : > /vol/events/idryx-risk.ndjson
         chown 65532:10001 /vol/events/idryx-risk.ndjson; chmod 0640 /vol/events/idryx-risk.ndjson
         # Keyryx custody's own stream (CLAUDE.md invariant 86): key_rotated and key_revoked, written
@@ -704,19 +704,34 @@ services:
         condition: service_completed_successfully
 
   # ---- identity ------------------------------------------------------------
-  # Read-only on the event log: idryx builds its graph FROM it and never
-  # writes, and the mount says so.
+  # idryx builds its graph from the event log, serves it to the console, and gives every agent one risk
+  # level (CLAUDE.md invariant 107). The level goes to a journal of its own, which this process alone
+  # writes: the bus is mounted read-write for that one file, and the modes keep it out of every other
+  # one (invariant 41). What the sweep finds is idryx-detect's to write, under another uid.
   idryx:
     <<: [*restart, *baseline]
     pids_limit: 256
     mem_limit: 1g
-    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.5.0@sha256:a2a0b486b7a078bbba7805796a1c930f59f6c782881d5cffcf0346aaf0366f27}
+    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.6.0@sha256:834cdab694ab07a89aef7bc724a7ac97da315f571337aac3703ea94dbdbb4799}
     networks:
       - core
     user: "65532:10001"
     # Both gateways' files, on every box: the OpenAI door's (opt-in) is
     # pre-created empty by init-volumes, and an empty file loads as an empty log.
     # idryx v1.2.0 is the first that takes tokenfuse-openai.ndjson as tokenfuse.
+    #
+    # `--db` and `--refresh 0` stay out: idryx refuses to start with either beside the risk journal.
+    environment:
+      IDRYX_RISK_EVENTS: /var/lib/stack/events/idryx-risk.ndjson
+      # One name for one agent: the domain the sweep's findings carry (idryx-detect below).
+      IDRYX_TRUST_DOMAIN: ${IDRYX_TRUST_DOMAIN:-${RECORD_TRUST_DOMAIN:-local}}
+      # The planes of evidence this box feeds, which is what the two --load flags below bring. A level
+      # waits for every plane named here, and idryx lists the other five (registry, permissions, egress,
+      # mcp, skills) as declared out. Feed one of them and add its name here, in compose.override.yaml:
+      # docs/what-does-not-run.md, "The risk level of an agent".
+      IDRYX_RISK_PLANES: spend_firewall
+      # Empty on a box without the OpenAI door, and that is no gap: the gateway's own file carries the plane.
+      IDRYX_RISK_QUIET: tokenfuse-openai.ndjson
     command:
       - serve
       - --addr
@@ -726,7 +741,7 @@ services:
       - --load
       - tokenfuse:/var/lib/stack/events/tokenfuse-openai.ndjson
     volumes:
-      - events:/var/lib/stack/events:ro
+      - events:/var/lib/stack/events
     depends_on:
       init-volumes:
         condition: service_completed_successfully
@@ -737,9 +752,9 @@ services:
   # ALERT_TO it watches the log, stays healthy and sends nothing: not having
   # mail is a choice an operator makes, not a broken deployment.
   #
-  # `:ro` on the event volume, like idryx above and for the same reason: this
-  # process reads the log and can do nothing else to it. Every limit it applies
-  # is a limit on messages, never on evidence.
+  # `:ro` on the event volume: this process reads the log and can do nothing else to it. It runs under
+  # the uid of idryx above, so this mount is also what keeps it out of the risk journal. Every limit it
+  # applies is a limit on messages, never on evidence.
   #
   # Unlike the cluster, a compose box cannot express "this container may reach
   # the mail ports and nothing else": Docker gives every container outbound
@@ -749,7 +764,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 256
     mem_limit: 1g
-    image: ${HERALDYX_IMAGE:-ghcr.io/taipanbox/heraldyx:v0.10.1@sha256:1d9a789f28a4f62015a3b519717273a58728a3202a2f552be26c035fafdf1dfb}
+    image: ${HERALDYX_IMAGE:-ghcr.io/taipanbox/heraldyx:v0.11.0@sha256:00f98ed70d570069c06fa388b29ee14c2bfe91cd83bbce69545df78689b0cf00}
     networks:
       - edge
       - core
@@ -1287,6 +1302,10 @@ services:
       # the proxy forwards it to wardryx unchanged.
       TOKENFUSE_WARDRYX_MODE: ${TYPED_RISK_WARDRYX_MODE:-enforce}
       TOKENFUSE_WARDRYX_URL: ${TYPED_RISK_WARDRYX_URL:-http://wardryx:8090}
+      # Where a person approves a held call: <this>/approvals/<id>, a page of the console from genaryx 0.4.0.
+      # A client that can show its user an address is given it in place of a bare refusal. It is the console's
+      # own origin (GENARYX_WEB_ORIGIN) and not ALERT_CONSOLE_URL, because a passkey signs on that name alone.
+      TOKENFUSE_APPROVAL_URL_BASE: https://${CONSOLE_DOMAIN:?set by install.sh}
       TOKENFUSE_WARDRYX_KEY: ${WARDRYX_GATEWAY:?set by install.sh}
       # closed, like the gateway: a broker that cannot reach the policy plane
       # refuses the call rather than waving it through.
@@ -2163,10 +2182,10 @@ services:
     # `disk I/O error (6410)`, a warning that goes red nowhere (invariant 24).
     tmpfs:
       - /tmp:size=256m
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.4.0@sha256:6643881a7304dcb1b8085a8e88698c6ebde17c7e2d459fa828444686b9c7ce23}
+    # Not on `agents`: a person comes over `front`, and an agent has no business at a sign-in page (invariant 38).
     networks:
       - core
-      - agents
       - front
     healthcheck:
       # bash, not curl: these images ship bash and no HTTP client. The probe is the same
@@ -2187,7 +2206,7 @@ services:
       GENARYX_STATE_DIR: /var/lib/stack/genaryx
       # The Keyryx witness's findings, which are not on the bus (invariant 54):
       # a stream the console tails read only beside its events directory. The
-      # console pinned here (genaryx v0.3.0; genaryx-console v1.7.0 and later too) reads it; an older
+      # console pinned here (genaryx v0.4.0; genaryx-console v1.7.0 and later too) reads it; an older
       # console ignores it.
       GENARYX_EVENTS_EXTRA: /var/lib/keyryx-alerts/keyryx.ndjson
       GENARYX_SCAN_TARGET: /srv/ui
@@ -2360,7 +2379,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${TRAILRYX_IMAGE:-ghcr.io/taipanbox/trailryx-node:v1.9.0@sha256:04232c404843939ec4475339dceb2314e7d6076b42cf9c546018fd0098ff2f59}
+    image: ${TRAILRYX_IMAGE:-ghcr.io/taipanbox/trailryx-node:v1.10.0@sha256:4b5d32af628518a719ff7ab605b8b5111c9b71dd62423d3d5abae47e2cf56140}
     networks:
       - core
     user: "10001:10001"
@@ -2582,7 +2601,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 64
     mem_limit: 1g
-    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.5.0@sha256:a2a0b486b7a078bbba7805796a1c930f59f6c782881d5cffcf0346aaf0366f27}
+    image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.6.0@sha256:834cdab694ab07a89aef7bc724a7ac97da315f571337aac3703ea94dbdbb4799}
     networks:
       - core
     user: "20004:10001"
@@ -2666,7 +2685,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.4.0@sha256:6643881a7304dcb1b8085a8e88698c6ebde17c7e2d459fa828444686b9c7ce23}
     networks:
       - core
     user: "10001:10001"
@@ -2715,7 +2734,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 1g
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.4.0@sha256:6643881a7304dcb1b8085a8e88698c6ebde17c7e2d459fa828444686b9c7ce23}
     user: "20020:10001"
     profiles: ["slo-signal"]
     environment:
@@ -2907,7 +2926,6 @@ services:
     profiles: ["finops"]
     image: ${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}
     networks:
-      - agents
       - core
       - front
     user: "10003:10003"

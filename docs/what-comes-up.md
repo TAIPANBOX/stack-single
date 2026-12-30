@@ -41,7 +41,7 @@ directly never needed the gateway. Now there are these networks:
 | Network | Internal | Who is on it |
 |---|---|---|
 | `edge` | no | the one route out: heraldyx (mail), the gateways (provider calls), scopyx and the browser (the web), wg and caddy. typryx and its risk-signal proxy join it only when `TYPED_MODE` is `jev` or `own-model`, because only then do they call a provider |
-| `agents` | yes | where an agent's container joins (`agent-stack_agents`). Its only peers are the two gateways, the MCP broker, the console, costcrew and its runner costcrew-run. Neither scopyx nor the browser is here: the web is read through the broker |
+| `agents` | yes | where an agent's container joins (`agent-stack_agents`). Its only peers are the two gateways, the MCP broker and the FinOps crew's runner costcrew-run. Neither console is here since 1.26.0, because a person signs in over `front`; neither scopyx nor the browser is, because the web is read through the broker |
 | `core` | yes | the planes, which reach each other and the doors. No agent container is on it |
 | `risk-signal` | yes | the typed risk signal's proxy, the MCP broker and wardryx, and nothing else |
 | `browser-policy` | yes | the browser's one path to a decision: scopyx-browser and wardryx, which decides every fetch the browser makes, and nothing else |
@@ -50,7 +50,7 @@ directly never needed the gateway. Now there are these networks:
 
 An agent's container on `agents` reaches the gateways and the broker.
 It cannot resolve a name on the internet, cannot connect to an address on it,
-and cannot reach a plane by name. `install.yml` checks those three things on a
+and cannot reach a plane or a console by name. `install.yml` checks those four things on a
 fresh runner, on every install leg, after a positive control on `edge` so a
 runner with no internet cannot pass them by accident.
 
@@ -436,7 +436,7 @@ run. Felyx authenticates with this key and never with your provider key.
 A console that carries genaryx invariant 24 can present a key of its own:
 `compose.yaml` already hands it `GENARYX_COPILOT_FUSE_KEY_REF`, which points at
 `GENARYX_COPILOT_FUSE_KEY` in `.env`, and such a console sends that key as
-`x-fuse-key`. The console pinned here (genaryx v0.3.0) carries it; an older one ignores
+`x-fuse-key`. The console pinned here (genaryx v0.4.0) carries it; an older one ignores
 the setting. Measured 2026-10-13 with two throwaway v1.1.44 consoles against a
 gateway holding client keys: with the key set, a question to Felyx was answered;
 with it empty, the gateway answered 401. To give Felyx a key:

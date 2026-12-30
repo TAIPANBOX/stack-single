@@ -154,7 +154,7 @@ re-run keeps it. To turn closing off again, remove `CLOSURE_SECRET` and
 `CLOSURE_SECRET_FILE` from `.env` and run `docker compose up -d`.
 
 It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.39.0 and
-the console from genaryx v0.3.0; an older image ignores the setting.
+the console from genaryx v0.4.0; an older image ignores the setting.
 
 ## Approvals and the console's approver key
 
@@ -204,7 +204,7 @@ All of it is Apache-2.0 and public, the console included: Genaryx went open on
 [`genaryx`](https://github.com/TAIPANBOX/genaryx) like anything else, and needs
 no token.
 
-The console runs genaryx's own release image, `ghcr.io/taipanbox/genaryx:v0.3.0`
+The console runs genaryx's own release image, `ghcr.io/taipanbox/genaryx:v0.4.0`
 (pinned by digest), signed by genaryx's release workflow and checked before it is pulled, like
 every image here. `BUILD_FROM_SOURCE=1` builds it from genaryx's own `Dockerfile` instead,
 which pulls the engine images it copies (wardryx, tokenfuse, trailryx-node) by digest, each checked

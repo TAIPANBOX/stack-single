@@ -74,7 +74,7 @@ What is wired now, and what is not:
   has written some. heraldyx 0.10.0 can check checkpoints against the key statements
   custody publishes, and that gate stays off here for the same reason: there is nothing
   for it to check yet.
-- **the witness's findings are mailed** by heraldyx (pin `v0.10.1`; v0.8.0 is the first release
+- **the witness's findings are mailed** by heraldyx (pin `v0.11.0`; v0.8.0 is the first release
   that renders the keyryx source), at `ALERT_MIN_SEVERITY`, `high` by default; the
   medium ones go in the digest. heraldyx reads them through a read-only mount.
 - **the console shows them** as incidents: the console reads `GENARYX_EVENTS_EXTRA`,
@@ -158,7 +158,7 @@ one after that. The root is the exception: its set is approved first, as said ab
 Each change is announced on the bus, in custody's own stream `keyryx-custody.ndjson`:
 `key_rotated` (info) and `key_revoked` (high). heraldyx reads it, so a revocation is mailed
 at the default `ALERT_MIN_SEVERITY` of `high` and a rotation goes in the digest. The record
-plane (trailryx 1.9.0) does not seal custody's two event types, so they are mailed and not in the
+plane (trailryx 1.10.0) does not seal custody's two event types, so they are mailed and not in the
 record; the console shows custody's state in its Keys tab, not the events themselves.
 - **a box installed before this release** keeps its old `alerts.ndjson` on the
   witness's state volume. Nothing reads it, and nothing deletes it.

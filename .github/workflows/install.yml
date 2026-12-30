@@ -361,6 +361,12 @@ jobs:
             curl -fsS -m 3 -o /dev/null http://127.0.0.1:8321/healthz && break
             sleep 2
           done
+          # Invariant 38: its sign-in page is for a person. From core it answers, from an agent's network it does not.
+          sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -q -T5 -O /dev/null http://costcrew:8321/healthz \
+            || { echo "::error::core cannot reach the FinOps console, so the check below would prove nothing"; exit 1; }
+          if sudo docker run --rm --network agent-stack_agents "$BUSYBOX" wget -q -T5 -O /dev/null http://costcrew:8321/healthz; then
+            echo "::error::a container on the agents network reached the FinOps console"; exit 1
+          fi
           pw="ci$(openssl rand -hex 16)"
           sudo env COSTCREW_OWNER=ci-owner@ci.invalid docker compose --profile finops exec -T costcrew \
             /usr/local/bin/costcrew -data /var/lib/costcrew -set-password "ci:$pw" >/dev/null
@@ -663,10 +669,24 @@ jobs:
           done
           echo "events that name an agent: $agents; identity findings on the bus: $found"
           if [ "$agents" -gt 0 ] && [ "$found" -eq 0 ]; then echo "::error::the gateways' streams name agents and the sweep wrote no finding"; exit 1; fi
-          if [ "$(sudo docker compose exec -T console stat -c %s /var/lib/stack/events/idryx-risk.ndjson)" != 0 ]; then
-            echo "::error::idryx-risk.ndjson is reserved, and something wrote it"; exit 1
-          fi
           sudo docker stats --no-stream --format 'idle sweep: {{.Name}} memory {{.MemUsage}} cpu {{.CPUPerc}} pids {{.PIDs}}' "$sid"
+
+      # Invariant 107, on every leg, after this leg's traffic: each agent the gateways' streams name has a risk
+      # level, in idryx's answer and on the bus, the planes this box does not feed are declared out, heraldyx takes
+      # the file for idryx's, and a restarted idryx repeats nothing. And the
+      # broker, where there is one, holds the console's own address.
+      - name: every agent has a risk level, on the bus as in idryx
+        run: |
+          sudo python3 "$GITHUB_WORKSPACE/.github/risk-levels.py" /opt/agent-stack --restart
+          cd /opt/agent-stack
+          # The broker is up only where a tool server is. The typed leg always has one.
+          if [ -z "$(sudo docker compose ps -q tokenfuse-mcp-broker)" ]; then
+            if [ "${{ matrix.profile }}" = typed-risk ]; then echo "::error::the typed leg has no broker, so its address was not read"; exit 1; fi
+            exit 0
+          fi
+          base="$(sudo docker compose exec -T tokenfuse-mcp-broker printenv TOKENFUSE_APPROVAL_URL_BASE || true)"
+          origin="$(sudo docker compose exec -T console printenv GENARYX_WEB_ORIGIN || true)"
+          if [ -z "$base" ] || [ "$base" != "$origin" ]; then echo "::error::the broker names $base for an approval, and the console signs at $origin"; exit 1; fi
 
       # Invariants 41 and 61, on every leg. The console journals a person's grant in its own stream and
       # signs it with its approver key, and refuses a grant it cannot do both for. So: the stream is the
@@ -709,6 +729,13 @@ jobs:
           fi
           if probe agent-stack_agents 'wget -q -T5 -O /dev/null http://wardryx:8090/healthz'; then
             echo "::error::a container on the agents network reached wardryx, a plane, by name"; exit 1
+          fi
+          # The console's sign-in page is for a person. The same request from core shows that it is up to be reached.
+          if ! retried probe agent-stack_core 'wget -q -T5 -O /dev/null http://console:7420/healthz'; then
+            echo "::error::the positive control failed: core cannot reach the console, so the check below would prove nothing"; exit 1
+          fi
+          if probe agent-stack_agents 'wget -q -T5 -O /dev/null http://console:7420/healthz'; then
+            echo "::error::a container on the agents network reached the console"; exit 1
           fi
           if probe agent-stack_agents 'wget -q -T5 -O /dev/null http://tokenfuse-gateway:4100/healthz'; then
             echo "the gateway answers from the agents network"

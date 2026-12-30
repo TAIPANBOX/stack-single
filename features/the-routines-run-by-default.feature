@@ -31,12 +31,10 @@ Feature: The governance routines run without anybody starting them
   Scenario: Only the sweep can write what the sweep found
     Given the identity plane's server and its sweep, two processes of one image
     Then each has a uid and a file of its own
-    And the file made ahead for the server's risk levels has no writer yet
     # -> gates-have-teeth.sh "no-plane-writes: idryx serve and the sweep run as one uid"
-    # -> gates-have-teeth.sh "no-plane-writes: a file made ahead of its writer is given to another uid"
-    # -> gates-have-teeth.sh "no-plane-writes: a reserved file gets a writer and stays reserved"
-    # -> gates-have-teeth.sh "bus-names: the reserved risk file gets a writer before a reader knows it"
-    # -> gates-have-teeth.sh "bus-writers: the file made ahead of its writer drops out of the table"
+    # -> gates-have-teeth.sh "no-plane-writes: the risk journal is given to another uid"
+    # -> gates-have-teeth.sh "no-plane-writes: the sweep writes the risk journal too"
+    # -> gates-have-teeth.sh "bus-writers: the risk journal drops out of the table"
 
   Scenario: The drift check runs where a baseline is named
     Given ROUTINE_VERDRYX_BASELINE names a baseline

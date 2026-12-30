@@ -309,9 +309,9 @@ SH
 cat > "$scratch/identities" <<'TXT'
 agent-conform https://github.com/TAIPANBOX/agent-stack-go/.github/workflows/release.yml@refs/tags/v2.1.0
 costcrew https://github.com/TAIPANBOX/costcrew/.github/workflows/release.yml@refs/tags/v0.14.0
-genaryx https://github.com/TAIPANBOX/genaryx/.github/workflows/release.yml@refs/tags/v0.3.0
-heraldyx https://github.com/TAIPANBOX/heraldyx/.github/workflows/release.yml@refs/tags/v0.10.1
-idryx https://github.com/TAIPANBOX/idryx/.github/workflows/release.yml@refs/tags/v1.5.0
+genaryx https://github.com/TAIPANBOX/genaryx/.github/workflows/release.yml@refs/tags/v0.4.0
+heraldyx https://github.com/TAIPANBOX/heraldyx/.github/workflows/release.yml@refs/tags/v0.11.0
+idryx https://github.com/TAIPANBOX/idryx/.github/workflows/release.yml@refs/tags/v1.6.0
 keyryx https://github.com/TAIPANBOX/keyryx/.github/workflows/release.yml@refs/tags/v0.2.3
 mockryx https://github.com/TAIPANBOX/mockryx/.github/workflows/release.yml@refs/tags/v0.6.0
 scopyx https://github.com/TAIPANBOX/scopyx/.github/workflows/release.yml@refs/tags/v1.3.2
@@ -319,7 +319,7 @@ stack-caddy https://github.com/TAIPANBOX/stack-k8s/.github/workflows/tunnel-imag
 stack-wg https://github.com/TAIPANBOX/stack-k8s/.github/workflows/tunnel-images.yml@refs/tags/v1.8.1
 tokenfuse https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.39.0
 tokenfuse-control-plane https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.39.0
-trailryx-node https://github.com/TAIPANBOX/trailryx/.github/workflows/release.yml@refs/tags/v1.9.0
+trailryx-node https://github.com/TAIPANBOX/trailryx/.github/workflows/release.yml@refs/tags/v1.10.0
 typryx https://github.com/TAIPANBOX/typryx/.github/workflows/release.yml@refs/tags/v0.7.2
 vouchryx https://github.com/TAIPANBOX/vouchryx/.github/workflows/release.yml@refs/tags/v1.0.2
 wardryx https://github.com/TAIPANBOX/wardryx/.github/workflows/release.yml@refs/tags/v2.11.0
