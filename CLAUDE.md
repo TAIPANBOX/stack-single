@@ -121,6 +121,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/env-is-not-regenerated-over-a-stack.sh
 ./scripts/console-revoke-is-wired.sh
 ./scripts/bus-writers-are-probed.sh
+./scripts/routines-run-by-default.sh
 ./scripts/every-service-has-a-memory-limit.sh
 ./scripts/piped-tree-is-verified.sh
 ./scripts/downloads-are-retried.sh # invariants 44 and 84
@@ -197,6 +198,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 46 No credential reaches a process's argument list in what the installer runs.
 - 49 Every read-write volume of a non-root service belongs to its uid, every file in it, after every up; root walks one only when something in it has another owner, and by folder, never by path.
 - 50 Every compose profile is installer-managed or operator-started, and the installer treats each kind by its own rule.
+- 104 The quality drift check runs on a box that names a baseline, and on no other.
 - 68 A tree below the box's rollback index is refused before anything changes, the floor moves only after a run with no failed check, and this is a guard against mistakes.
 - 76 The installer downloads the stack-k8s tree only when it builds from source, and outside that branch it unpacks and runs nothing it fetched without a check of a hash or a signature.
 - 81 A run that finds no `.env` never writes a fresh one over a stack whose volumes are already on the box, unless the operator says so.
@@ -281,6 +283,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 21 The on-box chain verifier reads every stream and writes exactly one file.
 - 23 Every stream file on the bus is one heraldyx and idryx accept for its writer's source.
 - 41 No plane can write another plane's stream, and nobody but the setup script can create a file on the bus.
+- 103 The identity sweep runs once a day on every box, and its findings go to a stream of its own on the bus.
 - 52 The bus directory is traversable by others and writable by nobody but the setup script, so the FinOps console reaches its own stream.
 - 83 Every install asks the running box, producer by producer, that it can write its own stream and nothing else on the bus.
 

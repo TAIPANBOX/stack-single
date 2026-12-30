@@ -23,9 +23,10 @@
 # What this box does NOT run, so you can compare before installing rather
 # than after: of stack-up's governance routines it runs the FinOps export
 # (focus-export, both gateway doors, invariant 80), the error budget
-# (verdryx-slo, invariant 66), the chain verifier and the record seal; the
-# crypto-inventory trend, the quality-drift check and the identity-anomaly sweep
-# run on no schedule here, and the fire drill is a template a person runs.
+# (verdryx-slo, invariant 66), the identity-anomaly sweep (idryx-detect, once a
+# day, invariant 103), the chain verifier and the record seal; the quality-drift
+# check starts once you name a baseline (invariant 104), the crypto-inventory
+# trend runs on no schedule here, and the fire drill is a template a person runs.
 # See the README's "What this box does not run" section for the rest of the
 # comparison, including the memory plane.
 #
@@ -60,6 +61,8 @@
 #     budget is spent has its calls put to a person. SLO_HOLD_TARGET=agent://acme.example/*
 #     (or a comma-separated list of globs, one rule each) narrows the rule, =none measures
 #     and records without holding. See the README.
+#   ROUTINE_VERDRYX_BASELINE=release-7 ./install.sh   # check quality drift against
+#     this verdryx baseline every hour; kept in .env, and an empty value ends it
 #   TOOL_HOLD=0 ./install.sh              # on unless you say so: an agent's tool call that
 #     nothing grants waits for a person, and model calls pass. ./install.sh agent-allow
 #     <agent> <tool[,tool]|all> --why 'text' grants it. See the README.
@@ -235,7 +238,7 @@ CONSOLE_USER COSTCREW_CEILING COSTCREW_IMAGE COSTCREW_OWNER FIRST_DEVICE FOCUS_E
 GATEWAY_AGENT_KEY GATEWAY_AGENT_KEYS GATEWAY_AGENT_NAMES GATEWAY_BIND GATEWAY_CLIENT_KEYS GATEWAY_COSTCREW_KEY
 GATEWAY_DECLASSIFY_KEY GATEWAY_IDENTITY_MAP GATEWAY_IDENTITY_MINTED GATEWAY_KEYS_PER_AGENT
 GATEWAY_UPSTREAM_KEY_FILE GENARYX_COPILOT_FUSE_KEY GENARYX_COPILOT_MODEL HERALDYX_IMAGE HERALDYX_PULSE_HOURS
-HERALDYX_QUIET HERALDYX_TZ IDRYX_IMAGE KEYRYX_IMAGE KEYRYX_WITNESS_DELEGATION_ROOT_PIN KEY_BURST KEY_CONCURRENCY KEY_RPS
+HERALDYX_QUIET HERALDYX_TZ IDRYX_IMAGE IDRYX_TRUST_DOMAIN KEYRYX_IMAGE KEYRYX_WITNESS_DELEGATION_ROOT_PIN KEY_BURST KEY_CONCURRENCY KEY_RPS
 MCP_BROKER_DELEGATION_AUDIENCE MCP_BROKER_DELEGATION_ORIGINS MCP_BROKER_DELEGATION_URL MOCKRYX_IMAGE OPENAI_DOOR
 OPENAI_DOOR_CLIENT_KEYS OPENAI_DOOR_IDENTITY_MAP OPENAI_DOOR_PROVIDER OPENAI_DOOR_UPSTREAM
 OPENAI_DOOR_UPSTREAM_KEY_FILE POLICY_DB_DSN POLICY_DB_PASSWORD RECORD_SEAL_INTERVAL RECORD_TRUST_DOMAIN
@@ -652,7 +655,8 @@ console_revoke_status() { status_of "$(http_request POST http://vouchryx:4310/v1
 BUS_WRITERS="20010:10001:-:tokenfuse.ndjson 20011:10001:-:tokenfuse-openai.ndjson 20012:10001:-:tokenfuse-mcp.ndjson
 20013:10001:-:tokenfuse-cloud.ndjson 20001:10001:20001:wardryx.ndjson 20005:10001:-:typryx.ndjson
 20002:10001:20002:vouchryx.ndjson 20020:10001:-:verdryx.ndjson 10001:10001:-:console.ndjson
-10002:10002:10001:agent-conform.ndjson 20101:20101:-:keyryx-custody.ndjson"
+10002:10002:10001:agent-conform.ndjson 20101:20101:-:keyryx-custody.ndjson
+20004:10001:-:idryx.ndjson 65532:10001:-:idryx-risk.ndjson"
 # shellcheck disable=SC2329,SC2317  # invoked indirectly: passed as a string to `check`
 bus_writers_probe() {
   local row uid gid extra stream groups fail=0 out names=()
@@ -1648,8 +1652,8 @@ running_images
 # no stale image behind (forge's costcrew stayed on v0.6.0 after 1.1.35 to 1.3.1). One place: a profile of
 # compose.yaml that is in neither list, or in both, is refused by scripts/profiles-off-are-removed.sh. It sits
 # above the status entry point because the drift check, which status runs, reads it too.
-PROFILES_INSTALLED="record typed typed-risk-signal delegation openai-door slo-signal peer-sync"
-PROFILES_OPERATOR="egress egress-browser finops routines manual crew"
+PROFILES_INSTALLED="record typed typed-risk-signal delegation openai-door slo-signal peer-sync routines"
+PROFILES_OPERATOR="egress egress-browser finops manual crew"
 # profile-table: end
 
 # running-images: begin
@@ -6331,8 +6335,41 @@ slo_policy_apply() { # sets SLO_POLICY_CHANGED
 }
 # slo-signal: end
 
+# routines: begin
+# Two routines of the box that need an answer from .env (CLAUDE.md invariants 103 and 104). The quality drift check
+# compares against a verdryx baseline somebody chose, so it runs where ROUTINE_VERDRYX_BASELINE names one and is
+# removed where the name was taken away. The identity sweep names its findings under the box's trust domain, and
+# idryx stops at start on one no agent id can carry (`Acme.Example`, `my_box`), so it is handed one it takes.
+VERDRYX_DRIFT_ON=0
+routines_resolve() { # reads ROUTINE_VERDRYX_BASELINE of this run, then .env; an empty one of this run means none
+  local base="${ROUTINE_VERDRYX_BASELINE-}"
+  if [ -z "${ROUTINE_VERDRYX_BASELINE+given}" ]; then
+    base="$(slo_env_get ROUTINE_VERDRYX_BASELINE)"
+    [ "$base" != '""' ] || base=""
+  fi
+  case "$base" in *\'*|*$'\n'*|*$'\r'*) die "ROUTINE_VERDRYX_BASELINE holds a quote or a line break, which .env cannot keep: name a baseline without one. Nothing was installed." ;; esac
+  VERDRYX_DRIFT_ON=0
+  [ -z "$base" ] || VERDRYX_DRIFT_ON=1
+}
+routines_apply() { # writes this run's baseline, and the sweep's trust domain only when the box's own will not do
+  local td low
+  if [ -n "${ROUTINE_VERDRYX_BASELINE:-}" ]; then typed_set_env ROUTINE_VERDRYX_BASELINE "$ROUTINE_VERDRYX_BASELINE"
+  elif [ -n "${ROUTINE_VERDRYX_BASELINE+given}" ]; then slo_env_drop ROUTINE_VERDRYX_BASELINE; fi
+  td="$(slo_env_get RECORD_TRUST_DOMAIN)"
+  [ -n "$td" ] || td="${RECORD_TRUST_DOMAIN:-local}"
+  low="$(printf '%s' "$td" | tr 'A-Z' 'a-z')"
+  case "$low" in
+    *[!a-z0-9.-]*)
+      note "RECORD_TRUST_DOMAIN is not a name an agent id can carry, so the identity sweep names its findings under agent://local"
+      low=local ;;
+  esac
+  if [ "$low" = "$td" ]; then slo_env_drop IDRYX_TRUST_DOMAIN; else typed_set_env IDRYX_TRUST_DOMAIN "$low"; fi
+}
+# routines: end
+
 typed_resolve
 slo_resolve
+routines_resolve
 
 # ---- 0c. the run-budget ceiling --------------------------------------------
 # tokenfuse 1.5.0 (invariant 73) can clamp the budget a caller declares for a
@@ -9838,6 +9875,7 @@ add_env_default TOKENFUSE_MCP_SECRET_SCOPES "$(sq_ 'typryx_key=tools:ask|ask_fre
 # copied into ./typed. Refusals were made before anything was touched.
 typed_apply
 slo_apply
+routines_apply
 tool_hold_apply
 # The ceiling on a run budget (section 0c): written only when this run set it.
 ceiling_apply
@@ -10278,6 +10316,8 @@ if [ -z "$BUILD_FROM_SOURCE" ]; then
   if [ "$PEER_SYNC_ON" = 1 ]; then profiles+=(--profile peer-sync); fi
   # The error-budget routine runs the console's image, so this adds nothing to pull.
   if [ "$SLO_SIGNAL_ON" = 1 ]; then profiles+=(--profile slo-signal); fi
+  # So does the quality drift check, on a box that names a baseline.
+  if [ "$VERDRYX_DRIFT_ON" = 1 ]; then profiles+=(--profile routines); fi
   # The OpenAI door runs the gateway's own image, so this adds nothing to pull;
   # named so that `config --images` resolves the same set docker will run.
   [ "$DOOR_ON" != 1 ] || profiles+=(--profile openai-door)
@@ -10665,6 +10705,7 @@ if [ "$TYPED_PLANE" != off ] && [ "$TYPED_RISK_ON" = 1 ]; then UP_PROFILES+=(--p
 if [ "${DELEGATION_ON:-0}" = 1 ]; then UP_PROFILES+=(--profile delegation); fi
 if [ "$PEER_SYNC_ON" = 1 ]; then UP_PROFILES+=(--profile peer-sync); fi
 if [ "$SLO_SIGNAL_ON" = 1 ]; then UP_PROFILES+=(--profile slo-signal); fi
+if [ "$VERDRYX_DRIFT_ON" = 1 ]; then UP_PROFILES+=(--profile routines); fi
 # The OpenAI door (OPENAI_DOOR=1, section 0g) is started like the typed plane, so
 # section 8 can ask it the questions it asks the gateway.
 [ "$DOOR_ON" != 1 ] || UP_PROFILES+=(--profile openai-door)
@@ -11413,11 +11454,12 @@ $CONSOLE_ACCESS_NOTE
       cd $STACK_DIR && ${COMPOSE[*]} down     # stop, keeping every volume
 
   The error budget is measured every six hours (verdryx-slo; SLO_SIGNAL=0 turns
-  it off), and the gateway's spend is exported for FinOps every 15 minutes, over
-  both doors (focus-export), where the FinOps console reads it once you start it.
-  Nothing on this box runs the other governance routines (crypto trend, quality
-  drift, identity sweep) on a schedule. Run one by hand with ${COMPOSE[*]} exec,
-  or see the README for how stack-up and stack-k8s do it.
+  it off), agent identities are swept once a day (idryx-detect), and the gateway's
+  spend is exported for FinOps every 15 minutes, over both doors (focus-export),
+  where the FinOps console reads it once you start it. Quality drift is checked
+  once you name a baseline: ROUTINE_VERDRYX_BASELINE=<id> ./install.sh. The crypto
+  trend runs on no schedule here: run it by hand with ${COMPOSE[*]} exec, or see
+  the README for how stack-up and stack-k8s do it.
 
 EOF
 keys_unfinished

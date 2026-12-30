@@ -81,6 +81,10 @@ ALLOWED["keyryx"] = {"keyryx"}
 # carries it (`internal/stream/stream.go`, "keyryx-custody": {"keyryx"}). idryx
 # loads named files only (`--load`) and is never told to load it.
 ALLOWED["keyryx-custody"] = {"keyryx"}
+# The identity plane's risk levels, a file made ahead of its writer. No release of idryx writes it yet, and the
+# heraldyx pinned here has no row for it, which costs nothing while it is empty: a reader judges a line, not a file.
+# The release that writes it brings the heraldyx that knows it (a row in NEEDS), and until then a writer is refused.
+RESERVED = {"idryx-risk"}
 NEEDS = {"tokenfuse-openai": {"heraldyx": (0, 5, 0), "idryx": (1, 2, 0)},
          "keyryx": {"heraldyx": (0, 8, 0)},
          "keyryx-custody": {"heraldyx": (0, 10, 0)}}
@@ -105,6 +109,8 @@ CLAIMS = {
     # the witness's findings (KEYRYX_WITNESS_ALERTS) and, from keyryx 0.2.0,
     # custody's key events (KEYRYX_EVENTS, keyryx-custody.ndjson).
     "keyryx": "keyryx",
+    # The identity sweep's findings (IDRYX_EVENTS, idryx.ndjson, invariant 103).
+    "idryx": "idryx",
 }
 
 blocks, section, current = {}, None, None
@@ -168,7 +174,9 @@ for name in sorted(blocks):
         if claim is None:
             continue
         rows.append((name, os.path.basename(fpath), claim, "writes"))
-        if stem not in ALLOWED:
+        if stem in RESERVED:
+            note(f"{name} writes {os.path.basename(fpath)}, a file reserved for a later release: give `{stem}` its row in ALLOWED and NEEDS with the first heraldyx that reads it, and take it out of RESERVED")
+        elif stem not in ALLOWED:
             note(f"{name} writes {os.path.basename(fpath)} (via {how}): `{stem}` is not a stream name heraldyx 0.3.0 or idryx 1.1.0 know, so its lines are an unknown stream there and a line claiming any other source is refused")
         elif claim not in ALLOWED[stem]:
             note(f"{name} writes {os.path.basename(fpath)} claiming source `{claim}`, and that file may carry only {sorted(ALLOWED[stem])}: heraldyx and idryx refuse every line of it")
@@ -201,7 +209,7 @@ for pn, pb in sorted(blocks.items()):
 for f in sorted(pre):
     stem = f.removesuffix(".ndjson")
     rows.append((pre[f], f, "-", "pre-creates"))
-    if stem not in ALLOWED:
+    if stem not in ALLOWED and stem not in RESERVED:
         note(f"{pre[f]} pre-creates {f} on the bus, and `{stem}` is a stream name nothing accepts by default: a reader would call it unknown")
 
 # a stem only a newer reader accepts needs that reader pinned

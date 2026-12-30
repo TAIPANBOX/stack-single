@@ -288,6 +288,15 @@ services:
         # at that uid mounts the bus read-write, so the mount keeps them out of it.
         [ -e /vol/events/console.ndjson ] || : > /vol/events/console.ndjson
         chown 10001:10001 /vol/events/console.ndjson; chmod 0640 /vol/events/console.ndjson
+        # The identity plane's findings (CLAUDE.md invariant 103): written by idryx-detect once a day,
+        # under a uid nothing else runs as. The journal is opened by one process at a time.
+        [ -e /vol/events/idryx.ndjson ] || : > /vol/events/idryx.ndjson
+        chown 20004:10001 /vol/events/idryx.ndjson; chmod 0640 /vol/events/idryx.ndjson
+        # The identity plane's risk levels. NOTHING writes this file yet: it is made here for the uid
+        # `idryx serve` runs as, so the release that starts writing it finds it on every box. An empty
+        # file raises nothing in a reader. Its own file and its own uid, because one journal has one writer.
+        [ -e /vol/events/idryx-risk.ndjson ] || : > /vol/events/idryx-risk.ndjson
+        chown 65532:10001 /vol/events/idryx-risk.ndjson; chmod 0640 /vol/events/idryx-risk.ndjson
         # Keyryx custody's own stream (CLAUDE.md invariant 86): key_rotated and key_revoked, written
         # when a person runs `keyryx admin rotate|revoke` on the box. keyryx 0.2.0 refuses to start
         # without it and writes only a file it owns, so it is made here for custody's uid.
@@ -2398,24 +2407,19 @@ services:
       init-volumes:
         condition: service_completed_successfully
 
-  # ---- routines: the scheduled half, which this deployment did not have ------
+  # ---- routines: the scheduled half ------------------------------------------
   #
-  # Off unless asked for: `docker compose --profile routines up -d`.
-  #
-  # THE GAP THIS CLOSES. stack-up runs five governance routines on a timer and
-  # stack-k8s runs four as CronJobs. This deployment installed NO scheduler of
-  # any kind, so the planes came up and the work that keeps them producing did
-  # not happen. estate-gates recorded that as six divergences from 2026-08-06,
-  # and it is the single-box install, the one most likely to be somebody's first
-  # look at the estate.
+  # The recurring governance work, started by every install: focus-export, the
+  # identity sweep (idryx-detect) and the error budget (verdryx-slo, off with
+  # SLO_SIGNAL=0), beside the record seal and the chain verifier above. The
+  # quality drift check (verdryx-drift) starts on a box that names a baseline.
   #
   # WHY THEY ARE LOOPS AND NOT TIMERS. compose has no cron, which is the same
   # reason `record-seal` above is a service rather than a job. Each of these
-  # sleeps, runs once, prints, and sleeps again; the artifact is the log, which
-  # is what stack-k8s's quality-drift does too.
+  # runs, prints, and sleeps; idryx keeps the interval itself, because its
+  # image has no shell.
   #
-  # THREE OF THE FIVE, AND THE OTHER TWO ARE SAID OUT LOUD RATHER THAN QUIETLY
-  # LEFT OUT:
+  # TWO THAT NO INSTALL STARTS:
   #
   #   qryx-trend     scans a SOURCE TREE. stack-up points it at its own
   #                  checkout of the estate's repositories. There is no source
@@ -2425,8 +2429,6 @@ services:
   #   mockryx-drill  is here, and a person runs it: `docker compose run --rm
   #                  mockryx-drill`, behind the `manual` profile (see the service
   #                  below). It is opt-in in both other deployments too.
-  #
-  # The sixth, trailryx-seal, is the `record` profile above.
   focus-export:
     <<: [*restart, *baseline]
     pids_limit: 128
@@ -2496,54 +2498,33 @@ services:
       init-volumes:
         condition: service_completed_successfully
 
-  # A TEMPLATE A PERSON RUNS, not a loop, and the reason is that a loop is
-  # impossible here rather than unwanted.
+  # THE IDENTITY SWEEP, once a day on every box (CLAUDE.md invariant 103).
   #
-  # Measured 2026-09-01 against the published image, three ways:
+  # `idryx detect --every` (idryx 1.5.0) stays up, runs the detectors at once and then every 24 hours,
+  # and reads both gateway doors' streams anew each time. Until 1.25.0 this was a template a person
+  # started, because the image is distroless (no shell for a `sleep` loop) and `detect` had no interval.
   #
-  #   docker run --entrypoint /bin/sh ghcr.io/taipanbox/idryx:v1.0.0
-  #     stat /bin/sh: no such file or directory
-  #   docker run --entrypoint idryx ...
-  #     exec: "idryx": executable file not found in $PATH
-  #   docker run --entrypoint /usr/local/bin/service ... detect --help
-  #     usage: idryx detect [flags] <log.json>
+  # Findings go to the log in a form a person reads, and to its own stream on the bus, where heraldyx
+  # takes the severe ones to your mail and keeps the rest for the digest. The stream belongs to this
+  # service's uid, and nothing else runs as it: `idryx serve` keeps 65532 and never writes findings.
+  # The bus is mounted read-write for that one file; the modes keep it out of every other one
+  # (invariant 41).
   #
-  # `go-service.Dockerfile` builds on `gcr.io/distroless/static-debian12`, so
-  # there is no shell for a `sleep` loop to run in, and the binary is
-  # `/usr/local/bin/service` whatever the usage line calls itself. This service
-  # was written as a shell loop calling `idryx`, so it could not start on any
-  # image this estate builds or publishes, and nothing noticed because the
-  # `routines` profile is never enabled by install.sh.
-  #
-  # THE THREE WAYS OUT, AND WHY THIS ONE
-  #
-  # Publishing a shell-bearing idryx would put a shell back into a governance
-  # plane to buy a scheduler, which trades a security property for a
-  # convenience. `detect` has no `--interval` or `--watch`, so the loop cannot
-  # move into the binary either: it is a one-shot by design.
-  #
-  # So it becomes what it actually is, and the estate already has the shape:
-  # stack-k8s keeps its `drills` CronJob suspended until a person runs it. The
-  # compose equivalent is a service behind a profile no install ever enables,
-  # started by hand:
-  #
-  #   docker compose run --rm idryx-detect
-  #
-  # `manifest-is-true.sh` checks that install.sh never passes `--profile
-  # manual`, which is this file's answer to the `suspend: true` stack-k8s's own
-  # gate checks. The other two routines in the `routines` profile are unaffected
-  # and still loop: focus-export runs on the tokenfuse image and verdryx-drift
-  # on the console, and both of those have a shell.
+  # What is delivered is remembered in the process, so a container made anew (an upgrade, a reboot)
+  # says each standing finding once more.
   idryx-detect:
-    <<: *baseline
+    <<: [*restart, *baseline]
     pids_limit: 64
     mem_limit: 1g
-    restart: "no"
     image: ${IDRYX_IMAGE:-ghcr.io/taipanbox/idryx:v1.5.0@sha256:a2a0b486b7a078bbba7805796a1c930f59f6c782881d5cffcf0346aaf0366f27}
     networks:
       - core
-    user: "65532:10001"
-    profiles: ["manual"]
+    user: "20004:10001"
+    environment:
+      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson
+      # The domain findings name your agents under. install.sh sets IDRYX_TRUST_DOMAIN only when
+      # RECORD_TRUST_DOMAIN has a capital letter, which idryx refuses at start (invariant 103).
+      IDRYX_TRUST_DOMAIN: ${IDRYX_TRUST_DOMAIN:-${RECORD_TRUST_DOMAIN:-local}}
     # The entrypoint by its real path, and the arguments straight to it, which
     # is exactly how stack-k8s's identity-sweep CronJob invokes the same work.
     entrypoint: ["/usr/local/bin/service"]
@@ -2555,8 +2536,10 @@ services:
       - tokenfuse:/var/lib/stack/events/tokenfuse-openai.ndjson
       - --format
       - human
+      - --every
+      - 24h
     volumes:
-      - events:/var/lib/stack/events:ro
+      - events:/var/lib/stack/events
     depends_on:
       init-volumes:
         condition: service_completed_successfully
@@ -2569,8 +2552,8 @@ services:
   # arguments, personal data in tool arguments, and the tool hold) sent to this
   # box's own broker. The image carries its scenarios since mockryx v0.1.1, so the
   # reason this launcher once gave for leaving the drill out no longer holds. It
-  # is the shape idryx-detect has: behind the `manual` profile, which no install
-  # ever passes, so nothing runs it on a schedule.
+  # sits behind the `manual` profile, which no install ever passes, so nothing
+  # runs it on a schedule.
   #
   # The broker's door needs a key, and the drill's key is one of the broker's own:
   # `drills-broker` in TOKENFUSE_MCP_KEYS and on the broker's static list, the
@@ -2608,6 +2591,9 @@ services:
       - ./drills/broker.key:/run/drills/broker.key:ro
       - ./drill-scenarios/mcp-ungranted-tool-held.yaml:/scenarios/mcp/mcp-ungranted-tool-held.yaml:ro
 
+  # THE QUALITY DRIFT CHECK, on a box that has a baseline (CLAUDE.md invariant 104). install.sh starts it
+  # when ROUTINE_VERDRYX_BASELINE names one and removes it when the name is taken away: with no baseline
+  # it could only say that it skipped.
   verdryx-drift:
     <<: [*restart, *baseline]
     pids_limit: 128
@@ -2621,10 +2607,9 @@ services:
     profiles: ["routines"]
     environment:
       ROUTINE_INTERVAL: ${ROUTINE_INTERVAL:-3600}
-      # Empty means "skip", which is the honest default: a drift check needs a
-      # baseline somebody chose, and inventing one would compare against a
-      # number nobody stands behind. stack-up's routine skips for the same
-      # reason and says so.
+      # A drift check needs a baseline somebody chose; inventing one would
+      # compare against a number nobody stands behind. stack-up's routine skips
+      # without one for the same reason and says so.
       ROUTINE_VERDRYX_BASELINE: ${ROUTINE_VERDRYX_BASELINE:-}
     # The console image's ENTRYPOINT is the console server, and `command` alone
     # hands it /bin/sh as an argument, which it refuses (measured 2026-11-07).
@@ -2704,8 +2689,7 @@ services:
   #
   #   docker compose --profile finops up -d costcrew
   #
-  # That is the same way `routines`, `manual` and the second half of `record`
-  # and `egress` are started here, and it is the right one for this add-on:
+  # That is the same way `manual` and `egress` are started here, and it is the right one for this add-on:
   # install.sh brings up on its own only the planes its own end-of-run checks
   # verify (typed, delegation), and a flag here would be a change to a script
   # that runs as root on somebody else's box for a console that has nothing

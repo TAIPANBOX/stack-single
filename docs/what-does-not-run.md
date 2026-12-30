@@ -15,42 +15,58 @@ governance work by default: a FinOps export, a crypto-inventory trend, a
 quality-drift check, an identity-anomaly sweep, an on-box chain verification and
 the record seal. It also has an opt-in fire drill. `stack-k8s` runs the crypto
 trend, the quality drift and the identity sweep as CronJobs and the FinOps export
-as a sidecar of its gateway. Every install here starts four of them as looping
+as a sidecar of its gateway. Every install here starts five of them as looping
 services: the FinOps export (`focus-export`, over both gateway doors, every 15
 minutes, [read by the FinOps console](costcrew.md#the-finops-console-costcrew-optional)),
-the chain verifier, the record seal and the error budget
-([below](holds-and-record.md#an-agent-whose-error-budget-is-spent-waits-for-a-person)). The
-quality-drift check is defined as a looping service too (`verdryx-drift`), behind
-a `routines` profile that no install enables: it needs a baseline you choose
-(`ROUTINE_VERDRYX_BASELINE` in `.env`), and with none it only says it skipped. Start
-it with `docker compose --profile routines up -d verdryx-drift`, or run one by hand
-inside the console container when you want it:
+the identity sweep (`idryx-detect`, once a day, below), the chain verifier, the
+record seal and the error budget
+([below](holds-and-record.md#an-agent-whose-error-budget-is-spent-waits-for-a-person)).
+The crypto-inventory trend runs on no schedule here: it scans a source tree, and
+there is none in these containers. Run it by hand inside the console container:
 
 ```bash
-docker compose exec console verdryx drift --baseline <id>   # or qryx, ...
+docker compose exec console qryx --help
 ```
 
-The identity sweep is defined here as a service you START rather than one that
-loops, because a loop is impossible for it and not merely unwanted. It runs on the
-idryx image, which is distroless: there is no shell for a
-`sleep` loop, the binary is `/usr/local/bin/service` rather than `idryx`, and
-`detect` has no `--interval`. So it takes the shape stack-k8s already uses for
-the one job that must never start because a manifest was applied, and a person
-runs it:
+### The identity sweep, once a day
+
+`idryx-detect` reads both gateway doors' streams, judges every agent in them (who it
+reaches through the identities it acts for, whether anybody owns it, whether it was
+ever attested), and does that again every 24 hours. The first pass is made as the
+container starts. Read it with:
 
 ```bash
-docker compose run --rm idryx-detect
+docker compose logs idryx-detect
 ```
 
-It sits behind a `manual` profile that no install enables, which
-`scripts/manifest-is-true.sh` checks in both halves: the profile has to be there,
-and `install.sh` must never pass it. Put that line in your own cron if you want
-it hourly, or add your own cron entry on the host calling `docker compose exec`. This
-was not a documented choice before now; it is simply what the installer and
-the compose file do, and it is worth knowing before you pick this shape over
-the other two.
+Each finding also goes to `idryx.ndjson` on the bus, under your box's own trust domain
+(`RECORD_TRUST_DOMAIN`), and heraldyx takes it from there: a severe one to your mail,
+the rest into the digest. A finding is written once and again when it changes. The
+sweep remembers what it wrote while its container lives, so an upgrade or a reboot
+says each standing finding once more, and the first pass on a box with a long history
+may bring many together. idryx takes no capital letter in a trust domain, so for
+`Acme.Example` the installer hands it `acme.example`.
 
-**The fire drills for the MCP broker** take the same shape. mockryx's broker drills
+`idryx.ndjson` carries no hash chain, so the chain verifier says so once, as
+`chain_unchained` (low). `idryx-risk.ndjson` beside it is empty: a later release of
+idryx writes the agents' risk levels there.
+
+### The quality drift check, once you name a baseline
+
+`verdryx-drift` compares the quality of your agents' answers with a verdryx baseline
+every hour (`ROUTINE_INTERVAL` in `.env`, seconds). Which baseline is a decision of yours, so it
+starts when you name one and the name stays in `.env`:
+
+```bash
+ROUTINE_VERDRYX_BASELINE=<id> ./install.sh   # start it, or move it to another baseline
+ROUTINE_VERDRYX_BASELINE= ./install.sh       # stop it and remove its container
+```
+
+For one look and no routine, `docker compose exec console verdryx drift --baseline <id>`.
+
+### The fire drills, by hand
+
+mockryx's broker drills
 send this box's own broker three hostile tool calls: a raw secret in the arguments,
 personal data in the arguments, and a call to a tool nothing grants, which the
 tool hold must keep for a person. A person runs them:

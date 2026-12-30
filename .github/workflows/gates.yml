@@ -81,6 +81,8 @@ jobs:
         run: ./scripts/typed-risk-signal.sh
       - name: an agent whose error budget is spent is held for a person (invariant 66)
         run: ./scripts/slo-signal-is-wired.sh
+      - name: the identity sweep runs once a day, and the drift check where a baseline is named (invariants 103, 104)
+        run: ./scripts/routines-run-by-default.sh
       - name: a tool call nothing grants is held for a person, and an upgrade stops with the list (invariant 70)
         run: ./scripts/tool-hold-is-seeded.sh
       - name: the wardryx a run starts reads policy.yaml before any container is replaced (invariant 95)

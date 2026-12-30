@@ -12,12 +12,12 @@
     "fact, made where it does.",
     "",
     "IT RUNS ITS ROUTINES AS LOOPS, NOT TIMERS. `schedules_routines` names the",
-    "ones every install starts: focus-export (both gateway doors, invariant 80),",
-    "verdryx-slo and the record seal. manifest-is-true.sh refuses a routine in",
-    "that map that sits behind a profile install.sh does not start, because",
-    "until 1.13.0 the map named focus-export and verdryx-drift while both sat",
-    "behind the operator's `routines` profile and ran on no box. verdryx-drift",
-    "still does, and is left out of the map for that reason.",
+    "ones the installer starts itself: focus-export (both gateway doors,",
+    "invariant 80), idryx-detect (once a day, invariant 103), verdryx-slo and the",
+    "record seal on every box, and verdryx-drift on a box that names a baseline",
+    "(ROUTINE_VERDRYX_BASELINE, invariant 104). manifest-is-true.sh refuses a",
+    "routine in that map that sits behind a profile install.sh does not start,",
+    "because until 1.13.0 the map named two that ran on no box.",
     "",
     "THE IMAGES ARE PART OF WHAT IT INSTALLS. Unlike the other two launchers this",
     "one BUILDS what it runs, from source it fetches, because there is no public",
@@ -70,6 +70,7 @@
           "tokenfuse-mcp-broker",
           "typryx",
           "typryx-wardryx-proxy",
+          "verdryx-drift",
           "verdryx-slo",
           "vouchryx",
           "vouchryx-peer-sync",
@@ -78,13 +79,13 @@
         ],
         "schedules_routines": {
           "focus-export": "focus-export",
+          "idryx-detect": "idryx-detect",
           "verdryx-slo": "verdryx-slo",
+          "verdryx-drift": "verdryx-drift",
           "record-seal": "trailryx-seal"
         },
         "manual_jobs": {
-          "idryx-detect": "A TEMPLATE a person runs, not a schedule, and not by preference. Measured 2026-09-01 on the published image: `go-service.Dockerfile` builds on distroless, so there is no /bin/sh for a loop, the binary is `/usr/local/bin/service` rather than `idryx`, and `detect` has no --interval or --watch. A loop is impossible here rather than unwanted. Publishing a shell-bearing idryx would put a shell back into a governance plane to buy a scheduler, which is a security property traded for a convenience.\\n\\nSo it takes the shape the estate already has for exactly this: stack-k8s keeps its `drills` CronJob suspended until a person runs it, and this is the compose equivalent, behind a profile no install enables. Run it with `docker compose run --rm idryx-detect`.\\n\\nVerified rather than asserted: manifest-is-true.sh requires the service to exist, to sit behind a profile, and requires install.sh never to pass that profile. That is this file's answer to the `suspend: true` stack-k8s's own gate checks.",
-          "mockryx-drill": "A TEMPLATE a person runs: `docker compose run --rm mockryx-drill`, behind the `manual` profile no install passes, the shape stack-k8s gives its suspended `drills` CronJob. It sends mockryx's broker drills (/scenarios/mcp in the image, which carries its scenarios since mockryx v0.1.1) to this box's own MCP broker, with the drills' key at the broker (`drills-broker` in TOKENFUSE_MCP_KEYS and on the broker's static list, the same secret in drills/broker.key, uid 65532, 0400), minted by install.sh (CLAUDE.md invariant 74). Only the broker drills: the gateway drills need a client key the gateway admits without a token, and the installer keeps the drills' gateway key off that list (invariant 53). The broker runs only with WITH_TYPED, WITH_EGRESS or WITH_BROWSER; without it mockryx refuses the run with exit 2. mockryx's own tool-hold drill asks an MCP server for an answer this box has no server to give, so the box mounts its own copy over it (drill-scenarios/mcp-ungranted-tool-held.yaml): its second call gets past the hold and is refused by the broker's vault, so it needs no server. CI runs both, the box's copy and mockryx's original with a stand-in server.",
-          "verdryx-drift": "A loop a person starts, not one an install does: `docker compose --profile routines up -d verdryx-drift`, behind the operator's `routines` profile, which install.sh never passes and never removes (CLAUDE.md invariant 50). A drift check needs a baseline somebody chose (ROUTINE_VERDRYX_BASELINE in .env) and a verdryx store a person's eval made; with neither it only prints that it skipped, so starting it on every box would report a routine that measures nothing. Until 1.13.0 components.json listed it under schedules_routines while it ran on no box; manifest-is-true.sh now refuses a scheduled routine behind a profile install.sh does not start."
+          "mockryx-drill": "A TEMPLATE a person runs: `docker compose run --rm mockryx-drill`, behind the `manual` profile no install passes, the shape stack-k8s gives its suspended `drills` CronJob. It sends mockryx's broker drills (/scenarios/mcp in the image, which carries its scenarios since mockryx v0.1.1) to this box's own MCP broker, with the drills' key at the broker (`drills-broker` in TOKENFUSE_MCP_KEYS and on the broker's static list, the same secret in drills/broker.key, uid 65532, 0400), minted by install.sh (CLAUDE.md invariant 74). Only the broker drills: the gateway drills need a client key the gateway admits without a token, and the installer keeps the drills' gateway key off that list (invariant 53). The broker runs only with WITH_TYPED, WITH_EGRESS or WITH_BROWSER; without it mockryx refuses the run with exit 2. mockryx's own tool-hold drill asks an MCP server for an answer this box has no server to give, so the box mounts its own copy over it (drill-scenarios/mcp-ungranted-tool-held.yaml): its second call gets past the hold and is refused by the broker's vault, so it needs no server. CI runs both, the box's copy and mockryx's original with a stand-in server."
         },
         "optional_addons": {
           "costcrew": "The FinOps console (CostCrew), an optional add-on in the `finops` profile. Started only by hand, `docker compose --profile finops up -d costcrew`; install.sh never passes that profile and never names the service. As shipped it cannot spend: no gateway is wired to it. It reads the gateway's spend, focus-export's folders, read only (CLAUDE.md invariant 80).",

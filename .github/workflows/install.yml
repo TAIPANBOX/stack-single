@@ -626,6 +626,40 @@ jobs:
           if ! grep -Eq '"signal_events": *"ok"' <<<"$ready"; then echo "::error::wardryx does not believe the file"; exit 1; fi
           if ! grep -q '^- name: slo-burn-hold$' policy.yaml; then echo "::error::policy.yaml carries no slo-burn-hold rule"; exit 1; fi
 
+      # Invariant 103, on every leg: the identity sweep is up by itself, its first pass ended, its journal is its
+      # own file, and a pass after this leg's traffic writes to it. The figure printed is what the container
+      # costs a box between two passes.
+      - name: the identity sweep runs by itself and writes its own stream
+        run: |
+          cd /opt/agent-stack
+          sid="$(sudo docker compose ps -q idryx-detect)"
+          if [ -z "$sid" ]; then echo "::error::idryx-detect is not running"; exit 1; fi
+          passes() { sudo docker compose logs --no-log-prefix idryx-detect 2>&1 | grep -cE '^idryx: [0-9]+ alert\(s\)' || true; }
+          if [ "$(passes)" -lt 1 ]; then sudo docker compose logs --tail 30 idryx-detect; echo "::error::no pass of the sweep has ended"; exit 1; fi
+          for f in "idryx.ndjson 20004" "idryx-risk.ndjson 65532"; do
+            owner="$(sudo docker compose exec -T console stat -c '%u %a' "/var/lib/stack/events/${f% *}")"
+            if [ "$owner" != "${f#* } 640" ]; then echo "::error::${f% *} is $owner, want ${f#* } 640"; exit 1; fi
+          done
+          before="$(passes)"
+          sudo docker compose restart -t 20 idryx-detect
+          for _ in $(seq 1 30); do [ "$(passes)" -le "$before" ] || break; sleep 1; done
+          if [ "$(passes)" -le "$before" ]; then sudo docker compose logs --tail 30 idryx-detect; echo "::error::a restarted sweep made no pass"; exit 1; fi
+          restarts="$(sudo docker inspect -f '{{.RestartCount}}' "$sid")"
+          if [ "$restarts" != 0 ]; then echo "::error::idryx-detect restarted by itself $restarts time(s)"; exit 1; fi
+          agents="$(sudo docker compose exec -T console sh -c 'cat /var/lib/stack/events/tokenfuse.ndjson /var/lib/stack/events/tokenfuse-openai.ndjson' | grep -c '"agent_id":"agent://' || true)"
+          # The count of a pass is printed before its findings are written.
+          for _ in $(seq 1 10); do
+            found="$(sudo docker compose exec -T console grep -c '"type":"identity_finding"' /var/lib/stack/events/idryx.ndjson || true)"
+            [ "$found" -eq 0 ] || break
+            sleep 1
+          done
+          echo "events that name an agent: $agents; identity findings on the bus: $found"
+          if [ "$agents" -gt 0 ] && [ "$found" -eq 0 ]; then echo "::error::the gateways' streams name agents and the sweep wrote no finding"; exit 1; fi
+          if [ "$(sudo docker compose exec -T console stat -c %s /var/lib/stack/events/idryx-risk.ndjson)" != 0 ]; then
+            echo "::error::idryx-risk.ndjson is reserved, and something wrote it"; exit 1
+          fi
+          sudo docker stats --no-stream --format 'idle sweep: {{.Name}} memory {{.MemUsage}} cpu {{.CPUPerc}} pids {{.PIDs}}' "$sid"
+
       # Invariants 41 and 61, on every leg. The console journals a person's grant in its own stream and
       # signs it with its approver key, and refuses a grant it cannot do both for. So: the stream is the
       # console's (10001, 0640) and opens for append from inside the console (a zero-byte open, nothing is
@@ -1091,7 +1125,10 @@ jobs:
         if: matrix.profile == 'static-only'
         run: |
           cd /opt/agent-stack
-          sudo env STACK_DIR=/opt/agent-stack AGENT_NAMES=recon WITH_AGENT_TOKENS=0 "$GITHUB_WORKSPACE/install.sh" 2>&1 | tee "$RUNNER_TEMP/names.log"
+          sudo env STACK_DIR=/opt/agent-stack AGENT_NAMES=recon WITH_AGENT_TOKENS=0 ROUTINE_VERDRYX_BASELINE=ci-baseline "$GITHUB_WORKSPACE/install.sh" 2>&1 | tee "$RUNNER_TEMP/names.log"
+          # Invariant 104: a baseline named for a run starts the drift check, and an empty one takes it away.
+          grep -qx verdryx-drift <<<"$(sudo docker compose --profile routines ps --status running --services)" \
+            || { echo "::error::a baseline was named and verdryx-drift is not running"; exit 1; }
           grep -q "every check passed" "$RUNNER_TEMP/names.log" || { echo "::error::the AGENT_NAMES run did not pass every check"; exit 1; }
           [ "$(sudo stat -c '%a %U' agent-keys/recon)" = "600 root" ] || { echo "::error::agent-keys/recon is not 600 root"; exit 1; }
           [ "$(sudo stat -c '%a' agent-keys)" = 700 ] || { echo "::error::agent-keys/ is not 700"; exit 1; }
@@ -1108,7 +1145,8 @@ jobs:
           echo "recon's key as recon: $a | recon's key as the operator agent: $b"
           [ "${a%% *}" = 402 ] || { echo "::error::recon's key speaking as recon did not get past identity to the budget (402): $a"; exit 1; }
           [ "$b" = "403 identity_mismatch" ] || { echo "::error::recon's key speaking as the operator agent was not refused 403 identity_mismatch: $b"; exit 1; }
-          sudo env STACK_DIR=/opt/agent-stack AGENT_NAMES=none WITH_AGENT_TOKENS=0 "$GITHUB_WORKSPACE/install.sh" 2>&1 | tee "$RUNNER_TEMP/names-none.log"
+          sudo env STACK_DIR=/opt/agent-stack AGENT_NAMES=none WITH_AGENT_TOKENS=0 ROUTINE_VERDRYX_BASELINE= "$GITHUB_WORKSPACE/install.sh" 2>&1 | tee "$RUNNER_TEMP/names-none.log"
+          if [ -n "$(sudo docker compose --profile routines ps -aq verdryx-drift)" ]; then echo "::error::the baseline was taken away and verdryx-drift is still here"; exit 1; fi
           grep -q "every check passed" "$RUNNER_TEMP/names-none.log" || { echo "::error::the AGENT_NAMES=none run did not pass every check"; exit 1; }
           if sudo test -e agent-keys/recon; then echo "::error::AGENT_NAMES=none left recon's key file"; exit 1; fi
           c="$(call -H "x-fuse-key: $rkey" -H 'x-fuse-agent-id: agent://local/agents/recon')"

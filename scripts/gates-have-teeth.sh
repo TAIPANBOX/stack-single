@@ -2579,6 +2579,11 @@ run_case "bus-names: init-volumes pre-creates a stream nobody accepts" fail \
 	"$(py 'edit("compose.yaml", "        [ -e /vol/events/tokenfuse.ndjson ] || : > /vol/events/tokenfuse.ndjson\n", "        [ -e /vol/events/events.ndjson ] || : > /vol/events/events.ndjson\n        [ -e /vol/events/tokenfuse.ndjson ] || : > /vol/events/tokenfuse.ndjson\n")')" \
 	"pre-creates events.ndjson on the bus"
 
+run_case "bus-names: the reserved risk file gets a writer before a reader knows it" fail \
+	'./scripts/bus-names-match-their-source.sh' \
+	"$(py 'edit("compose.yaml", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n", "      IDRYX_EVENTS: /var/lib/stack/events/idryx-risk.ndjson\n")')" \
+	"a file reserved for a later release"
+
 run_case "bus-names: a declaration widens the rule" fail \
 	'./scripts/bus-names-match-their-source.sh' \
 	"$(py 'edit("compose.yaml", "      HERALDYX_STATE: /var/lib/stack/heraldyx/state.json\n", "      HERALDYX_STATE: /var/lib/stack/heraldyx/state.json\n      HERALDYX_STREAMS: events=tokenfuse|wardryx\n")')" \
@@ -3424,7 +3429,7 @@ run_case "manifest-is-true: a manual job with no reason beside it" fail \
 	"$(py 'import json, collections
 p = "components.json"
 d = json.load(open(p), object_pairs_hook=collections.OrderedDict)
-d["components"][0]["checked"]["manual_jobs"]["idryx-detect"] = ""
+d["components"][0]["checked"]["manual_jobs"]["mockryx-drill"] = ""
 json.dump(d, open(p, "w"), indent=2)')" \
 	"gives no reason"
 
@@ -5917,6 +5922,21 @@ run_case "no-plane-writes: a reworded comment in init-volumes is not a fault" pa
 
 # The console journals every privileged command, a person's grant among them, and refuses one it cannot
 # journal; until 2026-11-12 no stream was made for it and this gate said OK.
+run_case "no-plane-writes: idryx serve and the sweep run as one uid" fail \
+	'./scripts/no-plane-writes-another-planes-stream.sh' \
+	"$(py 'edit("compose.yaml", "    user: \"20004:10001\"\n", "    user: \"65532:10001\"\n")')" \
+	"idryx.ndjson is owned by 20004:10001 but its writer idryx-detect runs as 65532"
+
+run_case "no-plane-writes: a file made ahead of its writer is given to another uid" fail \
+	'./scripts/no-plane-writes-another-planes-stream.sh' \
+	"$(py 'edit("compose.yaml", "chown 65532:10001 /vol/events/idryx-risk.ndjson", "chown 20004:10001 /vol/events/idryx-risk.ndjson")')" \
+	"is reserved for idryx and is owned by 20004:10001"
+
+run_case "no-plane-writes: a reserved file gets a writer and stays reserved" fail \
+	'./scripts/no-plane-writes-another-planes-stream.sh' \
+	"$(py 'edit("compose.yaml", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n      IDRYX_RISK_EVENTS: /var/lib/stack/events/idryx-risk.ndjson\n")')" \
+	"take it out of RESERVED"
+
 run_case "no-plane-writes: the console's stream is not created" fail \
 	'./scripts/no-plane-writes-another-planes-stream.sh' \
 	"$(py 'edit("compose.yaml", "        [ -e /vol/events/console.ndjson ] || : > /vol/events/console.ndjson\n        chown 10001:10001 /vol/events/console.ndjson; chmod 0640 /vol/events/console.ndjson\n", "")')" \
@@ -6633,12 +6653,12 @@ run_case "profiles-off-are-removed: a running operator-started container is not 
 
 run_case "profiles-off-are-removed: a profile the two lists leave out is refused" fail \
 	'./scripts/profiles-off-are-removed.sh' \
-	"$(py 'edit("install.sh", "PROFILES_OPERATOR=\"egress egress-browser finops routines manual crew\"", "PROFILES_OPERATOR=\"egress egress-browser finops manual crew\"")')" \
-	"compose.yaml's profile routines is in neither"
+	"$(py 'edit("install.sh", "PROFILES_OPERATOR=\"egress egress-browser finops manual crew\"", "PROFILES_OPERATOR=\"egress egress-browser finops crew\"")')" \
+	"compose.yaml's profile manual is in neither"
 
 run_case "profiles-off-are-removed: the record plane left out of the installer list keeps record-seal under WITH_RECORD=0" fail \
 	'./scripts/profiles-off-are-removed.sh' \
-	"$(py 'edit("install.sh", "PROFILES_INSTALLED=\"record typed typed-risk-signal delegation openai-door slo-signal peer-sync\"", "PROFILES_INSTALLED=\"typed typed-risk-signal delegation openai-door slo-signal peer-sync\"")')" \
+	"$(py 'edit("install.sh", "PROFILES_INSTALLED=\"record typed typed-risk-signal", "PROFILES_INSTALLED=\"typed typed-risk-signal")')" \
 	"D. with WITH_RECORD=0 the running record-seal is not removed"
 
 run_case "finops-is-opt-in: the installer-managed list names the add-on, so the installer could start it" fail \
@@ -7454,8 +7474,81 @@ run_case "costcrew-reads-spend: a longer export interval (must pass)" pass \
 
 run_case "manifest-is-true: a scheduled routine sits behind an operator profile" fail \
 	'./scripts/manifest-is-true.sh' \
-	"$(py 'edit("components.json", "\"verdryx-slo\": \"verdryx-slo\",", "\"verdryx-slo\": \"verdryx-slo\",\n          \"verdryx-drift\": \"verdryx-drift\",")')" \
+	"$(py 'edit("install.sh", " peer-sync routines\"", " peer-sync\"")')" \
 	"A routine no install starts is not scheduled"
+
+# invariants 103 and 104: the identity sweep runs by itself, and the drift check where a baseline is named.
+RBD='./scripts/routines-run-by-default.sh'
+
+run_case "routines-run-by-default: the sweep goes back behind a profile" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "    user: \"20004:10001\"\n", "    user: \"20004:10001\"\n    profiles: [\"manual\"]\n")')" \
+	"so an install does not start the sweep"
+
+run_case "routines-run-by-default: the sweep runs once and stops" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "      - --every\n      - 24h\n", "")')" \
+	"runs with --every None"
+
+run_case "routines-run-by-default: the sweep is not started again after a reboot" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "  idryx-detect:\n    <<: [*restart, *baseline]\n", "  idryx-detect:\n    <<: *baseline\n")')" \
+	"a reboot or a crash ends the sweep for good"
+
+run_case "routines-run-by-default: the idryx pin goes back before --every" fail \
+	"$RBD" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.5.0", "ghcr.io/taipanbox/idryx:v1.4.3")')" \
+	"idryx 1.5.0 is the first that takes --every"
+
+run_case "routines-run-by-default: the sweep does not read the OpenAI door" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "      - --load\n      - tokenfuse:/var/lib/stack/events/tokenfuse-openai.ndjson\n      - --format\n", "      - --format\n")')" \
+	"an agent of that door is never judged"
+
+run_case "routines-run-by-default: the findings stay in the log" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "      IDRYX_EVENTS: /var/lib/stack/events/idryx.ndjson\n", "")')" \
+	"its findings never reach heraldyx"
+
+run_case "routines-run-by-default: the findings carry a fixed trust domain" fail \
+	"$RBD" \
+	"$(py 'edit("compose.yaml", "${IDRYX_TRUST_DOMAIN:-${RECORD_TRUST_DOMAIN:-local}}", "${IDRYX_TRUST_DOMAIN:-local}")')" \
+	"want '"'"'acme.example'"'"'"
+
+run_case "routines-run-by-default: a capital letter in the trust domain reaches idryx" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "low=\"$(printf '"'%s'"' \"$td\" | tr '"'A-Z' 'a-z'"')\"", "low=\"$td\"")')" \
+	"a domain with a capital letter: got"
+
+run_case "routines-run-by-default: the drift check starts with no baseline" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "  VERDRYX_DRIFT_ON=0\n  [ -z \"$base\" ] || VERDRYX_DRIFT_ON=1\n", "  VERDRYX_DRIFT_ON=1\n")')" \
+	"no baseline anywhere: got"
+
+run_case "routines-run-by-default: a saved baseline is forgotten on a plain re-run" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "    base=\"$(slo_env_get ROUTINE_VERDRYX_BASELINE)\"\n", "    base=\"\"\n")')" \
+	"a plain re-run with a saved baseline: got"
+
+run_case "routines-run-by-default: an empty baseline does not take the saved one away" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "slo_env_drop ROUTINE_VERDRYX_BASELINE; fi", ":; fi")')" \
+	"the saved baseline after an empty one: got"
+
+run_case "routines-run-by-default: the drift profile is never started" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "if [ \"$VERDRYX_DRIFT_ON\" = 1 ]; then UP_PROFILES+=(--profile routines); fi\n", "")')" \
+	"does not start the routines profile"
+
+run_case "routines-run-by-default: the block is gone (measured nothing)" fail \
+	"$RBD" \
+	"$(py 'edit("install.sh", "# routines: begin\n", "# routines block\n")')" \
+	"the installer was NOT measured"
+
+run_case "routines-run-by-default: a comment is reworded (must pass)" pass \
+	"$RBD" \
+	"$(py 'edit("install.sh", "# Two routines of the box that need", "# Two of the routines here that need")')"
+
 # invariant 81 (stack-single#62): no fresh .env over a stack whose volumes are already on the box.
 EGV='./scripts/env-is-not-regenerated-over-a-stack.sh'
 
@@ -7581,6 +7674,11 @@ run_case "bus-writers: the table names the wrong uid" fail \
 	"$BWP" \
 	"$(py 'edit("install.sh", "20005:10001:-:typryx.ndjson", "20006:10001:-:typryx.ndjson")')" \
 	"BUS_WRITERS asks about typryx.ndjson as uid 20006"
+
+run_case "bus-writers: the file made ahead of its writer drops out of the table" fail \
+	'./scripts/bus-writers-are-probed.sh' \
+	"$(py 'edit("install.sh", " 65532:10001:-:idryx-risk.ndjson", "")')" \
+	"idryx-risk.ndjson is created on the bus for uid 65532 and BUS_WRITERS does not ask about it"
 
 run_case "bus-writers: the probe drops a writer's extra group" fail \
 	"$BWP" \
@@ -8671,7 +8769,7 @@ run_case "peer-revocations: a peer with no address is written with no line" fail
 
 run_case "peer-revocations: the carrier leaves the installer-managed profiles" fail \
 	"$PRC" \
-	"$(py 'edit("install.sh", " slo-signal peer-sync\"", " slo-signal\"")')" \
+	"$(py 'edit("install.sh", " slo-signal peer-sync routines\"", " slo-signal routines\"")')" \
 	"not in PROFILES_INSTALLED"
 
 run_case "peer-revocations: a comment above the address rule is reworded (must pass)" pass \
