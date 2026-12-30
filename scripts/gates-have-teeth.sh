@@ -423,7 +423,7 @@ run_case "tool-hold-is-seeded: the block is never written" fail \
 	"never calls tool_hold_policy_apply"
 run_case "tool-hold-is-seeded: the floor narrows to agent ids with a scheme" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "    \x27  target: \"*\"\x27 \\\n    \x27  when_no_grant: hold\x27", "    \x27  target: \"agent://*\"\x27 \\\n    \x27  when_no_grant: hold\x27")')" \
+	"$(py 'edit("install.sh", "    \x27  target: \"*\"\x27\n  if tool_hold_preview_wanted", "    \x27  target: \"agent://*\"\x27\n  if tool_hold_preview_wanted")')" \
 	"walks past it"
 run_case "tool-hold-is-seeded: the floor is written as a word wardryx refuses" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -557,6 +557,30 @@ run_case "tool-hold-is-seeded: the question runs another image" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.11.0@sha256:5d15ceb8", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.11.0@sha256:0001d23b")')" \
 	"not the one compose.yaml pins"
+run_case "tool-hold-is-seeded: a new box's floor does not ask for the preview" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "  if tool_hold_preview_wanted; then printf \x27%s\\n\x27 \x27  require_preview: true\x27; fi\n", "")')" \
+	"writes a floor with no require_preview"
+run_case "tool-hold-is-seeded: a new box with previews off asks for one all the same" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "tool_hold_previews_on() { [ -n \"$(tool_hold_env_get WARDRYX_PREVIEW_RECIPIENT)\" ]; }", "tool_hold_previews_on() { :; }")')" \
+	"with previews off asks for one"
+run_case "tool-hold-is-seeded: a policy file that was there is rewritten to ask for the preview" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "2>/dev/null; then tool_hold_floor_asks; return; fi", "2>/dev/null; then tool_hold_previews_on; return; fi")')" \
+	"a policy file that was there is rewritten"
+run_case "tool-hold-is-seeded: a box from an earlier release is not told what to add" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\ntool_hold_preview_say\n", "\n")')" \
+	"is not told in one line what to add"
+run_case "tool-hold-is-seeded: a first run cut short forgets that the box is new" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "typed_set_env TOOL_HOLD_PREVIEW 1", ":")')" \
+	"a floor with no require_preview"
+run_case "tool-hold-is-seeded: the preview key is made after the policy file" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\npreview_key_apply\nif [ ! -f policy.yaml ]; then\n", "\nif [ ! -f policy.yaml ]; then\n") or edit("install.sh", "\napprover_jwks_apply\n", "\napprover_jwks_apply\npreview_key_apply\n")')" \
+	"does not make the preview key before it writes a new policy.yaml"
 run_case "tool-hold-is-seeded: the pin goes below 2.6.0" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("compose.yaml", "wardryx:v2.11.0@", "wardryx:v2.5.1@")')" \
@@ -2222,7 +2246,7 @@ run_case "preview-key-is-wired: wardryx gets a recipient by default" fail \
 
 run_case "preview-key-is-wired: the key is made after the stack is up" fail \
 	'./scripts/preview-key-is-wired.sh' \
-	"$(py 'edit("install.sh", "approver_jwks_apply\npreview_key_apply\n", "approver_jwks_apply\n") or edit("install.sh", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npreview_key_apply\n")')" \
+	"$(py 'edit("install.sh", "\npreview_key_apply\nif [ ! -f policy.yaml ]; then\n", "\nif [ ! -f policy.yaml ]; then\n") or edit("install.sh", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npreview_key_apply\n")')" \
 	"before the up that starts the stack"
 
 run_case "preview-key-is-wired: a recipient outside base64url is accepted" fail \
