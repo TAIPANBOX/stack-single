@@ -9297,7 +9297,6 @@ bedrock_apply() {
 # bedrock-door: end
 bedrock_resolve
 door_resolve
-pii_config_resolve
 identity_door main
 identity_resolve
 if [ "$DOOR_ON" = 1 ]; then
@@ -9305,6 +9304,7 @@ if [ "$DOOR_ON" = 1 ]; then
   identity_resolve
   identity_door main
 fi
+pii_config_resolve
 mint_resolve
 upstream_resolve
 agent_tokens_resolve
