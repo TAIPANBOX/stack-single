@@ -6206,7 +6206,7 @@ run_case "images-are-verified: an image with no row is waved through" fail \
 run_case "images-are-verified: compose runs an image with no row" fail \
 	'./scripts/images-are-verified.sh' \
 	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/heraldyx:v", "ghcr.io/taipanbox/heraldyx-next:v")')" \
-	"heraldyx-next:v0.10.1 has no signer"
+	"heraldyx-next:v0.11.0 has no signer"
 
 run_case "images-are-verified: a name is matched by its beginning" fail \
 	'./scripts/images-are-verified.sh' \
