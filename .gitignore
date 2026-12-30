@@ -17,6 +17,8 @@ src/
 # it stages one in while the gateway image reads it.
 identity/
 identity.check.*/
+# The file of countries install.sh keeps from TOKENFUSE_PII_CONFIG, with the values an operator allows.
+pii/
 # guest-callback's configuration, which install.sh writes from guest-callbacks.txt (invariant 77),
 # and the operator's own two files beside compose.yaml.
 guest-door/callback/
