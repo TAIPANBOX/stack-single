@@ -5541,7 +5541,7 @@ run_case "guest-door-routes: guest-door gets an admin endpoint" fail \
 
 run_case "guest-door-routes: guest-door sends a key from its environment" fail \
 	'./scripts/guest-door-routes.sh' \
-	"$(py 'edit("guest-door/Caddyfile", "\t\t\theader_up X-Guest-Door 1\n\t\t\tflush_interval -1\n\t\t}\n\t\trespond \"guest-door: not a route a guest is given\" 404\n\t}\n}\n\n# The MCP", "\t\t\theader_up X-Guest-Door 1\n\t\t\theader_up X-Fuse-Key {env.GATEWAY_KEY}\n\t\t\tflush_interval -1\n\t\t}\n\t\trespond \"guest-door: not a route a guest is given\" 404\n\t}\n}\n\n# The MCP")')" \
+	"$(py 'edit("guest-door/Caddyfile", "\t\t\theader_up X-Guest-Door 1\n\t\t\tflush_interval -1\n\t\t\ttransport http {\n\t\t\t\tkeepalive 60s\n\t\t\t}\n\t\t}\n\t\trespond \"guest-door: not a route a guest is given\" 404\n\t}\n}\n\n# The MCP", "\t\t\theader_up X-Guest-Door 1\n\t\t\theader_up X-Fuse-Key {env.GATEWAY_KEY}\n\t\t\tflush_interval -1\n\t\t}\n\t\trespond \"guest-door: not a route a guest is given\" 404\n\t}\n}\n\n# The MCP")')" \
 	"uses '{env.'"
 
 run_case "guest-door-routes: a call back answers every caller" fail \
