@@ -4741,19 +4741,20 @@ secrets_prepare() { # ID
       APPROVER_KEY)
         ( umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$new/approver.pem" ) >/dev/null 2>&1 || secrets_stop "openssl did not make the console's new approver key."
         { chown 10001:10001 "$new/approver.pem" && chmod 0600 "$new/approver.pem"; } || secrets_stop "the approver key could not be given to the console."
-        img="$(secrets_image console)" && [ -n "$img" ] || secrets_stop "the console has no container here or Docker did not say, and it is the console that prints the public half of its approver key."
+        if ! img="$(secrets_image console)" || [ -z "$img" ]; then secrets_stop "the console has no container here or Docker did not say, and it is the console that prints the public half of its approver key."; fi
         got="$(docker run --rm --network none --user 10001:10001 -v "$new/approver.pem:/run/approver.pem:ro" --entrypoint /usr/local/bin/genaryx-web "$img" approver-jwks --key-file /run/approver.pem 2>/dev/null)" || got=""
         grep -q '"kid"' <<<"$got" || secrets_stop "the console did not print the public half of its new approver key."
         { printf '%s\n' "$got" >"$new/approver-jwks.json" && chmod 0644 "$new/approver-jwks.json"; } || secrets_stop "$new cannot be written. Is the disk full?"
         ;;
       PREVIEW_KEY)
-        img="$(secrets_image console)" && [ -n "$img" ] || secrets_stop "the console has no container here or Docker did not say, and it is the console that makes the preview pair."
+        if ! img="$(secrets_image console)" || [ -z "$img" ]; then secrets_stop "the console has no container here or Docker did not say, and it is the console that makes the preview pair."; fi
         { mkdir -m 0700 "$new/mint" && chown 10001:10001 "$new/mint"; } || secrets_stop "$new cannot be written. Is the disk full?"
         got="$(docker run --rm --network none --user 10001:10001 -v "$new/mint:/out" --entrypoint /usr/local/bin/genaryx-web "$img" preview-key --out /out/preview.key 2>/dev/null | head -1)" || got=""
         # Another uid wrote it: it is taken only as one plain file, and root copies its bytes into a file of its own.
-        [[ "$got" =~ ^hpke:647a:[A-Za-z0-9_-]+$ ]] && [ -f "$new/mint/preview.key" ] && [ ! -L "$new/mint/preview.key" ] \
-          && [ "$(stat -c '%h' "$new/mint/preview.key" 2>/dev/null || stat -f '%l' "$new/mint/preview.key" 2>/dev/null)" = 1 ] \
-          || secrets_stop "the console did not make a new preview pair."
+        if ! [[ "$got" =~ ^hpke:647a:[A-Za-z0-9_-]+$ ]] || [ ! -f "$new/mint/preview.key" ] || [ -L "$new/mint/preview.key" ] \
+          || [ "$(stat -c '%h' "$new/mint/preview.key" 2>/dev/null || stat -f '%l' "$new/mint/preview.key" 2>/dev/null)" != 1 ]; then
+          secrets_stop "the console did not make a new preview pair."
+        fi
         ( umask 077; head -c 8192 "$new/mint/preview.key" >"$new/preview.key" ) || secrets_stop "$new cannot be written. Is the disk full?"
         rm -rf "$new/mint"
         { [ "$(wc -l <"$new/preview.key" | tr -d ' ')" = 1 ] && grep -qE '^hpke-private:647a:[A-Za-z0-9_-]+$' "$new/preview.key"; } || secrets_stop "what the console wrote is no preview key."
@@ -4763,7 +4764,7 @@ secrets_prepare() { # ID
         [ -z "$v" ] || ( umask 077; printf '%s\t%s\t%s\n' "$name" "$v" "$got" >>"$dir/values" ) || secrets_stop "$dir cannot be written. Is the disk full?"
         ;;
       *)
-        [ -n "$f" ] && [ -e "$STACK_DIR/$f" ] || continue
+        if [ -z "$f" ] || [ ! -e "$STACK_DIR/$f" ]; then continue; fi
         line="$(awk -F'\t' -v n="$name" '$1 == n { print $3 }' "$dir/values")"
         ( umask 077; printf '%s' "$line" >"$new/$name" ) || secrets_stop "$new cannot be written. Is the disk full?"
         case "$name" in GATEWAY_BROKER_KEY) v=20012:10001 ;; DRILLS_BROKER_KEY) v=65532:10001 ;; *) v=10001:10001 ;; esac
@@ -4779,7 +4780,7 @@ secrets_load() { # ID: the pairs, from the file, into SECRETS_OLD, SECRETS_NEW a
   local name old new dir
   dir="$STACK_DIR/secrets.retired-${SECRETS_I_STAMP[$1]}"
   SECRETS_OLD=() SECRETS_NEW=() SECRETS_OF=()
-  [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$dir/values" ] && [ ! -L "$dir/values" ] || secrets_stop "$dir/values is gone, and it holds the new values of this rotation."
+  if [ ! -d "$dir" ] || [ -L "$dir" ] || [ ! -f "$dir/values" ] || [ -L "$dir/values" ]; then secrets_stop "$dir/values is gone, and it holds the new values of this rotation."; fi
   while IFS=$'\t' read -r name old new; do
     { [ -n "$old" ] && [ -n "$new" ]; } || secrets_stop "$dir/values cannot be read whole."
     SECRETS_OF+=("$name") SECRETS_OLD+=("$old") SECRETS_NEW+=("$new")
@@ -5235,8 +5236,10 @@ rekey_start() { # ID: every plane that ran, on the new pins
 secrets_policy_file_loads() { # as secrets_policy_loads, for a wardryx that is stopped: asked of the image it ran
   local rc=0 image
   grep -qx wardryx "$(rekey_dir "$SECRETS_REKEY")/before/running" || return 0
-  image="$(secrets_image wardryx)" && [ -n "$image" ] \
-    || { SECRETS_WHY="Docker did not say which wardryx ran here, so policy.yaml was not checked. Look at: systemctl status docker"; return 1; }
+  if ! image="$(secrets_image wardryx)" || [ -z "$image" ]; then
+    SECRETS_WHY="Docker did not say which wardryx ran here, so policy.yaml was not checked. Look at: systemctl status docker"
+    return 1
+  fi
   policy_ask_image "$STACK_DIR/policy.yaml" "$image" || rc=$?
   [ "$rc" != 1 ] || { SECRETS_WHY="wardryx does not load policy.yaml, so it would not start. It said: ${POLICY_WHY%%$'\n'*}"; return 1; }
   [ "$rc" = 0 ] || { SECRETS_WHY="Docker did not run wardryx's check of policy.yaml. Look at: systemctl status docker"; return 1; }
@@ -5380,7 +5383,7 @@ secrets_main() { # secrets COMMAND ..., and keys rekey --why TEXT as rekey
   esac
   # What was typed is not repeated: a secret pasted in the place of a name would be repeated with it.
   if [ -n "$name" ]; then
-    [[ "$name" =~ ^[A-Z_]+$ ]] && [ -n "$(secrets_row "$name" 2)" ] || die "there is no secret of that name; ./install.sh secrets list shows them. Nothing was changed."
+    if ! [[ "$name" =~ ^[A-Z_]+$ ]] || [ -z "$(secrets_row "$name" 2)" ]; then die "there is no secret of that name; ./install.sh secrets list shows them. Nothing was changed."; fi
   fi
   [ "$(id -u)" = 0 ] || die "run as root: the secrets are in $STACK_DIR/.env. Nothing was changed."
   [ -f "$STACK_DIR/.env" ] || die "nothing is installed in $STACK_DIR (there is no .env there). Set STACK_DIR if it lives elsewhere. Nothing was changed."
