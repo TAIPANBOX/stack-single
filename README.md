@@ -269,7 +269,7 @@ This is the other thing. The differences are the whole point:
 | Survives a reboot | no | yes |
 | Console sign-in | no console at all | generated into a 0600 file under `STACK_DIR`, never printed |
 | Credentials | a dev key | unique per box, 0600, never printed twice |
-| Governance routines on a schedule | six by default, plus an opt-in drill, as OS timers | none, see below |
+| Governance routines on a schedule | six by default, plus an opt-in drill, as OS timers | five by default, plus quality drift once a baseline is named, as services |
 
 That "yes" is measured once, 2026-09-17: on a gateway bound to the box's
 tailnet address, the first reboot came back failed and the fix described
@@ -326,7 +326,8 @@ this box, is the gap [delegation](docs/delegation.md) closes.
 
 ## What this box does not run
 
-Some governance routines that `stack-up` schedules are not scheduled here. Read
+The crypto-inventory trend that `stack-up` schedules is not scheduled here, and the
+quality drift check waits for a baseline. Read
 [the list](docs/what-does-not-run.md#what-this-box-does-not-run) before you
 choose between `stack-up`, this and `stack-k8s`.
 
