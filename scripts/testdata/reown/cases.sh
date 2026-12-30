@@ -59,7 +59,7 @@ body() { # FILE [VAR=VALUE...]: one run of it, as compose runs it
   env V="$V" T="$T" MODEL="$MODEL" "$@" sh -eu "$T/run" >"$T/out" 2>&1
 }
 fresh() { # a box before its first start, with what the image or an earlier release left in two volumes
-  rm -rf "$V"; [ -z "$MODEL" ] || rm -f "$OWNERS"
+  rm -rf "$V" 2>/dev/null; [ -z "$MODEL" ] || rm -f "$OWNERS"
   for v in $(grep -o '/vol/[A-Za-z0-9_-]*' "$BODY" | sort -u); do mkdir -p "$V/${v#/vol/}"; done
   mkdir -p "$V/traces/day 1/deep" "$V/traces/.old" "$V/traces/gateway-openai" "$V/keyryx/victim"
   for f in journal "day 1/deep/x" .old/y ..z gateway-openai/t; do echo x >"$V/traces/$f"; done
@@ -171,16 +171,21 @@ give -h 10001:10001 "$deep/f"
 body "$BODY" || no "a tree 60 folders deep: the one-shot ends non-zero: $(tail -1 "$T/out")"
 right_after "in a tree 60 folders deep with an old file at the bottom"
 
-# A folder with 200000 files after a changed uid, under the one-shot's own memory. The real thing alone: a book of
+# A folder with 200000 files (MANY: fewer, for the teeth, which look at other things) after a changed uid, under the one-shot's own memory. The real thing alone: a book of
 # owners has no memory of a shell to run out of.
 if [ -z "$MODEL" ]; then
   mkdir "$V/typryx/many"
-  ( command cd "$V/typryx/many" && seq 1 200000 | sed 's/^/ledger-entry-/' | xargs touch )
+  # In parts, each written out: what is made here is counted against the same memory limit.
+  many="${MANY:-200000}"; i=0
+  while [ "$i" -lt "$many" ]; do
+    ( command cd "$V/typryx/many" && seq $((i + 1)) $((i + many / 10)) | sed 's/^/ledger-entry-/' | xargs touch )
+    i=$((i + many / 10)); sync
+  done
   command chown -R 65532:65532 "$V/typryx"
   start="$(date +%s)"
-  body "$BODY" || no "200000 files of an old user: the one-shot ends non-zero: $(tail -1 "$T/out")"
-  echo "200000 files of an old user in one folder were given away in $(($(date +%s) - start)) s"
-  right_after "with 200000 files of an old user"
+  body "$BODY" || no "$many files of an old user: the one-shot ends non-zero: $(tail -1 "$T/out")"
+  echo "$many files of an old user in one folder were given away in $(($(date +%s) - start)) s"
+  right_after "with $many files of an old user"
   rm -rf "$V/typryx/many"
 fi
 REAL=0
