@@ -18,6 +18,8 @@
 #      not as an error. Half, because JSON writes some characters longer than the page does;
 #   D. the broker is tokenfuse v1.41.0 or later: before it, a request was read before its caller was known, and those
 #      requests were in no sum here.
+#      Over the ceiling up to 64 KiB of an admitted caller's body is still held for at most 5 s, out of the room the
+#      sum leaves under the limit.
 #
 # It refuses to report OK when it measured nothing: no compose render, or no such service.
 #

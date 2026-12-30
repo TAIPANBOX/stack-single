@@ -9164,6 +9164,25 @@ run_case "keys-verb: the witness is pinned to the pair that signs" fail \
 	"$(py 'within("install.sh", "keys_pins_of", "\"$(keys_served \"$1\")\"", "\"$KEYS_NOW\"")')" \
 	"rotate keyryx.delegation-root: KEYRYX_WITNESS_DELEGATION_ROOT_PIN in .env is"
 
+run_case "keys-verb: an ML-DSA half is refused again" fail \
+	'KEYS_ONLY="ML-DSA half" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "  case \"$name\" in keyryx.delegation-root.*) name=", "  case \"$kid\" in mldsa65:*) die \"not taken. Nothing was changed.\" ;; esac\n  case \"$name\" in keyryx.delegation-root.*) name=")')" \
+	"revoke the ML-DSA half: ended"
+
+run_case "keys-verb: keyryx is pinned back to v0.2.3" fail \
+	'KEYS_ONLY="static" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'import re
+s = open("compose.yaml").read()
+s, n = re.subn(r"keyryx:v[0-9]+\.[0-9]+\.[0-9]+@", "keyryx:v0.2.3@", s)
+assert n == 2
+open("compose.yaml", "w").write(s)')" \
+	"below v0.2.4"
+
+run_case "keys-verb: an older custody's refusal names no way out" fail \
+	'KEYS_ONLY="older custody" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "        [[ \"$kid\" != mldsa65:* ]] || die ", "        true || die ")')" \
+	"the refusal does not say"
+
 run_case "keys-verb: one 409 over a half that has not moved ends it" fail \
 	'KEYS_ONLY="one half moved" ./scripts/keys-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "keys_ask_rotate", "twice=0 left=5", "twice=1 left=5"); within("install.sh", "keys_ask_rotate", "    twice=0\n", "")')" \
@@ -9396,15 +9415,15 @@ run_case "minted-secret: a service mounts keys nobody gave a class" fail \
 	"$(py 'edit("install.sh", "TYPRYX_OPENAI_KEY_FILE|typed\n", "TYPRYX_OPENAI_KEY_FILE|\n")')" \
 	"mounts ./typed into a service"
 
-run_case "keys-verb: an ML-DSA half is refused again" fail \
-	'KEYS_ONLY="ML-DSA half" ./scripts/keys-verb-is-safe.sh' \
-	"$(py 'edit("install.sh", "  case \"$name\" in keyryx.delegation-root.*) name=", "  case \"$kid\" in mldsa65:*) die \"not taken. Nothing was changed.\" ;; esac\n  case \"$name\" in keyryx.delegation-root.*) name=")')" \
-	"revoke the ML-DSA half: ended"
-
 run_case "secrets-verb: rekey passes over the ML-DSA halves" fail \
 	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'edit("install.sh", "      if keys_admin revoke \"$kid\"; then said=", "      case \"$kid\" in mldsa65:*) continue ;; esac\n      if keys_admin revoke \"$kid\"; then said=")')" \
 	"was not revoked in the stream the witness watches"
+
+run_case "secrets-verb: an older custody's ML-DSA refusals are not named" fail \
+	'SECRETS_ONLY="older custody" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "case \"$kid:$KEYS_SAID\" in mldsa65:*", "case \"$kid:$KEYS_SAID\" in nothing:*")')" \
+	"it does not say which keys custody would not revoke"
 
 run_case "secrets-verb: an entry the operator added is not named" fail \
 	'SECRETS_ONLY="^list" ./scripts/secrets-verb-is-safe.sh' \

@@ -149,3 +149,11 @@ Feature: A key is rotated or revoked from the box with one command
     Then custody is asked for it by its kid, and the pins move as they do for the other half
     # -> gates-have-teeth.sh "keys-verb: an ML-DSA half is refused again"
     # -> gates-have-teeth.sh "secrets-verb: rekey passes over the ML-DSA halves"
+
+  Scenario: a custody older than keyryx 0.2.4 refuses the ML-DSA-65 half
+    Given KEYRYX_IMAGE names a custody whose command line takes no colon
+    When a person revokes that half
+    Then the change is closed as refused, nothing moves, and the message names how to get on
+    # -> gates-have-teeth.sh "keys-verb: an older custody's refusal names no way out"
+    # -> gates-have-teeth.sh "keys-verb: keyryx is pinned back to v0.2.3"
+    # -> gates-have-teeth.sh "secrets-verb: an older custody's ML-DSA refusals are not named"

@@ -287,6 +287,8 @@ if a[0] == "compose":
     if a[:5] == ["exec", "-T", "keyryx", "keyryx", "admin"]:
         if S["old"]:
             err('keyryx: unknown command "admin"\n', 2)
+        if S["colon"] and a[5] == "revoke" and ":" in a[6]:  # keyryx 0.2.3, cmd/keyryx/admin.go, before the socket
+            err('keyryx admin: "%s" is not a key name or a kid\n' % a[6], 2)
         if a[5] not in ("rotate", "revoke"):
             err("usage: keyryx admin rotate NAME | keyryx admin revoke KID\n", 2)
         admin(a[5], a[6])
@@ -465,7 +467,7 @@ class Box:
             box[s]["id"] = f"c{i}-0"
         open(self.dir + "/now", "w").write(str(t))
         state = dict(serial=n, calls=0, keys=keys, outbox=[], witness=True, head_at=0, late=False, stuck=False, refuse=False, half=0, lost=False, mute=False,
-                     old=False, override=False, policy_bad=False, mute_bus=0, unpublished=False, stale=False, unread=False, seal_off=False, flaky={}, plant="", empty=False, said=[], replaced={}, box=box, starts=[], asked=[], refused=[])
+                     old=False, colon=False, override=False, policy_bad=False, mute_bus=0, unpublished=False, stale=False, unread=False, seal_off=False, flaky={}, plant="", empty=False, said=[], replaced={}, box=box, starts=[], asked=[], refused=[])
         off = flags.pop("off", [])
         for s in off:
             del box[s]
@@ -589,6 +591,13 @@ def _():
         fail("static: an install does not take the lock a key change holds between its tree and the first read of .env, so it can write an old pin back")
     if "keys_lock ||" not in block.split("keys_lock_install() {")[1].split("\n}")[0]:
         fail("static: an install does not take the lock a key change holds")
+    # The kid of an ML-DSA-65 half has a colon in it, and `keys` hands it to custody's command line: 0.2.4 takes it.
+    pins = re.findall(r"keyryx:v(\d+)\.(\d+)\.(\d+)@sha256:", open("compose.yaml").read())
+    if not pins:
+        fail("static: compose.yaml pins no keyryx release, so the custody `keys` asks was measured NOTHING")
+    for v in sorted({tuple(int(x) for x in v) for v in pins}):
+        if v < (0, 2, 4):
+            fail("static: keyryx is pinned at v%d.%d.%d, below v0.2.4, the first that takes the kid of an ML-DSA-65 half" % v)
     if not re.search(r"^      KEYRYX_WITNESS_DELEGATION_ROOT_PIN: \$\{KEYRYX_WITNESS_DELEGATION_ROOT_PIN:-\}$", open("compose.yaml").read(), re.M):
         fail("static: compose.yaml does not hand the witness its pin of the delegation root")
 
@@ -874,6 +883,21 @@ def _():
     if rc != 0:
         return fail(f"revoke a planted ML-DSA half: ended {rc}: {tail(out)}")
     b.settled("revoke a planted ML-DSA half", "keyryx.delegation-root")
+
+@part("an older custody refuses the ML-DSA half")
+def _():
+    b = Box(colon=True)
+    es, ml = b.active("keyryx.delegation-root").split(",")
+    env = b.env()
+    rc, out = revoke(b, ml)
+    if rc == 0 or b.events() != ["intent", "refused"] or b.env() != env or b.get()["starts"]:
+        fail(f"older custody: ended {rc} with {b.events()}: {tail(out)}")
+    for say in ("older than keyryx 0.2.4", "./install.sh", f"keys revoke {es}", "keys rotate keyryx.delegation-root", "Nothing was changed"):
+        if say not in out:
+            fail(f"older custody: the refusal does not say {say!r}: {tail(out)}")
+    rc, out = b.run("keys", "resume")
+    if rc != 0 or "no key change is unfinished" not in out:
+        fail(f"older custody: the refused revocation was left open: {rc}: {tail(out)}")
 
 @part("refused before anything changes")
 def _():

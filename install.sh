@@ -3634,6 +3634,10 @@ keys_ask_revoke() { # ID: sets KEYS_OWED when custody has not confirmed it
     keys_table || keys_stop "custody did not say yes to the revocation and does not answer now (${KEYS_SAID:-it said nothing})."
     if [ "$(keys_of "$kid" 3)" != revoked ]; then
       keys_journal_add "refused id=$id" || true
+      # keyryx before 0.2.4 refuses the colon of an ML-DSA-65 kid on its command line, so its log says nothing.
+      case "$KEYS_SAID" in *'is not a key name or a kid'*)
+        [[ "$kid" != mldsa65:* ]] || die "the keyryx on this box is older than keyryx 0.2.4 and does not take the kid of an ML-DSA-65 half. Nothing was changed. Run ./install.sh (or move KEYRYX_IMAGE to 0.2.4 or later) and ask again. If the key is in the wrong hands and this cannot wait, revoke the ES384 half, which takes the pair out of use, and then rotate the root: ./install.sh keys revoke $(keys_in keyryx.delegation-root.es384 active 2) --why '...', then ./install.sh keys rotate keyryx.delegation-root --why '...'." ;;
+      esac
       die "custody did not revoke $kid and its keys are as they were: ${KEYS_SAID:-it said nothing}. The reason is in: ${COMPOSE[*]} logs keyryx"
     fi
     left=$((left - 1))
@@ -5211,17 +5215,19 @@ rekey_save() { # ID: what an auditor needs of the old custody, all of it public,
   secrets_must_mark saved "$1"
 }
 rekey_revoke() { # ID: a revocation in the stream the witness watches, for each key custody still publishes
-  local dir kid last="" said=0 left=0
+  local dir kid last="" said=0 left=0 old=0
   dir="$(rekey_dir "$1")"
   if [ -e "$dir/before/keys.json" ] && keys_table; then
     while IFS= read -r kid <&7; do
       [ -n "$kid" ] || continue
       # Made since by the revocation of the one before it: it signs nothing, and goes aside with the rest.
       grep -qF "\"$kid\"" "$dir/before/keys.json" || continue
-      if keys_admin revoke "$kid"; then said=$((said + 1)) last="$kid"; else left=$((left + 1)); fi
+      if keys_admin revoke "$kid"; then said=$((said + 1)) last="$kid"; continue; fi
+      case "$kid:$KEYS_SAID" in mldsa65:*'is not a key name or a kid'*) old=$((old + 1)) ;; *) left=$((left + 1)) ;; esac
     done 7<<<"$(awk -F'|' '$3 != "revoked" && $3 != "expired" { print $2 }' <<<"$KEYS_TABLE")"
     note "custody revoked $said key(s) in its own stream"
     [ "$left" = 0 ] || note "custody did not confirm $left more. They go aside with its state, and no plane will take them"
+    [ "$old" = 0 ] || note "the keyryx on this box is older than keyryx 0.2.4 and takes no kid of an ML-DSA-65 half, so $old ML-DSA-65 key(s) are not revoked in its stream. They go aside with its state, and no plane will take them. Move KEYRYX_IMAGE to 0.2.4 or later"
     if [ -n "$last" ] && [ -n "$(keys_container keyryx-witness)" ]; then
       if keys_until "" keys_covered key_revoked "$last"; then note "the witness's signed head covers the revocations"; else note "the witness has not covered the revocations within 5 minutes; its log goes aside as it is"; fi
     fi

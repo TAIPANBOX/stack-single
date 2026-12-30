@@ -304,8 +304,9 @@ case "$1" in
 esac
 SH
 
-# The identity in each image's own certificate, read from ghcr.io with cosign v3.1.3 on
-# 2026-12-29 for every image compose.yaml pins.
+# The identity in each image's own certificate, read from ghcr.io for every image compose.yaml pins:
+# with cosign v3.1.3 on 2026-12-29, and for costcrew v0.15.0 and keyryx v0.2.4 with `gh attestation
+# verify` (gh 2.108.0) on 2026-12-30.
 cat > "$scratch/identities" <<'TXT'
 agent-conform https://github.com/TAIPANBOX/agent-stack-go/.github/workflows/release.yml@refs/tags/v2.1.0
 costcrew https://github.com/TAIPANBOX/costcrew/.github/workflows/release.yml@refs/tags/v0.15.0

@@ -234,8 +234,8 @@ if a[0] == "compose":
         if a[5] == "revoke":
             st = custody()
             k = next(k for k in st["keys"] if k["kid"] == a[6])
-            if ":" in a[6].removeprefix("mldsa65:"):  # keyryx 0.2.4
-                err('keyryx admin: "x" is not a key name or a kid\n')
+            if ":" in a[6].removeprefix("" if S.get("colon") else "mldsa65:"):  # keyryx 0.2.4; "colon": 0.2.3
+                err('keyryx admin: "%s" is not a key name or a kid\n' % a[6])
             was, k["state"], k["revoked"] = k["state"], "revoked", now
             announce("key_revoked", a[6])
             if was == "active":
@@ -1050,6 +1050,16 @@ def _():
     b.settled("a plane that is up again", pins_too=True); b.rekeyed("a plane that is up again")
     b = Box(lingers={"keyryx-witness": 10 ** 6})
     stops("a plane that never stops", REKEY, r"keyryx-witness still runs\.", lambda b: b.set(listed={}), rekey=True, box=b)
+
+@part("rekey with an older custody")
+def _():
+    b = Box(colon=True)
+    rc, out = b.run(*REKEY, **W_)
+    if rc != 0:
+        fail(f"rekey, older custody: ended {rc}: {tail(out)}")
+    if "older than keyryx 0.2.4" not in out or "1 ML-DSA-65" not in out or "KEYRYX_IMAGE" not in out:
+        fail(f"rekey, older custody: it does not say which keys custody would not revoke, and why: {tail(out)}")
+    b.settled("rekey, older custody", pins_too=True); b.rekeyed("rekey, older custody")
 
 @part("rekey with custody dead, with no witness, over an open change")
 def _():

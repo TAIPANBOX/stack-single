@@ -1574,7 +1574,23 @@ jobs:
           [ "$(pin KEYRYX_WITNESS_DELEGATION_ROOT_PIN)" = "$served" ] || bad "the witness's pin is not the set custody serves"
           [ "$(runs_with vouchryx "VOUCHRYX_KEYRYX_ROOT_PIN=$after")" = yes ] || bad "vouchryx does not run with the new pin"
           [ "$(runs_with keyryx-witness "KEYRYX_WITNESS_DELEGATION_ROOT_PIN=$served")" = yes ] || bad "the witness does not run with the new pin"
-          if keys revoke "${after#*,}" --why ci; then bad "a kid keyryx's command line does not take was taken"; fi
+          # The ML-DSA-65 half is taken away by its kid, colon and all (keyryx 0.2.4). Custody has another at once.
+          es="${after%%,*}"
+          ml="${after#*,}"
+          case "$ml" in mldsa65:*) ;; *) bad "the second half of the root is not the ML-DSA-65 one: $after" ;; esac
+          keys revoke "$ml" --why ci 2>&1 | tee "$RUNNER_TEMP/revoke-ml.txt"
+          grep -qF 'keys rotate keyryx.delegation-root' "$RUNNER_TEMP/revoke-ml.txt" || bad "the operator is not told to replace the other half"
+          [ "$(custody /v1/keys | python3 -c 'import json,sys; print(",".join(k["state"] for k in json.load(sys.stdin)["keys"] if k["kid"] == sys.argv[1]))' "$ml")" = revoked ] || bad "custody does not show the ML-DSA half revoked"
+          after="$(active keyryx.delegation-root)"
+          [ "${after%%,*}" = "$es" ] && [ "${after#*,}" != "$ml" ] || bad "after the revocation the pair that signs is $after"
+          served="$(custody /v1/jwks/keyryx.delegation-root | python3 -c 'import json,sys; print(",".join(sorted(k["kid"] for k in json.load(sys.stdin)["keys"])))')"
+          case ",$served," in *",$ml,"*) bad "custody still serves the revoked half" ;; esac
+          [ "$(tr ',' '\n' <<<"$served" | wc -l)" = 4 ] || bad "custody does not serve the new half, the other one and the retired pair: $served"
+          [ "$(pin VOUCHRYX_KEYRYX_ROOT_PIN)" = "$after" ] || bad "vouchryx's pin of the root did not follow the revocation"
+          [ "$(pin KEYRYX_WITNESS_DELEGATION_ROOT_PIN)" = "$served" ] || bad "the witness's pin did not follow the revocation"
+          [ "$(runs_with vouchryx "VOUCHRYX_KEYRYX_ROOT_PIN=$after")" = yes ] || bad "vouchryx does not run with the pin after the revocation"
+          [ "$(runs_with keyryx-witness "KEYRYX_WITNESS_DELEGATION_ROOT_PIN=$served")" = yes ] || bad "the witness does not run with the pin after the revocation"
+          [ "$(events | grep '"type":"key_revoked"' | grep -c "\"kid\":\"$ml\"")" = 1 ] || bad "custody did not announce the revocation"
           # A key the pin does not name is a stranger: it is named, and custody is not asked.
           sudo sed -i.ci "s/^\(KEYRYX_WITNESS_DELEGATION_ROOT_PIN='\)[^,]*,/\1/" "$STACK_DIR/.env"
           if keys rotate keyryx.delegation-root --why ci 2>&1 | tee "$RUNNER_TEMP/stranger.txt"; then bad "a key of the root nobody approved was taken over"; fi
