@@ -547,7 +547,7 @@ run_case "tool-hold-is-seeded: all gives no warning" fail \
 	"prints no warning"
 run_case "tool-hold-is-seeded: status prints no line" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "  keys_unfinished\n  tool_hold_status\n", "  keys_unfinished\n")')" \
+	"$(py 'edit("install.sh", "  secrets_unfinished\n  tool_hold_status\n", "  secrets_unfinished\n")')" \
 	"status prints no line"
 run_case "tool-hold-is-seeded: nothing reads what wardryx loaded" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -4308,12 +4308,12 @@ edit("install.sh", "say \"installing docker and git\"\nexport DEBIAN_FRONTEND=no
 
 run_case "rollback-floor: the floor is not read again under the lock" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nkeys_unfinished\n", "keys_lock_install\nkeys_unfinished\n")')" \
+	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nsecrets_install_guard\nkeys_unfinished\n", "keys_lock_install\nsecrets_install_guard\nkeys_unfinished\n")')" \
 	"the run went on with the floor it read before the wait"
 
 run_case "rollback-floor: a first install does not read the floor under the lock" fail \
 	'./scripts/rollback-floor.sh' \
-	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nif [", "keys_lock_install\nif [")')" \
+	"$(py 'edit("install.sh", "keys_lock_install\nrollback_floor_check\nsecrets_install_guard\nif [", "keys_lock_install\nsecrets_install_guard\nif [")')" \
 	"section 1 went on with the floor it read before the wait"
 
 run_case "rollback-floor: the override is said at each reading" fail \
@@ -8849,6 +8849,135 @@ run_case "keys-verb: there is no compose.yaml (measured nothing)" fail \
 run_case "keys-verb: a reworded comment is not a fault" pass \
 	'KEYS_ONLY="static|rotate trailryx-root$" ./scripts/keys-verb-is-safe.sh' \
 	"$(py 'edit("install.sh", "# ---- one at a time ----", "# ---- one change at a time ----")')"
+
+# invariant 100: every secret the installer makes has a rotation class, a rotation changes both ends at once and ends
+# when each plane refuses the old value, and custody can start again from new roots with the old ones moved aside.
+
+run_case "minted-secret: the installer makes a secret nobody gave a class" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "  add_env_default CLOSURE_SECRET \"$(gen 48)\"", "  add_env_default NEW_PLANE_KEY \"$(gen 40)\"\n  add_env_default CLOSURE_SECRET \"$(gen 48)\"")')" \
+	"makes a secret that no row of SECRETS_TABLE is for"
+
+run_case "minted-secret: a row is taken out of the table" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "CLOSURE_SECRET|internal|CLOSURE_SECRET|closure/secret\n", "")')" \
+	"makes CLOSURE_SECRET, which has no rotation class"
+
+run_case "minted-secret: an outside secret has no word on what to do" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit("install.sh", "    SMTP_PASS) echo ", "    SMTP_PASX) echo ")')" \
+	"secrets_advice does not say what to do about it"
+
+run_case "minted-secret: the retired keys can be committed" fail \
+	./scripts/every-minted-secret-has-a-rotation-class.sh \
+	"$(py 'edit(".gitignore", "keyryx.retired-*/\n", "")')" \
+	".gitignore does not name keyryx.retired-*/"
+
+run_case "secrets-verb: there is no secrets command" fail \
+	'SECRETS_ONLY="static" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "# secrets: begin\n", "# secretz: begin\n")')" \
+	"there is no \`secrets\` command"
+
+run_case "secrets-verb: an install goes on over an open rotation" fail \
+	'SECRETS_ONLY="static" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "\nrollback_floor_check\nsecrets_install_guard\nkeys_unfinished", "\nrollback_floor_check\nkeys_unfinished")')" \
+	"an install does not stop at a rotation that is open"
+
+run_case "secrets-verb: one end is changed and the other is not" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_swapped", "*) out=\"$out$before${SECRETS_NEW[i]}\" ;;", "*) out=\"$out$before${SECRETS_NEW[i]}\"; break ;;")')" \
+	"holds an old value again"
+
+run_case "secrets-verb: a value is changed inside a longer word" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_swapped", "*[A-Za-z0-9]*) out=", "no-such-pair) out=")')" \
+	"a line of .env that holds no rotated secret was changed"
+
+run_case "secrets-verb: the old value is not shown to its plane" fail \
+	'SECRETS_ONLY="still taken" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_judge", "[ \"$new_said\" = taken ] && [ \"$old_said\" = refused ]", "[ \"$new_said\" = taken ]")')" \
+	"wardryx keeps the old value: ended 0"
+
+run_case "secrets-verb: no answer counts as a refusal" fail \
+	'SECRETS_ONLY="still taken" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_door", "401|403) echo refused ;; *) echo unknown", "401|403) echo refused ;; *) echo refused")')" \
+	"a plane that says nothing: ended 1"
+
+run_case "secrets-verb: the database keeps its old password" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_carry", "|| secrets_db_alter \"${SECRETS_NEW[i]}\"", "|| true")')" \
+	"wardryx did not come back"
+
+run_case "secrets-verb: a plane that runs with an old value is not looked for" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_stale", "if secrets_holds \"$env\" \"$old\"; then", "if false; then")')" \
+	"STILL TAKES the old value"
+
+run_case "secrets-verb: a plane Docker does not show is a clean one" fail \
+	'SECRETS_ONLY="Docker does not say" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_stale", "[ \"$left\" -gt 0 ] || secrets_stop \"Docker did not show", "[ \"$left\" -gt 0 ] || break || secrets_stop \"Docker did not show")')" \
+	"Docker does not say for good: ended"
+
+run_case "secrets-verb: a plane that reads a key file is not started again" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_restart", "  secrets_runs \"$2\" || return 0\n", "  return 0\n")')" \
+	"rotate the class: ended 1"
+
+run_case "secrets-verb: the operator's own keys are changed on the box alone" fail \
+	'SECRETS_ONLY="rotate one name" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_class", "[ \"$(tool_hold_env_get GATEWAY_IDENTITY_MINTED)\" != 1 ] || class=internal", "class=internal")')" \
+	"a key of the operator's own file was changed on the box alone"
+
+run_case "secrets-verb: resume makes a third value" fail \
+	'SECRETS_ONLY="a plane that does not come back" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_finish", "if ! secrets_marked ready \"$id\"; then", "if true; then")')" \
+	"does not come back"
+
+run_case "secrets-verb: what was typed is repeated" fail \
+	'SECRETS_ONLY="refused" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_main", "die \"there is no secret of that name;", "die \"there is no secret of that name, $name;")')" \
+	"what was typed is repeated"
+
+run_case "secrets-verb: a rekey goes on without the word" fail \
+	'SECRETS_ONLY="refused" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_begin", "[ \"$word\" = rekey ] || die", "[ -n \"$word\" ] || die")')" \
+	"refused, rekey, another word: ended 0"
+
+run_case "secrets-verb: the held calls are not named" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_begin", "if secrets_pending; then secrets_pending_said; else", "if secrets_pending; then :; else")')" \
+	"are not counted and named"
+
+run_case "secrets-verb: held calls wardryx did not list are none" fail \
+	'SECRETS_ONLY="custody dead" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_pending", "[ \"$TOOL_HOLD_STATUS\" = 200 ] || return 1", "[ \"$TOOL_HOLD_STATUS\" = 200 ] || return 0")')" \
+	"held calls wardryx did not list are not said to be unknown"
+
+run_case "secrets-verb: a rekey deletes the old keys" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_move", "mv \"$STACK_DIR/keyryx\" \"$dir/keyryx\"", "rm -rf \"$STACK_DIR/keyryx\"")')" \
+	"the old keyryx/root.key is not in"
+
+run_case "secrets-verb: a rekey leaves the old pins" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_pin", "    keys_pins_apply \"$key\"\n", "    :\n")')" \
+	"rekey: ended 1"
+
+run_case "secrets-verb: the old public keys are not kept" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_save", "for name in wardryx-approval trailryx-root keyryx.delegation-root; do", "for name in wardryx-approval; do")')" \
+	"the public half of the old record key is not kept"
+
+run_case "secrets-verb: a way back is offered after the volumes are emptied" fail \
+	'SECRETS_ONLY="back by hand" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_stop", "&& ! secrets_marked emptied \"$SECRETS_REKEY\"; then", "; then")')" \
+	"a way back is offered after a volume was emptied"
+
+run_case "secrets-verb: a rekey does not wait for the witness" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_revoke", "if keys_until \"\" keys_covered key_revoked \"$last\"; then", "if false; then")')" \
+	"the witness was not waited for"
+# end of invariant 100
 
 
 run_case "teeth-shards-cover-every-case: the shard filter is gone, so every shard runs everything" fail \

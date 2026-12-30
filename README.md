@@ -125,6 +125,19 @@ STACK_DIR=/opt/agent-stack ./install.sh keys rotate trailryx-root --why 'the yea
 the key that signs now, restart the planes that hold it and check each. A change that stops
 half way is finished by `keys resume`. See [docs/keyryx.md](docs/keyryx.md).
 
+## Changing a secret, and after a compromise: `./install.sh secrets`
+
+```bash
+STACK_DIR=/opt/agent-stack ./install.sh secrets list
+STACK_DIR=/opt/agent-stack ./install.sh secrets rotate --class internal --why 'a backup was read'
+STACK_DIR=/opt/agent-stack ./install.sh keys rekey --why 'the key directory was in it'
+```
+
+`secrets rotate` changes both ends of every secret that lives on this box and shows each plane the old value, which it
+must refuse. `keys rekey` starts custody and its witness from new roots and moves the old ones aside. Both are finished
+by `secrets resume`. Which one to use, and what is left to do by hand, is in
+[docs/after-a-compromise.md](docs/after-a-compromise.md).
+
 ## Going backwards by mistake: the install journal and the rollback index
 
 Every run is written to a journal on the box, and a tree below the box's rollback
@@ -332,6 +345,7 @@ What a first install would have walked into, and how it is closed:
 | [docs/what-comes-up.md](docs/what-comes-up.md) | Services, networks, run ceiling, firewall, client keys, agent tokens, OpenAI and Bedrock doors, web access |
 | [docs/console.md](docs/console.md) | The tunnel, a real name and passkeys, the notifier, approvals, what the console shows |
 | [docs/holds-and-record.md](docs/holds-and-record.md) | Error budget and tool call holds, the sealed record |
+| [docs/after-a-compromise.md](docs/after-a-compromise.md) | What to do when a secret or the box was in somebody else's hands |
 | [docs/keyryx.md](docs/keyryx.md) | Key custody, the witness, rotating and revoking a key |
 | [docs/typed-answers.md](docs/typed-answers.md) | Typed answers, risk signal, data modes, your own model |
 | [docs/delegation.md](docs/delegation.md) | Delegation chains, this site's issuer and a peer site |

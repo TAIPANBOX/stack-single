@@ -132,6 +132,8 @@ change here is a change to something with root on somebody else's box.
 ./scripts/keys-and-units-are-bounded.sh
 ./scripts/peer-revocations-are-carried.sh
 ./scripts/keys-verb-is-safe.sh
+./scripts/every-minted-secret-has-a-rotation-class.sh
+./scripts/secrets-verb-is-safe.sh
 ./scripts/invariants-are-indexed.sh
 ./scripts/teeth-shards-cover-every-case.sh
 ./scripts/gates-have-teeth.sh   # invariant 8; needs a clean tree; TEETH_ONLY=REGEX runs the matching cases
@@ -269,6 +271,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 63 The record seal pins the one ES384 kid of custody's trailryx-root key set, taken once at install, and refuses to pin a set that does not hold exactly one.
 - 86 Keyryx custody announces every key change on a stream of its own on the bus, and nothing in this launcher hands it a network admin key.
 - 99 A key custody holds is changed with one command, which moves this box's pins, asks every verifier and ends only under the witness's signed head; stopped anywhere, it is finished by `keys resume`.
+- 100 Every secret the installer makes has a rotation class; a rotation changes both ends at once and ends only when each plane refuses the old value; custody can start again from new roots with the old ones moved aside.
 
 ### The events bus and its writers
 

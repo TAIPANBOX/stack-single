@@ -225,6 +225,11 @@ jobs:
       - name: a key is changed with one command, and the change is finished wherever it stops (invariant 99)
         run: ./scripts/keys-verb-is-safe.sh
 
+      - name: every secret the installer makes has a rotation class (invariant 100)
+        run: ./scripts/every-minted-secret-has-a-rotation-class.sh
+      - name: a rotation changes both ends and is finished wherever it stops, and custody can be rekeyed (invariant 100)
+        run: ./scripts/secrets-verb-is-safe.sh
+
       - name: no installer message prints a key or secret value
         run: ./scripts/no-key-in-a-message.sh
 

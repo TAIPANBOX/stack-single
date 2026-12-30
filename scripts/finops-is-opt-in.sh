@@ -428,7 +428,8 @@ for _i, _l in enumerate(install.split("\n"), 1):
 # The third line is the static allow-list: a door admits a key only by name (invariant 47),
 # and the list holds a name only on a box that holds the key, so a box with no ceiling names nothing.
 # The fourth is the row that says who signs the add-on's image (invariant 44): it starts nothing.
-EXEMPT_CALLS = {"costcrew costcrew release.yml", "costcrew_ceiling_resolve", "costcrew_ceiling_apply", 'named="felyx broker costcrew"'}
+# The fifth is its key's row in the table of what a rotation changes (invariant 100), which starts nothing either.
+EXEMPT_CALLS = {"GATEWAY_COSTCREW_KEY|minted|GATEWAY_COSTCREW_KEY GATEWAY_CLIENT_KEYS|", "costcrew costcrew release.yml", "costcrew_ceiling_resolve", "costcrew_ceiling_apply", 'named="felyx broker costcrew"'}
 for no, l in code_lines:
     if no in table_lines or no in exempt_lines or l.strip() in EXEMPT_CALLS:
         continue

@@ -1533,6 +1533,162 @@ jobs:
           echo "the journal:"; sudo cat "$STACK_DIR/.keys-history"
           [ "$(sudo stat -c '%a %U' "$STACK_DIR/.keys-history")" = "640 root" ] || bad "the journal is not 640 root"
 
+  # CLAUDE.md invariant 100: every internal secret is changed at both ends, and custody starts again from new roots.
+  # The rotation is killed half way and resumed. Each old value is then shown to its plane by this job itself, not
+  # by the command. The old witness's log and the old signed roots still verify, each against its own public keys.
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      STACK_DIR: /opt/agent-stack
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: install, with a record that signs
+        run: |
+          sudo env STACK_DIR=$STACK_DIR ./install.sh 2>&1 | tee "$RUNNER_TEMP/install.log"
+          grep -q "every check passed" "$RUNNER_TEMP/install.log" || { echo "::error::the install did not pass every check"; exit 1; }
+          cat >"$RUNNER_TEMP/lib.sh" <<'LIB'
+          bad() { echo "::error::$*"; exit 1; }
+          stack() { sudo env STACK_DIR="$STACK_DIR" "$GITHUB_WORKSPACE/install.sh" "$@"; }
+          line() { sudo sed -n "s/^$1=//p" "$STACK_DIR/.env" | tr -d "'"; }
+          http() { curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$@"; }
+          # A plane with no port on the host is asked from a container on its network, the key on stdin.
+          inside() { # HOST PORT PATH HEADER, METHOD and BODY after them
+            printf '%s %s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nContent-Type: application/json\r\n%s\r\nContent-Length: %s\r\n\r\n%s' "${5:-GET}" "$3" "$1" "$4" "$(printf '%s' "${6:-}" | wc -c)" "${6:-}" \
+              | sudo docker run -i --rm --network agent-stack_core "$BUSYBOX" sh -c '(cat; sleep 4) | nc -w 4 "$1" "$2"' sh "$1" "$2" | head -1 | cut -d' ' -f2
+          }
+          # A refused metered call is an event of an agent of this box, so the record has something to seal and sign.
+          event() {
+            curl -s -o /dev/null -X POST http://127.0.0.1:4100/v1/messages -H 'content-type: application/json' \
+              -H "x-fuse-key: $(line GENARYX_COPILOT_FUSE_KEY)" -H 'x-fuse-agent-id: agent://local/genaryx/felyx' \
+              -H "x-fuse-run-id: $1" -H 'x-fuse-budget-usd: 0.000001' -d '{"model":"claude-haiku-4-5","max_tokens":1,"messages":[{"role":"user","content":"ci"}]}'
+            sleep 5
+          }
+          # Every root signed so far, each with the public point it says it was signed by.
+          signed() { sudo docker run --rm -v agent-stack_records:/r:ro "$BUSYBOX" sh -c 'find /r/signing/signed -type f | sort | while read -r f; do echo "$f $(sed -n "s/^public_key=//p" "$f")"; done'; }
+          packs() { sudo docker run --rm -v agent-stack_records:/r:ro "$BUSYBOX" sh -c 'ls -tr /r/*.pack'; }
+          LIB
+          . "$RUNNER_TEMP/lib.sh"
+          echo "RECORD_TRUST_DOMAIN='local'" | sudo tee -a "$STACK_DIR/.env" >/dev/null
+          event ci-before
+          (cd "$STACK_DIR" && sudo docker compose --profile record up -d --no-deps record-seal)
+          for _ in $(seq 24); do [ -n "$(signed)" ] && break; sleep 5; done
+          signed | tee "$RUNNER_TEMP/signed-before.txt"
+          [ -s "$RUNNER_TEMP/signed-before.txt" ] || bad "no root was signed before the change, so nothing would be measured"
+
+      - name: every internal secret, by a run that is killed half way and resumed
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          stack secrets list | tee "$RUNNER_TEMP/list.txt"
+          grep -q ' differ ' "$RUNNER_TEMP/list.txt" && bad "a fresh install has a secret whose ends differ"
+          for n in POLICY_DB_PASSWORD CLOUD_ADMIN WARDRYX_ADMIN WARDRYX_GATEWAY GATEWAY_ADMIN SCOPYX_KEYS TYPRYX_KEYS CONSOLE_REVOKE_KEY GENARYX_COPILOT_FUSE_KEY CLOSURE_SECRET; do
+            v="$(line "$n")"; echo "::add-mask::${v%%=*}"; echo "$n ${v%%=*}" >>"$RUNNER_TEMP/old.txt"
+          done
+          stack secrets rotate --class internal --why ci >"$RUNNER_TEMP/first.txt" 2>&1 &
+          for _ in $(seq 240); do sudo grep -q ' swapped id=1$' "$STACK_DIR/.secrets-history" 2>/dev/null && break; sleep 0.5; done
+          sudo pkill -KILL -f 'install.sh secrets rotate' || bad "the rotation ended before it could be killed"
+          wait || true
+          sudo cat "$STACK_DIR/.secrets-history"
+          sudo grep -q ' good id=1$' "$STACK_DIR/.secrets-history" && bad "the rotation was to be killed half way"
+          grep -q 'NOT FINISHED' <<<"$(stack secrets list)" || bad "secrets list does not name the rotation that was cut off"
+          if stack secrets rotate GATEWAY_ADMIN --why ci; then bad "a second rotation started over an unfinished one"; fi
+          stack secrets resume | tee "$RUNNER_TEMP/resume.txt"
+          while read -r n v; do
+            sudo grep -qF "$v" "$STACK_DIR/.env" && bad "the old $n is still in .env"
+            for c in $(sudo docker ps -q --filter label=com.docker.compose.project=agent-stack); do
+              grep -qF "$v" <<<"$(sudo docker inspect -f '{{json .Config.Env}}' "$c")" && bad "$(sudo docker inspect -f '{{.Name}}' "$c") still runs with the old $n"
+            done
+          done <"$RUNNER_TEMP/old.txt"
+          old() { sed -n "s/^$1 //p" "$RUNNER_TEMP/old.txt"; }
+          refused() { [ "$2" = 401 ] || bad "$1: the old value is answered $2, not 401"; [ "$3" = "$4" ] || bad "$1: the new value is answered $3, not $4"; echo "$1: old 401, new $3"; }
+          refused WARDRYX_ADMIN "$(inside wardryx 8090 /v1/policies "Authorization: Bearer $(old WARDRYX_ADMIN)")" "$(inside wardryx 8090 /v1/policies "Authorization: Bearer $(line WARDRYX_ADMIN)")" 200
+          refused WARDRYX_GATEWAY "$(inside wardryx 8090 /v1/policies "Authorization: Bearer $(old WARDRYX_GATEWAY)")" "$(inside wardryx 8090 /v1/policies "Authorization: Bearer $(line WARDRYX_GATEWAY)")" 403
+          refused CLOUD_ADMIN "$(inside tokenfuse-cloud 8080 /v1/runs "Authorization: Bearer $(old CLOUD_ADMIN)")" "$(inside tokenfuse-cloud 8080 /v1/runs "Authorization: Bearer $(line CLOUD_ADMIN)")" 200
+          refused GATEWAY_ADMIN "$(http http://127.0.0.1:4100/v1/runs -H "Authorization: Bearer $(old GATEWAY_ADMIN)")" "$(http http://127.0.0.1:4100/v1/runs -H "Authorization: Bearer $(line GATEWAY_ADMIN)")" 200
+          new="$(line TYPRYX_KEYS)"
+          refused TYPRYX_KEYS "$(inside typryx 4320 /v1/templates "X-Typryx-Key: $(old TYPRYX_KEYS)")" "$(inside typryx 4320 /v1/templates "X-Typryx-Key: ${new%%=*}")" 200
+          # The database keeps its password itself. Asked by its name: over the loopback the image trusts everybody.
+          db() { printf '%s\n' "$1" | sudo docker exec -i agent-stack-policy-db-1 sh -c 'IFS= read -r PGPASSWORD; export PGPASSWORD; psql -w -h policy-db -U wardryx -d wardryx -Atc "select 1"' 2>&1 || true; }
+          grep -q 'password authentication failed' <<<"$(db "$(old POLICY_DB_PASSWORD)")" || bad "the database still takes its old password"
+          [ "$(db "$(line POLICY_DB_PASSWORD)")" = 1 ] || bad "the database does not take the new password"
+
+      - name: custody and its witness, from new roots
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          custody() { sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -qO- "http://keyryx:4340$1"; }
+          custody /v1/keys | python3 -c 'import json,sys; [print(k["kid"]) for k in json.load(sys.stdin)["keys"]]' >"$RUNNER_TEMP/kids-before.txt"
+          if stack keys rekey --why ci </dev/null; then bad "a rekey went on with nobody to type the word"; fi
+          sudo env STACK_DIR="$STACK_DIR" REKEY_WORD=rekey ./install.sh keys rekey --why ci | tee "$RUNNER_TEMP/rekey.txt"
+          grep -q 'not on this box, so nothing here can change them' "$RUNNER_TEMP/rekey.txt" || bad "the external secrets are not listed"
+          old="$(sudo find "$STACK_DIR" -maxdepth 1 -name 'keyryx.retired-*')"
+          [ "$(sudo stat -c '%a %U' "$old")" = "700 root" ] || bad "$old is not 700 root"
+          for f in root.key witness-root.key record-seal.key; do
+            sudo test -s "$old/keyryx/$f" || bad "the old $f was not moved aside"
+            if sudo cmp -s "$old/keyryx/$f" "$STACK_DIR/keyryx/$f"; then bad "$f is not new"; fi
+          done
+          for kid in $(cat "$RUNNER_TEMP/kids-before.txt"); do
+            for set in wardryx-approval trailryx-root keyryx.delegation-root; do
+              case "$(custody "/v1/jwks/$set")" in *"$kid"*) bad "custody still serves $kid of the old roots" ;; esac
+            done
+          done
+          # The old witness's log, moved aside, still verifies under the old witness's own keys; so does the new one's.
+          img="$(sudo docker inspect -f '{{.Config.Image}}' agent-stack-keyryx-witness-1)"
+          check_log() { sudo docker run --rm --network none --user 0:0 -v "$1:/w:ro" -v "$2:/k.json:ro" "$img" verify log --dir /w --keys /k.json; }
+          check_log "$old/volumes/keyryxwitness" "$old/before/witness-keys.json" | tee "$RUNNER_TEMP/old-log.txt"
+          grep -qx VERIFIED "$RUNNER_TEMP/old-log.txt" || bad "the old witness's log no longer verifies"
+          sudo docker run --rm --network container:agent-stack-keyryx-witness-1 "$BUSYBOX" wget -qO- http://127.0.0.1:4341/v1/witness/keys >"$RUNNER_TEMP/witness-now.json"
+          check_log agent-stack_keyryxwitness "$RUNNER_TEMP/witness-now.json" | tee "$RUNNER_TEMP/new-log.txt"
+          grep -qx VERIFIED "$RUNNER_TEMP/new-log.txt" || bad "the new witness's log does not verify"
+          if check_log "$old/volumes/keyryxwitness" "$RUNNER_TEMP/witness-now.json"; then bad "the old log verifies under the new witness's keys, so the check measures nothing"; fi
+
+      - name: the record before and after, each under its own root
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/lib.sh"
+          old="$(sudo find "$STACK_DIR" -maxdepth 1 -name 'keyryx.retired-*')"
+          event ci-after
+          (cd "$STACK_DIR" && sudo docker compose --profile record restart record-seal)
+          for _ in $(seq 24); do [ "$(signed | wc -l)" -gt "$(wc -l <"$RUNNER_TEMP/signed-before.txt")" ] && break; sleep 5; done
+          signed >"$RUNNER_TEMP/signed-after.txt"
+          sudo cat "$old/before/trailryx-root.jwks.json" >"$RUNNER_TEMP/old.jwks"
+          sudo docker run --rm --network agent-stack_core "$BUSYBOX" wget -qO- http://keyryx:4340/v1/jwks/trailryx-root >"$RUNNER_TEMP/new.jwks"
+          python3 - "$RUNNER_TEMP" <<'PY'
+          import base64, json, sys
+          d = sys.argv[1]
+          b = lambda v: base64.urlsafe_b64decode(v + "=" * (-len(v) % 4)).hex()
+          points = lambda f: {"04" + b(k["x"]) + b(k["y"]) for k in json.load(open(f"{d}/{f}"))["keys"]}
+          rows = lambda f: dict(l.split() for l in open(f"{d}/{f}") if l.strip())
+          before, after = rows("signed-before.txt"), rows("signed-after.txt")
+          if any(after.get(f) != k for f, k in before.items()):
+              sys.exit("::error::a root signed before the rekey is gone or was signed again")
+          fresh = {f: k for f, k in after.items() if f not in before}
+          if not fresh or not set(before.values()) <= points("old.jwks") or not set(fresh.values()) <= points("new.jwks"):
+              sys.exit("::error::a signed root is not under the key set of its own custody")
+          print(f"{len(before)} root(s) under the old key, {len(fresh)} under the new one")
+          PY
+          # The record's own verifier, on the packs written before and after.
+          img="$(sudo docker inspect -f '{{.Config.Image}}' agent-stack-record-seal-1)"
+          first="$(packs | head -1)"; last="$(packs | tail -1)"
+          [ "$first" != "$last" ] || bad "there is one pack, so before and after are not two"
+          for p in "$first" "$last"; do
+            sudo docker run --rm --network none --user 10001:10001 -v agent-stack_records:/r:ro "$img" trailryx-verify "$p" || bad "$p does not verify"
+          done
+
+      - name: a full install over the box passes every check
+        run: |
+          . "$RUNNER_TEMP/lib.sh"
+          sudo env STACK_DIR=$STACK_DIR ./install.sh 2>&1 | tee "$RUNNER_TEMP/again.log"
+          grep -q "every check passed" "$RUNNER_TEMP/again.log" || bad "an install over the box did not pass every check"
+          stack secrets list | tee "$RUNNER_TEMP/list.txt"
+          grep -qE ' differ |NOT FINISHED' "$RUNNER_TEMP/list.txt" && bad "a rotation left two ends that differ"
+          grep -q 'no rotation is unfinished' <<<"$(stack secrets resume)" || bad "a rotation is left open"
+          for f in .secrets-history; do [ "$(sudo stat -c '%a %U' "$STACK_DIR/$f")" = "640 root" ] || bad "$f is not 640 root"; done
+          [ -z "$(sudo find "$STACK_DIR" -maxdepth 2 -name values -path '*.retired-*')" ] || bad "the old values are left on the box"
+          echo "the journal:"; sudo cat "$STACK_DIR/.secrets-history"
+
       - name: state on failure
         if: failure()
         run: |
