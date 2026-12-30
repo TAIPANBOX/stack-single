@@ -26,8 +26,23 @@ Feature: an operator turns on the personal numbers of a country
   Scenario: a changed file is read
     Given a door reads its file once, at start
     When install.sh is given a file that says something else
-    Then all three doors are started again
-    # -> gates-have-teeth.sh "pii-config: a changed file restarts nothing"
+    Then the name of the file changes with it, so compose makes all three doors anew
+    # -> gates-have-teeth.sh "pii-config: a changed file changes nothing the doors have"
+
+  Scenario: a run is cut short after the new file is in place
+    Given install.sh stopped before it reached the doors
+    When install.sh runs again, with the file or without it
+    Then .env still names the new file, the doors do not, and compose makes them anew
+    And until then the file the doors run on is still there
+    # -> gates-have-teeth.sh "pii-config: a changed file changes nothing the doors have"
+    # -> gates-have-teeth.sh "pii-config: the old file goes before the doors are made anew"
+    # -> gates-have-teeth.sh "pii-config: .env names the file before it is there"
+
+  Scenario: the operator's file changes while install.sh runs
+    Given install.sh has read the file and judged it
+    When the file changes before it is put in place
+    Then what is installed is the copy that was judged
+    # -> gates-have-teeth.sh "pii-config: the file is read again after it was judged"
 
   Scenario: a file no door could use is refused while the box is as it was
     Given a file that is missing, too large, no JSON, or names a country tokenfuse has no pack for

@@ -1529,7 +1529,7 @@ run_case "pii-is-shadow: a comment that names off is not the setting" pass \
 # ---- pii-config (invariant 28): one file of countries for every gateway and the MCP broker, off until it is given.
 run_case "pii-config: compose names a file nobody gave" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
-	"$(py 'edit("compose.yaml", "TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}", "TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-/etc/tokenfuse/pii/pii.json}")')" \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}", "TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-/etc/tokenfuse/pii/x.json}")')" \
 	"where .env says ''"
 
 run_case "pii-config: the broker is not told of the file" fail \
@@ -1559,13 +1559,28 @@ run_case "pii-config: a re-run loses the file" fail \
 
 run_case "pii-config: off leaves the file" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
-	"$(py 'within("install.sh", "pii_config_apply", "    rm -f \"$d/pii.json\"\n", "")')" \
+	"$(py 'within("install.sh", "pii_config_prune", "    rm -f -- \"$f\"", "    : \"$f\"")')" \
 	"off did not take the file away"
 
-run_case "pii-config: a changed file restarts nothing" fail \
+run_case "pii-config: a changed file changes nothing the doors have" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
-	"$(py 'within("install.sh", "pii_config_apply", "PII_CONFIG_CHANGED=1", "PII_CONFIG_CHANGED=0")')" \
-	"does not restart tokenfuse-mcp-broker"
+	"$(py 'within("install.sh", "pii_config_apply", "    name=\"pii-$(pii_config_sum \"$PII_CONFIG_READ\").json\"", "    name=\"pii-$(printf %064d 0).json\"")')" \
+	"leaves the doors on the old rules"
+
+run_case "pii-config: the old file goes before the doors are made anew" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "    rm -rf -- \"$PII_CONFIG_TMP\"", "    pii_config_prune; rm -rf -- \"$PII_CONFIG_TMP\"")')" \
+	"was removed before the doors were made anew"
+
+run_case "pii-config: .env names the file before it is there" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "    { cat \"$PII_CONFIG_READ\" >\"$d/new\"", "    rm -f \"$d\"/pii-*; { cat \"$PII_CONFIG_READ\" >\"$d/new\"")')" \
+	"took the file the doors run on"
+
+run_case "pii-config: the file is read again after it was judged" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "{ cat \"$PII_CONFIG_READ\" >\"$d/new\"", "{ cat \"$TOKENFUSE_PII_CONFIG\" >\"$d/new\"")')" \
+	"not the bytes that were judged"
 
 run_case "pii-config: a file that is no JSON object is taken" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
@@ -3353,7 +3368,7 @@ run_case "root-temp-files: a device is issued with loopback as its endpoint" fai
 
 run_case "root-temp-files: a run cut short leaves the device's key" fail \
 	'./scripts/root-temp-files-are-private.sh' \
-	"$(py 'edit("install.sh", "rc=$?; rm -rf ${ENV_TMP:+\"$ENV_TMP\"} ${device_tmp:+\"$device_tmp\"}; {", "rc=$?; {")')" \
+	"$(py 'edit("install.sh", "rc=$?; rm -rf ${ENV_TMP:+\"$ENV_TMP\"} ${device_tmp:+\"$device_tmp\"} ${PII_CONFIG_TMP:+\"$PII_CONFIG_TMP\"}; {", "rc=$?; {")')" \
 	"when the run is cut short"
 
 run_case "volumes-are-reowned: a plain file in a folder's place is not explained" fail \

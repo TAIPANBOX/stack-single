@@ -9,12 +9,14 @@
 #      setting each names the one path, in a read-only mount of ./pii, and a TOKENFUSE_PII_CONFIG in the operator's shell,
 #      which is a path of the host, does not reach a door. Each door is tokenfuse v1.42.0 or later: an older one passes
 #      over the file without a word.
-#   B. the `# pii-config:` block of install.sh, run in a scratch STACK_DIR: nothing given writes nothing; a file is
-#      copied, 0444, kept on a re-run and replaced by a changed one, which restarts all three doors; `off` ends it; a file
-#      that is missing, too large or no JSON object is refused with nothing written and none of it printed.
+#   B. the `# pii-config:` block of install.sh, run in a scratch STACK_DIR: nothing given writes nothing; a file is read
+#      once, and that copy is judged and installed, 0444, under a name made of its sha256. So .env, and with it each
+#      door's environment, changes with what the file holds, and compose makes the doors anew by itself, also when the run
+#      before was cut short. Kept on a re-run; `off` ends it; a file that is missing, too large or no JSON object is
+#      refused with nothing written and none of it printed.
 #   C. identity_check of install.sh, with a stand-in for docker: the gateway image is given the file, and what it refuses,
 #      or an image that does not know the setting, stops the run.
-#   D. the order: refused before the first package, put in place after the image has read it, doors restarted at the end.
+#   D. the order: refused before the first package, put in place after the image has read it, old files removed once the doors are up.
 #
 # It refuses to report OK when it measured nothing: no door, no block, no Docker.
 #
@@ -34,7 +36,7 @@ else
 import json, os, re, subprocess, sys
 
 scratch, root, bad = sys.argv[1], os.getcwd(), []
-PATH = "/etc/tokenfuse/pii/pii.json"
+PATH = "/etc/tokenfuse/pii/pii-%s.json" % ("0" * 64)
 VAR = {"gateway": "TOKENFUSE_PII_CONFIG", "broker": "TOKENFUSE_MCP_PII_CONFIG"}
 needed = sorted(set(re.findall(r"\$\{([A-Za-z_][A-Za-z0-9_]*):\?", open("compose.yaml").read())))
 
@@ -103,12 +105,10 @@ note() { printf 'note: %s\n' "$*"; }
 die() { printf 'die: %s\n' "$*"; exit 1; }
 sleep() { :; }
 docker() {
-  local all="$*"
-  printf '%s\n' "$all" >>"$STACK_DIR/docker.log"
+  printf '%s\n' "$*" >>"$STACK_DIR/docker.log"
   case "$1" in
     run) local a; for a in "$@"; do case "$a" in *:/etc/tokenfuse/identity:ro) cp -p "${a%%:*}/pii.json" "$STACK_DIR/staged.json" 2>/dev/null || true ;; esac; done ;;
     logs) printf '%s\n' "$DOCKER_LOGS" ;;
-    ps) printf 'cid-%s\n' "${all##*service=}" ;;
   esac
 }
 STUB
@@ -117,39 +117,59 @@ STUB
     local d="$1" what="$2"; shift 2
     env -i PATH="$PATH" HOME="$d" TMPDIR="$scratch" STACK_DIR="$d" NET=agent-stack_core "$@" bash -c '
       set -euo pipefail
-      . "$1"; . "$2"; eval "$3"; printf "rc=0 changed=%s\n" "$PII_CONFIG_CHANGED"' _ "$scratch/stub.sh" "$scratch/lib.sh" "$what" 2>&1
+      . "$1"; . "$2"; eval "$3"; echo rc=0' _ "$scratch/stub.sh" "$scratch/lib.sh" "$what" 2>&1
   }
-  both='pii_config_resolve; pii_config_apply; pii_config_restart'
+  both='pii_config_resolve; pii_config_apply; pii_config_prune'
   secret=allowed-value-of-somebody
   good="$scratch/good.json"; printf '{"version":1,"packs":{"de":"mask"},"allow":[{"kind":"pii_email","values":["%s"]}]}\n' "$secret" >"$good"
+  printf '["later"]' >"$scratch/list-later.json"
   next="$scratch/next.json"; printf '{"version":1,"packs":{"de":"block"}}\n' >"$next"
-  line="GATEWAY_PII_CONFIG='/etc/tokenfuse/pii/pii.json'"
+  sum() { python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
+  named() { printf "GATEWAY_PII_CONFIG='/etc/tokenfuse/pii/pii-%s.json'" "$(sum "$1")"; }   # FILE: the line of .env that names it
+  kept() { printf '%s/pii/pii-%s.json' "$1" "$(sum "$2")"; }                              # BOX FILE: where it is kept
+  line="$(named "$good")"
   mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
   d="$(box)"; out="$(run "$d" "$both")"
-  case "$out" in *"rc=0 changed=0"*) ;; *) fail "nothing given: $out" ;; esac
-  [ "$(cat "$d/.env")" = SENTINEL=1 ] && [ -z "$(ls -A "$d/pii")" ] && [ ! -e "$d/docker.log" ] \
-    || fail "nothing given, and a default box was changed"
+  case "$out" in *rc=0*) ;; *) fail "nothing given: $out" ;; esac
+  [ "$(cat "$d/.env")" = SENTINEL=1 ] && [ -z "$(ls -A "$d/pii")" ] || fail "nothing given, and a default box was changed"
 
   out="$(run "$d" "$both" TOKENFUSE_PII_CONFIG="$good")"
-  case "$out" in *"rc=0 changed=0"*) ;; *) fail "a usable file was not taken: $out" ;; esac
-  grep -qxF -- "$line" "$d/.env" && grep -qx SENTINEL=1 "$d/.env" || fail "a file was given and .env does not name it"
-  cmp -s "$good" "$d/pii/pii.json" || fail "the file kept is not the file given"
-  [ "$(mode "$d/pii/pii.json") $(mode "$d/pii")" = "444 755" ] || fail "the kept file cannot be read by every door's uid"
+  case "$out" in *rc=0*) ;; *) fail "a usable file was not taken: $out" ;; esac
+  grep -qxF -- "$line" "$d/.env" && grep -qx SENTINEL=1 "$d/.env" || fail "a file was given and .env does not name it by what it holds"
+  cmp -s "$good" "$(kept "$d" "$good")" || fail "the file kept is not the file given"
+  [ "$(mode "$(kept "$d" "$good")") $(mode "$d/pii")" = "444 755" ] || fail "the kept file cannot be read by every door's uid"
   ! grep -qF "$secret" <<<"$out" || fail "the installer printed what the file holds"
 
+  before="$(cat "$d/.env")"
   out="$(run "$d" "$both")"
-  { [ "$(grep -cxF -- "$line" "$d/.env")" = 1 ] && cmp -s "$good" "$d/pii/pii.json"; } || fail "a re-run that names no file lost it: $out"
+  { [ "$(cat "$d/.env")" = "$before" ] && cmp -s "$good" "$(kept "$d" "$good")"; } || fail "a re-run that names no file lost it: $out"
   out="$(run "$d" "$both" TOKENFUSE_PII_CONFIG="$good")"
-  case "$out" in *changed=0*) ;; *) fail "the same file again restarts the doors: $out" ;; esac
-  out="$(run "$d" "$both" TOKENFUSE_PII_CONFIG="$next")"
-  cmp -s "$next" "$d/pii/pii.json" || fail "a changed file did not replace the one kept"
-  for s in tokenfuse-gateway tokenfuse-gateway-openai tokenfuse-mcp-broker; do
-    grep -qx "restart cid-$s" "$d/docker.log" 2>/dev/null || fail "a changed file does not restart $s, which reads it at start only"
-  done
+  [ "$(cat "$d/.env")" = "$before" ] || fail "the same file again changes .env, so compose makes the doors anew for nothing: $out"
 
+  # A door is made anew when a value of its environment changes, and .env holds that value until it is. So a run that
+  # stops right after the file is in place leaves the next run, whatever it is given, all it needs.
+  out="$(run "$d" 'pii_config_resolve; pii_config_apply; exit 7' TOKENFUSE_PII_CONFIG="$next")"
+  [ -s "$(kept "$d" "$good")" ] || fail "the file a door still runs on was removed before the doors were made anew"
+  for again in "" "$next"; do
+    out="$(run "$d" "$both" ${again:+TOKENFUSE_PII_CONFIG="$again"})"
+    { grep -qxF -- "$(named "$next")" "$d/.env" && [ "$(grep -c '^GATEWAY_PII_CONFIG=' "$d/.env")" = 1 ] && cmp -s "$next" "$(kept "$d" "$next")"; } \
+      || fail "a run was cut short after a new file was in place, and the next one leaves the doors on the old rules: $out"
+  done
+  [ "$(ls "$d/pii")" = "pii-$(sum "$next").json" ] || fail "a file no door reads any more is left behind"
+  # And one that stops between the file and .env leaves the doors on the file they have.
+  out="$(run "$d" 'identity_env_set() { exit 7; }; pii_config_resolve; pii_config_apply' TOKENFUSE_PII_CONFIG="$good" TMPDIR="$d")"
+  { grep -qxF -- "$(named "$next")" "$d/.env" && [ -s "$(kept "$d" "$next")" ]; } || fail "a run cut short before .env was written took the file the doors run on"
+
+  # What is judged is what is installed: the source changes under the run, right after each look at it.
+  d="$(box)"; cp "$good" "$scratch/moving.json"
+  out="$(run "$d" 'pii_config_resolve; cp "$NEXT" "$TOKENFUSE_PII_CONFIG"; pii_config_apply' TOKENFUSE_PII_CONFIG="$scratch/moving.json" NEXT="$scratch/list-later.json")"
+  cmp -s "$good" "$(kept "$d" "$good")" && [ "$(ls "$d/pii" | wc -l | tr -d ' ')" = 1 ] || fail "the file installed is not the bytes that were judged: $out"
+  [ -z "$(ls -d "$scratch"/tmp.* 2>/dev/null)" ] || fail "the private copy of the file is left behind"
+
+  d="$(box)"; run "$d" "$both" TOKENFUSE_PII_CONFIG="$good" >/dev/null
   out="$(run "$d" "$both" TOKENFUSE_PII_CONFIG=off)"
-  [ "$(cat "$d/.env")" = SENTINEL=1 ] && [ ! -e "$d/pii/pii.json" ] || fail "off did not take the file away: $out"
+  [ "$(cat "$d/.env")" = SENTINEL=1 ] && [ -z "$(ls -A "$d/pii")" ] || fail "off did not take the file away: $out"
 
   refuses() { # LABEL FILE [COMMANDS FIRST]
     local d out; d="$(box)"
@@ -177,6 +197,10 @@ STUB
   d="$(box)"; printf '%s\n' "$line" >>"$d/.env"; out="$(run "$d" "$both")"
   case "$out" in *rc=0*) fail ".env names a file that is gone, and the run went on: no gateway would start" ;; esac
 
+  d="$(box)"; run "$d" "$both" TOKENFUSE_PII_CONFIG="$good" >/dev/null; chmod u+w "$(kept "$d" "$good")"; echo '{"version":1}' >"$(kept "$d" "$good")"
+  out="$(run "$d" "$both")"
+  case "$out" in *rc=0*) fail "the kept file was changed by hand and no door would read the change, and the run went on" ;; esac
+
   # C. the gateway image reads it.
   check='pii_config_resolve; identity_door main; identity_check img; '
   up='tokenfuse gateway listening serving one door /v1/messages client auth: ON (1 key(s))'
@@ -196,12 +220,13 @@ fi
 # ---- D. order -------------------------------------------------------------------
 at() { grep -nE "$1" install.sh | head -n 1 | cut -d: -f1; }
 resolve="$(at '^pii_config_resolve$')" apt="$(at '^[[:space:]]*apt-get ')" image="$(at '^door_identity_check ')"
-apply="$(at '^pii_config_apply$')" removed="$(at '^profiles_off_remove$')" restart="$(at '^pii_config_restart$')"
-if [ -z "$resolve" ] || [ -z "$apt" ] || [ -z "$image" ] || [ -z "$apply" ] || [ -z "$removed" ] || [ -z "$restart" ]; then
-  fail "install.sh never calls pii_config_resolve, pii_config_apply or pii_config_restart, or this gate no longer finds what they stand beside"
+apply="$(at '^pii_config_apply$')" removed="$(at '^profiles_off_remove$')" prune="$(at '^pii_config_prune$')"
+grep -qF '${PII_CONFIG_TMP:+"$PII_CONFIG_TMP"}; {' install.sh || fail "a run that ends early leaves the private copy of the file behind"
+if [ -z "$resolve" ] || [ -z "$apt" ] || [ -z "$image" ] || [ -z "$apply" ] || [ -z "$removed" ] || [ -z "$prune" ]; then
+  fail "install.sh never calls pii_config_resolve, pii_config_apply or pii_config_prune, or this gate no longer finds what they stand beside"
 elif [ "$resolve" -gt "$apt" ]; then fail "the file is refused after the first package install"
 elif [ "$apply" -lt "$image" ]; then fail "the file is put in place before the gateway image has read it"
-elif [ "$restart" -lt "$removed" ]; then fail "the doors are restarted before they are up"
+elif [ "$prune" -lt "$removed" ]; then fail "a file is removed before the doors that read it are made anew"
 fi
 
 if [ "$problems" -gt 0 ]; then
