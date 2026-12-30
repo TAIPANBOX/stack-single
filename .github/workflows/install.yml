@@ -177,8 +177,16 @@ jobs:
           [ "${b%% *}" = 402 ] || { echo "::error::Felyx's listed key did not get past identity to the budget (402): $b"; exit 1; }
           # CLAUDE.md invariant 93: a rate on every key. Twenty calls at once on one key, past its bucket of 10:
           # some are answered 429 before anything is reserved. The bucket refills at 2 a second before the next step.
-          for _ in $(seq 1 20); do call -H "x-fuse-key: $fkey" -H 'x-fuse-agent-id: agent://local/genaryx/felyx' & done >"$RUNNER_TEMP/burst.txt"
+          # Each call writes a file of its own: twenty writers of one file mix their lines, and a 429 is then not at a line's start.
+          mkdir "$RUNNER_TEMP/burst"
+          for n in $(seq 1 20); do
+            curl -s -o /dev/null -w '%{http_code}\n' -X POST http://127.0.0.1:4100/v1/messages \
+              -H 'content-type: application/json' -H "x-fuse-run-id: ci-burst-$n" -H 'x-fuse-budget-usd: 0.000001' \
+              -H "x-fuse-key: $fkey" -H 'x-fuse-agent-id: agent://local/genaryx/felyx' \
+              -d '{"model":"claude-haiku-4-5","max_tokens":1,"messages":[{"role":"user","content":"ci"}]}' >"$RUNNER_TEMP/burst/$n" &
+          done
           wait
+          cat "$RUNNER_TEMP"/burst/* >"$RUNNER_TEMP/burst.txt"
           n429="$(grep -c '^429' "$RUNNER_TEMP/burst.txt" || true)"
           echo "twenty calls at once on one key: $n429 answered 429"
           [ "$n429" -ge 1 ] || { echo "::error::no call past the key's bucket was refused 429: $(sort "$RUNNER_TEMP/burst.txt" | uniq -c)"; exit 1; }
