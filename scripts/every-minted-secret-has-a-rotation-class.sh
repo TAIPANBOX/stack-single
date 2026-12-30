@@ -10,8 +10,10 @@
 #   C. every row has a class of the four. A row with an outside end has advice, and one without has a place: a line
 #      of .env or a file.
 #   D. every credential compose.yaml hands a service has a row: each ${NAME} whose own name, or the name the service
-#      reads it under, says key, secret, password, token, credential, admin or dsn, and each file or directory of the
+#      reads it under, says key, secret, password, token, credential, admin, dsn or another word of the kind, and each file or directory of the
 #      stack a service mounts. What says so and is none is listed below with the reason.
+#   F. every named volume of compose.yaml is in the list of those that keep a key, with its row, or of those that keep
+#      none, with the reason. A container makes such a key for itself, so no variable and no line of install.sh shows it.
 #   E. nothing but the installer's own state waits in the tree: the directories and journals a rotation leaves are in
 #      .gitignore and in none of the files an install copies.
 #
@@ -69,7 +71,7 @@ SITES = [
     ('head -c 4096 /dev/urandom', "-"),                                               # gen itself
 ]
 TWICE = {'[ -n "$secret" ] || secret="$(gen 40)"': ("SCOPYX_KEYS", "DRILLS_BROKER_KEY")}
-MAKES = re.compile(r"\bgen [0-9\"$]|\bopenssl (?:genpkey|genrsa|ecparam|rand|req)\b|/dev/u?random|preview-key --out|\bkeygen\b.*-out|issue-device --no-color|^\s*mint_env_secret [A-Z]|^\s*keyryx_root_key \"")
+MAKES = re.compile(r"\bgen [0-9\"$]|\bopenssl (?:genpkey|genrsa|ecparam|rand|req)\b|/dev/u?random|preview-key --out|\bkeygen\b.*-out|issue-device --no-color|^\s*mint_env_secret [A-Z]|^\s*keyryx_root_key \"|\bwg genkey\b|\bssh-keygen\b|\bage-keygen\b|\buuidgen\b|\bpwgen\b|\bmkpasswd\b|\bhtpasswd\b|\$RANDOM\b|\bshuf\b")
 table = re.search(r"^SECRETS_TABLE='(.*?)'$", src, re.M | re.S)
 if not table:
     print("FAIL: install.sh has no SECRETS_TABLE, so no secret it makes has a rotation class:")
@@ -133,7 +135,13 @@ NO_SECRET = {
     "BROKER_GATEWAY_KEY_FILE": "the path of broker/key", "CLOSURE_SECRET_FILE": "the path of closure/secret",
 }
 PUBLIC = ("approver-public", "delegation-public", "drill-scenarios", "environments", "guest-door", "identity", "identity-openai", "keyryx/policy.json", "keyryx/sock", "policy.yaml", "seccomp", "caddy", "Caddyfile")
-WORD = re.compile(r"(?:^|_)(?:KEYS?|SECRETS?|PASS|PASSWORD|TOKENS?|CREDENTIALS?|ADMIN|DSN)(?:_|$)")
+WORD = re.compile(r"(?:^|_)(?:KEYS?|SECRETS?|PASS|PASSWORD|PASSPHRASE|TOKENS?|CREDENTIALS?|ADMIN|DSN|AUTH|BEARER|PEM|SEED|SALT|HMAC|COOKIE|SIGNING|PRIVATE|WEBHOOK)(?:_|$)")
+# What a container makes for itself and keeps in a named volume: no variable and no mount of a file shows it.
+VOLUME_KEYS = {"keyryxstate": "CUSTODY_ROOT", "keyryxwitness": "WITNESS_ROOT", "keyryxattest": "WITNESS_ROOT", "consolestate": "CONSOLE_LOGIN", "pgdata": "POLICY_DB_PASSWORD",
+               "wgstate": "TUNNEL_SERVER_KEY", "caddydata": "TLS_KEYS", "caddyconfig": "CLOUDFLARE_API_TOKEN", "costcrewdata": "COSTCREW_SESSION_KEY"}
+VOLUME_NO_KEY = {"events": "the bus", "keyryxalerts": "the witness's findings", "checkpoints": "signed checkpoints", "traces": "traces", "cloudstate": "the runs' costs",
+                 "scopyxevents": "a journal", "typryxdata": "answers", "vouchryxdata": "revocations", "peerrev": "a peer's signed list", "heraldyxstate": "what was mailed",
+                 "conformstate": "what was announced", "focus": "cost reports", "records": "the sealed record", "wgapi": "a socket"}
 handed, mounts = {}, set()
 for n, line in enumerate(open("compose.yaml").read().split("\n"), 1):
     if line.lstrip().startswith("#"):
@@ -147,6 +155,18 @@ for n, line in enumerate(open("compose.yaml").read().split("\n"), 1):
     m = re.match(r"\s+- \./([^:]+):", line)
     if m:
         mounts.add((m.group(1), n))
+compose = open("compose.yaml").read()
+if re.search(r"^\s+env_file:|^secrets:", compose, re.M):
+    bad.append("compose.yaml hands credentials by env_file or secrets:, which this gate does not read")
+top_ = re.search(r"^volumes:\n(.*?)(?=^\S|\Z)", compose, re.M | re.S)
+volumes = re.findall(r"^  ([a-z][a-z0-9_-]*):", top_.group(1), re.M) if top_ else []
+if table:
+    for v in volumes:
+        if v not in VOLUME_NO_KEY and VOLUME_KEYS.get(v) not in rows:
+            bad.append(f"the volume {v} is in no row of SECRETS_TABLE, and nothing says that no key is kept there")
+    for v in list(VOLUME_KEYS) + list(VOLUME_NO_KEY):
+        if v not in volumes:
+            bad.append(f"compose.yaml has no volume {v}: take it out of the list in this gate")
 ends = {e for f in rows.values() for e in f[2].split()}
 if table:
     for var, n in sorted(handed.items()):
@@ -175,6 +195,6 @@ for b in bad:
     print("FAIL:", b)
 if bad or not table:
     sys.exit(1)
-print(f"   compose.yaml hands {len(handed)} variables that name a credential and mounts {len(mounts)} paths; each has a row or a reason")
+print(f"   compose.yaml hands {len(handed)} variables that name a credential and mounts {len(mounts)} paths, and keeps {len(volumes)} volumes; each has a row or a reason")
 print(f"OK: {made} lines of install.sh make a secret, each has one of {len(rows)} rows, and each row has a class and a way to change it")
 PY
