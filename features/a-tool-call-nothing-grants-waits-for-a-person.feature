@@ -161,6 +161,13 @@ Feature: A tool call nothing grants waits for a person
     # -> gates-have-teeth.sh "tool-hold-is-seeded: a demand in a form the installer does not know is dropped"
     # -> gates-have-teeth.sh "tool-hold-is-seeded: the hold turned off and on forgets that it asked"
 
+  Scenario: A person who takes the demand off is told once and not asked again
+    Given a floor that asks for the preview, and a person who writes false or takes the line out
+    When the installer runs again, and again
+    Then the first run says that the block no longer asks and the next ones say nothing
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a person who took the preview off is asked on every run"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a demand that is gone goes by without a word"
+
   Scenario: The block is written whole or not at all
     When the installer fails half way through the block
     Then policy.yaml stays as it was and the run stops

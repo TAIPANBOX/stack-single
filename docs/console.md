@@ -183,8 +183,8 @@ From wardryx 2.7.0 the person deciding a held tool call sees its arguments, buil
 from the bytes the approval is bound to, with secrets and personal data hidden by fixed rules.
 wardryx seals that preview to the console's preview key, keeps only the ciphertext until the hold
 is decided or 24 hours pass, and records whether the person opened it. A person may deny without
-opening it; a grant without it is refused on a box installed with 1.25.0 or later (CLAUDE.md
-invariant 102), and recorded as unseen where the policy does not ask for the preview.
+opening it; a grant without it is refused where the hold's rule carries `require_preview: true`,
+which a box installed with 1.25.0 or later has (CLAUDE.md invariant 102), and recorded as unseen where the policy does not ask for the preview.
 
 The installer makes the preview key once with the pinned console image (`genaryx-web
 preview-key`, ML-KEM-768 with X25519), before the stack starts: `preview/preview.key`, mode 0400,
@@ -193,7 +193,8 @@ into the console alone and never printed. Its public half is kept at `preview-pu
 and set as `WARDRYX_PREVIEW_RECIPIENT`. A re-run keeps both. If only one of the two is there, the
 installer stops rather than make a pair that cannot open what was sealed. A pinned image that
 cannot make the key stops the install; a `CONSOLE_IMAGE` you named that cannot turns the preview
-off, and the run says so. The key is not rotated by the installer: a preview sealed to an old key
+off, a kept pair or not, and the run says so; while the tool hold asks for the preview it stops the
+install instead, because nobody could grant a held call. The key is not rotated by the installer: a preview sealed to an old key
 can no longer be opened, so rotating means removing both files while no hold is waiting.
 
 ## The console

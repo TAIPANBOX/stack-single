@@ -71,6 +71,7 @@ fi
 
 # ---- C. install.sh, behaviour -------------------------------------------------
 BLOCK="$(sed -n '/^# console-image: begin$/,/^# console-image: end$/p' install.sh)
+$(sed -n '/^# tool-hold: begin$/,/^# tool-hold: end$/p' install.sh)
 $(sed -n '/^# preview-key: begin$/,/^# preview-key: end$/p' install.sh)"
 if [ -z "$BLOCK" ]; then
   fail "C. install.sh has no '# preview-key: begin' .. '# preview-key: end' block, so the preview key was not measured"
@@ -101,6 +102,7 @@ echo "\$*" >>"$scratch/docker.log"
 want="\${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v9.9.9@sha256:0000}"
 case " \$* " in *" \$want "*) ;; *) echo "stub docker: not the console's image: \$*" >&2; exit 125 ;; esac
 case "\${STUB_PROBE:-0}" in 1 | 2 | 3) ;; *) exit 2 ;; esac
+case " \$* " in *" preview-key --help ") exit 0 ;; esac
 src=""
 while [ \$# -gt 0 ]; do
   case "\$1" in -v) src="\${2%%:/out}"; shift 2 ;; *) shift ;; esac
@@ -113,7 +115,7 @@ EOD
   run_block() { # BOX STUB_PROBE [CONSOLE_IMAGE [UMASK]]
     local box="$1" probe="$2" override="${3:-}" mask="${4:-077}"
     umask "$mask"
-    env -i PATH="$scratch/bin:$PATH" HOME="$scratch" STACK_DIR="$box" STUB_PROBE="$probe" BLOCK="$BLOCK" ${override:+CONSOLE_IMAGE="$override"} bash -c '
+    env -i PATH="$scratch/bin:$PATH" HOME="$scratch" STACK_DIR="$box" STUB_PROBE="$probe" HOLD="${HOLD:-1}" BLOCK="$BLOCK" ${override:+CONSOLE_IMAGE="$override"} bash -c '
       set -uo pipefail
       die() { printf "die: %s\n" "$*"; exit 1; }
       note() { printf "note: %s\n" "$*"; }
@@ -122,6 +124,7 @@ EOD
       typed_forget_env() { [ -f "$STACK_DIR/.env" ] && sed -i.bak "/^$1=/d" "$STACK_DIR/.env"; return 0; }
       COMPOSE=(stubcompose)
       eval "$BLOCK"
+      TOOL_HOLD_ON="$HOLD"
       preview_key_apply' 2>&1
   }
   last_owner() { sed -n "s#^\([^ ]*\) $1\$#\1#p" "$scratch/chown.log" 2>/dev/null | tail -1; }
@@ -217,6 +220,35 @@ EOD
   grep -q 'argument preview: off' <<<"$outo" || fail "C. the run does not say the argument preview is off on an operator's older console"
   grep -q '^WARDRYX_PREVIEW_RECIPIENT=' "$boxo/.env" 2>/dev/null \
     && fail "C. an older console keeps WARDRYX_PREVIEW_RECIPIENT, so wardryx seals holds that console cannot decide"
+
+  # The console is asked again when the operator names one after the pair was made: a pair on disk opens nothing by
+  # itself. And no console leaves a held call that nobody can grant: a policy that asks for the preview stops the run.
+  kept() { # NAME POLICY(asks|silent|none) PROBE [CONSOLE]: a box with a pair, then a run with that console
+    local b="$scratch/kept-$1"
+    mkdir -p "$b"
+    run_block "$b" 1 >/dev/null || fail "C. a fresh box failed before the kept pair was tried ($1)"
+    case "$2" in
+      asks) printf -- '# tool-hold: begin (x)\n- name: tool-hold\n  target: "*"\n  require_preview: true\n  when_no_grant: hold\n# tool-hold: end\n' >"$b/policy.yaml" ;;
+      silent) printf -- '# tool-hold: begin (x)\n- name: tool-hold\n  target: "*"\n  when_no_grant: hold\n# tool-hold: end\n' >"$b/policy.yaml" ;;
+    esac
+    out="$(run_block "$b" "$3" "${4:-}")"; rc=$?
+    box="$b"
+  }
+  on() { grep -q '^WARDRYX_PREVIEW_RECIPIENT=hpke:647a:STUBRECIPIENT$' "$box/.env"; }
+  kept older silent 0 older-console:v1
+  [ "$rc" = 0 ] || fail "C. an older console over a kept pair stopped a box that does not ask for the preview: $out"
+  on && fail "C. a kept pair is taken as previews on without asking the console that runs, so wardryx seals what nobody can open"
+  grep -q 'argument preview: off' <<<"$out" || fail "C. an older console over a kept pair is not said to turn the preview off"
+  [ -s "$box/preview/preview.key" ] || fail "C. an older console takes the kept key away"
+  kept older-asks asks 0 older-console:v1
+  [ "$rc" != 0 ] || fail "C. a console that cannot show arguments goes in under a policy that asks for them, so held calls are left that nobody can grant"
+  grep -q 'die: CONSOLE_IMAGE names a console that cannot show' <<<"$out" || fail "C. the stop on such a console does not say why: $out"
+  HOLD=0 kept older-off asks 0 older-console:v1
+  [ "$rc" = 0 ] || fail "C. with the tool hold off an older console stops the run over a line that goes out with it: $out"
+  kept newer asks 1 newer-console:v9
+  [ "$rc" = 0 ] && on || fail "C. an operator's console that opens previews loses the kept pair: $out"
+  box="$scratch/mint-asks"; mkdir -p "$box"; cp "$scratch/kept-newer/policy.yaml" "$box/"
+  out="$(run_block "$box" 0 older-console:v1)" && fail "C. a console that cannot make the key goes in under a policy that asks for the preview"
 fi
 
 if [ "$problems" -gt 0 ]; then

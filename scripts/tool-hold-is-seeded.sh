@@ -458,6 +458,30 @@ for no in '  require_preview: false' '  require_preview: False  # not here' '  r
 	asks "$d" && fail "B9: a floor that said '$no' asks again after the hold was turned off and on"
 done
 
+# An answer is taken once: the line goes out, the run says so, and the next runs neither write nor ask.
+d="$(newbox)"
+make_policy "$d" 1 >/dev/null
+sed -i.bak 's/^  require_preview: true$/  require_preview: false/' "$d/policy.yaml"
+out="$(make_policy "$d" 1)"
+grep -q '^changed=1$' <<<"$out" || fail "B9: require_preview: false stays in the managed block, and the documentation says it is taken out"
+[ "$(grep -c 'asked for the argument preview before and no longer does' <<<"$out")" = 1 ] || fail "B9: a box whose block no longer asks for the preview is not told so once"
+sum="$(cksum <"$d/policy.yaml")"
+out="$(make_policy "$d" 1)"
+[ "$sum" = "$(cksum <"$d/policy.yaml")" ] && grep -q '^changed=0$' <<<"$out" || fail "B9: a run after the line was taken out writes the file again"
+grep -q 'require_preview' <<<"$out" && fail "B9: a person who took the preview off is asked on every run to put it back"
+# The same on a box from an earlier release, whose .env has no answer yet.
+d="$(newbox)"
+make_policy "$d" 1 >/dev/null
+sed -i.bak 's/^  require_preview: true$/  require_preview: false/' "$d/policy.yaml"
+sed -i.bak '/^TOOL_HOLD_PREVIEW=/d' "$d/.env"
+make_policy "$d" 1 >/dev/null
+grep -q 'require_preview' <<<"$(make_policy "$d" 1)" && fail "B9: an earlier release's box that says false is asked on every run"
+# Back from an earlier release, which writes the block without the line: said once, so it is not lost in silence.
+d="$(newbox)"
+make_policy "$d" 1 >/dev/null
+sed -i.bak '/^  require_preview: true$/d' "$d/policy.yaml"
+grep -q 'no longer does' <<<"$(make_policy "$d" 1)" || fail "B9: a rollback that took the line out goes by without a word"
+
 # A rule of the operator's on agent://* lets an id with no scheme by: it is named in one line and stays as it is.
 d="$(newbox)"
 out="$(make_policy "$d" 1)"

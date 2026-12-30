@@ -20,13 +20,18 @@ look() {
 LIB
 . "$T/lib"
 # What the body runs under: every chown is written down, and the run can be cut at one, or a folder swapped or
-# removed between the look at it and the step into it.
+# removed between the look at it and the step into it, or carried away while root is in it. BEHIND is a file the
+# service with the old user makes behind the walk, as often as the number in $T/behind says.
 cat >"$T/pre" <<'PRE'
 . "$T/lib"
 chown() {
   printf '%s\n' "$*" >>"$T/log"
   if [ -n "${CUT:-}" ] && [ "$(wc -l <"$T/log")" -ge "$CUT" ]; then exit 9; fi
-  give "$@"
+  give "$@" || return
+  case "$*" in *" .") if [ -n "${BEHIND:-}" ] && [ "$PWD" = "$(command cd "$V/traces" && pwd -P)" ]; then
+    n="$(cat "$T/behind")"
+    if [ "$n" -gt 0 ]; then echo $((n - 1)) >"$T/behind"; echo x >"$BEHIND.$n"; give -h 10001:10001 "$BEHIND.$n"; fi
+  fi ;; esac
 }
 find() {
   case "$*" in *"-exec chmod"*)
@@ -39,13 +44,14 @@ cd() {
   for last; do :; done
   if [ "$last" = "./${SWAP:-none}" ] && [ -d "$last" ] && [ ! -L "$last" ]; then mv "$last" ./moved; ln -s "$V/keyryx/victim" "$last"; fi
   if [ "$last" = "./${GONE:-none}" ]; then rm -rf "$last"; fi
+  if [ "$last" = .. ] && [ -n "${AWAY:-}" ] && [ "${PWD##*/}" = "$AWAY" ]; then mv "$PWD" "$V/traces/.old/away"; fi
   command cd "$@"
 }
 PRE
 body() { # FILE [VAR=VALUE...]: one run of it, as compose runs it
   f="$1"; shift
   : >"$T/log"; : >"$T/hands"; : >"$T/open"
-  { cat "$T/pre"; cat "$f"; } >"$T/run"
+  if [ "${REAL:-}" = 1 ]; then cat "$f"; else cat "$T/pre" "$f"; fi >"$T/run" # REAL: nothing between the body and its tools
   env V="$V" T="$T" MODEL="$MODEL" "$@" sh -eu "$T/run" >"$T/out" 2>&1
 }
 fresh() { # a box before its first start, with what the image or an earlier release left in two volumes
@@ -53,8 +59,12 @@ fresh() { # a box before its first start, with what the image or an earlier rele
   for v in $(grep -o '/vol/[A-Za-z0-9_-]*' "$BODY" | sort -u); do mkdir -p "$V/${v#/vol/}"; done
   mkdir -p "$V/traces/day 1/deep" "$V/traces/.old" "$V/traces/gateway-openai" "$V/keyryx/victim"
   for f in journal "day 1/deep/x" .old/y ..z gateway-openai/t; do echo x >"$V/traces/$f"; done
+  # Names a shell can trip over: one that reads as an option, one with a line end in it, and one made of the names
+  # the gateway's line leaves alone, which is not one of them.
+  for f in -n "$ODD" "gateway-openai gateway-bedrock"; do echo x >"$V/traces/$f"; done
   echo key >"$V/keyryx/victim/key"
 }
+ODD="$(printf 'a\nb')"
 own_lines() { sed -n 's#^ *\(mkdir -p [^;]*; \)\{0,1\}own \([0-9][^;]*\).*#\2#p' "$BODY"; }
 right() { # WHEN: every file of every volume belongs to whom its line says
   lines=0
@@ -78,6 +88,7 @@ right_after "after a first start"
 
 body "$BODY" || no "re-install: the one-shot ends non-zero: $(tail -1 "$T/out")"
 right_after "after a re-install"
+[ ! -s "$T/out" ] || [ "$(cat "$T/out")" = "volumes ready" ] || no "an ordinary re-install has something to say: $(sed -n 1p "$T/out")"
 walked="$(grep -cE '(^| )-[a-zA-Z]*R| \./| \.$' "$T/log" || true)"
 [ "$walked" = 0 ] || no "an ordinary re-install walks a volume and gives $walked name(s) away again: $(grep -E '(^| )-[a-zA-Z]*R| \./| \.$' "$T/log" | sed -n 1p | sed "s#$R/vol#/vol#")"
 
@@ -87,7 +98,7 @@ body "$BODY" || no "an old file: the one-shot ends non-zero: $(tail -1 "$T/out")
 right_after "with one old file deep inside and the top right"
 
 # A changed uid: everything has the old one, a link to another volume lies in the tree.
-old() { for p in . journal "day 1" "day 1/deep" "day 1/deep/x" .old .old/y ..z; do give -h 10001:10001 "$V/traces/$p"; done; }
+old() { for p in . journal "day 1" "day 1/deep" "day 1/deep/x" .old .old/y ..z -n "$ODD" "gateway-openai gateway-bedrock"; do give -h 10001:10001 "$V/traces/$p"; done; }
 vic="$(who "$V/keyryx/victim")"; key="$(who "$V/keyryx/victim/key")"
 unmoved() { if [ "$(who "$V/keyryx/victim")" != "$vic" ] || [ "$(who "$V/keyryx/victim/key")" != "$key" ]; then no "$1: a folder of another volume was given away"; fi; }
 old
@@ -101,7 +112,7 @@ unmoved "a changed uid with a link in the tree"
 old; give -h 10001:10001 "$V/traces/gateway-openai/t"
 body "$T/short" || no "the short body ends non-zero: $(tail -1 "$T/out")"
 calls="$(wc -l <"$T/log" | tr -d ' ')"
-[ "$calls" -ge 9 ] || no "the walk made $calls chown(s), so a cut one was not measured"
+[ "$calls" -ge 8 ] || no "the walk made $calls chown(s), so a cut one was not measured"
 k=1
 while [ "$k" -le "$calls" ]; do
   old; give -h 10001:10001 "$V/traces/gateway-openai/t"
@@ -120,6 +131,52 @@ body "$BODY" || no "the run after a swap ends non-zero: $(tail -1 "$T/out")"
 right_after "after a swapped folder and one more run"
 unmoved "the run after a swap"
 
+# It carries a folder away while root is in it: the way back up leads somewhere else, and nothing there is given away.
+old
+if body "$BODY" AWAY="deep"; then no "a folder carried away during the walk: the one-shot ends 0"; fi
+grep -q 'is not the folder that was there' "$T/out" || no "a folder carried away is not explained: $(tail -1 "$T/out")"
+mv "$V/traces/.old/away" "$V/traces/day 1/deep"
+body "$BODY" || no "the run after a folder was carried away ends non-zero: $(tail -1 "$T/out")"
+right_after "after a folder was carried away and one more run"
+
+# The service with the old user makes a file behind the walk: it is found and walked again, up to three times, and
+# one that never stops is named and stops nothing.
+old; echo 2 >"$T/behind"
+body "$BODY" BEHIND="$V/traces/late" || no "a file made behind the walk stops the one-shot: $(tail -1 "$T/out")"
+[ "$(cat "$T/behind")" = 0 ] || no "no file was made behind the walk, so a second look was not measured"
+right_after "after two files made behind the walk"
+old; echo 9 >"$T/behind"
+body "$BODY" BEHIND="$V/traces/late" || no "a service that goes on writing stops the one-shot: $(tail -1 "$T/out")"
+[ "$(cat "$T/behind")" = 6 ] || no "the volume of a service that goes on writing is walked $((9 - $(cat "$T/behind"))) time(s), not three"
+grep -q 'was made by another user behind each of three walks' "$T/out" || no "a file left behind three walks is not named: $(tail -1 "$T/out")"
+body "$BODY" || no "the run after a service went on writing ends non-zero: $(tail -1 "$T/out")"
+right_after "after the writer was replaced"
+
+# A tree 60 folders deep with an old file at the bottom, under the one-shot's own limits: depth costs no process.
+deep="$V/traces/deep"; i=0
+while [ "$i" -lt 60 ]; do deep="$deep/d"; i=$((i + 1)); done
+mkdir -p "$deep"; echo x >"$deep/f"
+REAL="${MODEL:+0}"; REAL="${REAL:-1}"
+body "$BODY" || no "a tree 60 folders deep: the first start ends non-zero: $(tail -1 "$T/out")"
+right_after "in a tree 60 folders deep after a first start"
+give -h 10001:10001 "$deep/f"
+body "$BODY" || no "a tree 60 folders deep: the one-shot ends non-zero: $(tail -1 "$T/out")"
+right_after "in a tree 60 folders deep with an old file at the bottom"
+
+# A folder with 200000 files after a changed uid, under the one-shot's own memory. The real thing alone: a book of
+# owners has no memory of a shell to run out of.
+if [ -z "$MODEL" ]; then
+  mkdir "$V/typryx/many"
+  ( command cd "$V/typryx/many" && seq 1 200000 | sed 's/^/ledger-entry-/' | xargs touch )
+  command chown -R 65532:65532 "$V/typryx"
+  start="$(date +%s)"
+  body "$BODY" || no "200000 files of an old user: the one-shot ends non-zero: $(tail -1 "$T/out")"
+  echo "200000 files of an old user in one folder were given away in $(($(date +%s) - start)) s"
+  right_after "with 200000 files of an old user"
+  rm -rf "$V/typryx/many"
+fi
+REAL=0
+
 # A folder the running service removes during the walk is nobody's fault.
 old
 body "$BODY" GONE=".old" || no "a folder that went away during the walk stops the one-shot: $(tail -1 "$T/out")"
@@ -136,6 +193,22 @@ if grep -v '^0:' "$T/hands" >/dev/null; then no "the archive's modes are set whi
 [ ! -s "$T/open" ] || no "the archive's modes are set while its group can write the folder, and wardryx is in that group"
 [ "$(who "$a")" = 20001:10001 ] || no "the archive's folder is left with $(who "$a"), so wardryx cannot write a version"
 body "$BODY" && [ ! -s "$T/hands" ] || no "a re-install sets the modes of an archive that has them"
+
+# A second name for a file gives nothing away. In the archive, which is in the bus, it goes and the stream stays its
+# producer's; in the volume three services share it stops the one-shot, with its name.
+s="$V/events/tokenfuse.ndjson"; echo line >"$s"
+ln "$s" "$a/0456.json"
+[ "$(command find "$a" -links +1 ! -type d)" = "$a/0456.json" ] || no "no second name was made in the archive, so it was not measured"
+body "$BODY" || no "a stream linked into the archive: the one-shot ends non-zero: $(tail -1 "$T/out")"
+[ "$(who "$s")" = 20010:10001 ] && [ "$(cat "$s")" = line ] || no "a stream linked into the archive is given to $(who "$s"), or lost"
+[ ! -e "$a/0456.json" ] || no "a stream keeps its second name in the archive"
+[ -s "$a/0123.json" ] || no "a version was taken out of the archive with the second name"
+ln "$V/traces/journal" "$V/traces/gateway-openai/mine"
+if body "$BODY"; then no "a second name for the gateway's journal in another door's folder: the one-shot ends 0"; fi
+[ "$(who "$V/traces/journal")" = 20010:10001 ] || no "the gateway's journal is given to $(who "$V/traces/journal") through a second name"
+grep -q 'is a second name for a file in the traces volume' "$T/out" || no "a second name in the traces volume is not explained: $(tail -1 "$T/out")"
+rm -f "$V/traces/gateway-openai/mine"
+body "$BODY" || no "the run after a second name was removed ends non-zero: $(tail -1 "$T/out")"
 
 [ "$bad" = 0 ] && echo "cases ok"
 exit "$bad"

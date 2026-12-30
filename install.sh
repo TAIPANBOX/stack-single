@@ -2582,6 +2582,7 @@ TOOL_HOLD_SAID=""
 NET="${NET:-agent-stack_core}"
 TOOL_HOLD_POLICY_CHANGED=0
 TOOL_HOLD_PREVIEW_READ=""
+TOOL_HOLD_PREVIEW_DROPPED=0
 tool_hold_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
@@ -2668,6 +2669,9 @@ tool_hold_floor_asks() { # a file that cannot be read asks too
   grep -q '^[yu]' <<<"$said"
 }
 tool_hold_previews_on() { [ -n "$(tool_hold_env_get WARDRYX_PREVIEW_RECIPIENT)" ]; }
+tool_hold_strands() { # with previews off, the block this run keeps leaves held calls that nobody can grant
+  [ "$TOOL_HOLD_ON" = 1 ] && grep -q '^# tool-hold: begin' "$STACK_DIR/policy.yaml" 2>/dev/null && tool_hold_floor_asks
+}
 tool_hold_preview_wanted() {
   if grep -q '^# tool-hold: begin' "$STACK_DIR/policy.yaml" 2>/dev/null; then tool_hold_floor_asks; return; fi
   [ "$(tool_hold_env_get TOOL_HOLD_PREVIEW)" = 1 ] && tool_hold_previews_on
@@ -2676,13 +2680,20 @@ tool_hold_preview_new() { # policy.yaml is about to be made for the first time
   if tool_hold_previews_on; then typed_set_env TOOL_HOLD_PREVIEW 1; fi
 }
 tool_hold_preview_keep() { # .env follows the block, so the hold turned off and on again asks for what it asked for
+  local was
+  was="$(tool_hold_env_get TOOL_HOLD_PREVIEW)"
+  TOOL_HOLD_PREVIEW_DROPPED=0
   grep -q '^# tool-hold: begin' "$STACK_DIR/policy.yaml" 2>/dev/null || return 0
   TOOL_HOLD_PREVIEW_READ="$(tool_hold_floor_reads)" || TOOL_HOLD_PREVIEW_READ="unclear (policy.yaml could not be read)"
   if grep -q '^[yu]' <<<"$TOOL_HOLD_PREVIEW_READ"; then typed_set_env TOOL_HOLD_PREVIEW 1
-  elif [ -n "$(tool_hold_env_get TOOL_HOLD_PREVIEW)" ]; then typed_set_env TOOL_HOLD_PREVIEW 0; fi
+  elif [ -n "$was" ] || grep -q '^no' <<<"$TOOL_HOLD_PREVIEW_READ"; then
+    # 0 is an answer: a person who wrote false, or took the line out, is not asked on every run.
+    [ "$was" != 1 ] || TOOL_HOLD_PREVIEW_DROPPED=1
+    typed_set_env TOOL_HOLD_PREVIEW 0
+  fi
 }
 tool_hold_preview_say() { # one line, when the floor and this box's previews do not go together
-  local kept="" unclear
+  local kept="" unclear before="tool hold: "
   [ "$TOOL_HOLD_ON" = 1 ] || return 0
   [ "$TOOL_HOLD_POLICY_CHANGED" != 0 ] || kept="The file is yours and was not changed: "
   unclear="$(sed -n 's/^unclear //p' <<<"$TOOL_HOLD_PREVIEW_READ")"
@@ -2690,7 +2701,9 @@ tool_hold_preview_say() { # one line, when the floor and this box's previews do 
   if tool_hold_floor_asks; then
     tool_hold_previews_on || note "tool hold: policy.yaml asks for the argument preview and previews are off here, so no held call with arguments can be granted. ${kept}to go on without it, take out '  require_preview: true' under '- name: tool-hold', then docker compose restart wardryx."
   elif tool_hold_previews_on; then
-    note "tool hold: a held call can be granted without its arguments opened. ${kept}to require it, add '  require_preview: true' after '  target: \"*\"' under '- name: tool-hold' in $STACK_DIR/policy.yaml, then docker compose restart wardryx."
+    [ "$TOOL_HOLD_PREVIEW_DROPPED" = 0 ] || before="tool hold: the block asked for the argument preview before and no longer does. Now "
+    [ "$TOOL_HOLD_PREVIEW_DROPPED" = 1 ] || [ -z "$(tool_hold_env_get TOOL_HOLD_PREVIEW)" ] || return 0
+    note "${before}a held call can be granted without its arguments opened. ${kept}to require it, add '  require_preview: true' after '  target: \"*\"' under '- name: tool-hold' in $STACK_DIR/policy.yaml, then docker compose restart wardryx."
   else
     note "tool hold: argument previews are off here, so the floor does not ask for one (require_preview is left out)."
   fi
@@ -8922,6 +8935,13 @@ console_revoke_key_prepare() {
 # console's group may pass through, kept across re-runs and never printed. The recipient is public and is
 # kept beside it in preview-public/, so a re-run sets the same one. A pair is never rewritten: a preview
 # sealed to the old key could not be opened.
+preview_key_off() { # CONSOLE_IMAGE names a console that cannot make a preview key or open a preview
+  if tool_hold_strands; then
+    die "CONSOLE_IMAGE names a console that cannot show a held call's arguments, and policy.yaml lets nobody grant a held call unless they were opened (require_preview), so a held call with arguments could only be refused. Nothing was started. Remove CONSOLE_IMAGE to use the pinned console, or take out '  require_preview: true' under '- name: tool-hold' in $STACK_DIR/policy.yaml, and run install.sh again."
+  fi
+  typed_forget_env WARDRYX_PREVIEW_RECIPIENT
+  note "argument preview: off. CONSOLE_IMAGE names a console that cannot make a preview key, so a held call is decided without its arguments shown, and recorded as unseen (CLAUDE.md invariant 78)."
+}
 preview_key_apply() { # before `up`
   local dir="$STACK_DIR/preview" key="$STACK_DIR/preview/preview.key" pub="$STACK_DIR/preview-public/recipient"
   local img tmp recipient=""
@@ -8937,6 +8957,14 @@ preview_key_apply() { # before `up`
     recipient="$(head -1 "$pub")"
     [[ "$recipient" =~ ^hpke:(647a|0020):[A-Za-z0-9_-]+$ ]] \
       || die "$pub does not hold a preview recipient (hpke:<KEM>:<base64url>). Nothing was started. Remove both $pub and $key to make a new pair."
+    # A console the operator named since the pair was made may be too old to open what is sealed to it.
+    if [ -n "$(typed_env_get CONSOLE_IMAGE)" ] || [ -n "${CONSOLE_IMAGE:-}" ]; then
+      img="$(console_image)" || img=""
+      if [ -z "$img" ] || ! docker run --rm --network none --entrypoint /usr/local/bin/genaryx-web "$img" preview-key --help >/dev/null 2>&1; then
+        preview_key_off
+        return 0
+      fi
+    fi
     note "preview key kept at $key (never printed)"
   elif [ -e "$key" ] || [ -e "$pub" ]; then
     die "the preview key and its recipient are not both in $STACK_DIR (one of $key, $pub is missing). A recipient the console's key does not match seals previews nobody can open, so nothing was started. Remove the one that is there and run install.sh again."
@@ -8977,8 +9005,7 @@ preview_key_apply() { # before `up`
         # It happens only on a box that chose an older console itself; the pinned image always makes the key.
         [ -n "$(typed_env_get CONSOLE_IMAGE)" ] || [ -n "${CONSOLE_IMAGE:-}" ] \
           || die "the pinned console image did not make a preview key, so no held call's arguments could be shown. Nothing was started. Check: docker run --rm --entrypoint /usr/local/bin/genaryx-web <console image> preview-key --help"
-        typed_forget_env WARDRYX_PREVIEW_RECIPIENT
-        note "argument preview: off. CONSOLE_IMAGE names a console that cannot make a preview key, so a held call is decided without its arguments shown, and recorded as unseen (CLAUDE.md invariant 78)."
+        preview_key_off
         return 0
         ;;
     esac

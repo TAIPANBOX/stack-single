@@ -57,6 +57,7 @@ Feature: an upgraded box's files are given back to the uid that writes them
     Then it reads who owns what and gives nothing away
     # -> gates-have-teeth.sh "volumes-are-reowned: an ordinary re-install walks every volume"
     # -> gates-have-teeth.sh "volumes-are-reowned: the gateway is given the other doors' folders"
+    # -> gates-have-teeth.sh "volumes-are-reowned: a name made of two of the names left alone is left alone too"
 
   Scenario: one old file under a right top is still found
     Given a box from a release that gave its service the top of the volume alone
@@ -83,6 +84,32 @@ Feature: an upgraded box's files are given back to the uid that writes them
     When a folder goes away while the walk is on its way to it
     Then the walk goes on
     # -> gates-have-teeth.sh "volumes-are-reowned: a folder that went away stops the one-shot"
+
+  Scenario: a deep tree and a full folder fit in the limits the one-shot has
+    Given a volume with a tree 60 folders deep, and one with 200000 files, whose uid changed
+    When init-volumes runs under its own pids_limit and mem_limit
+    Then every file belongs to its service and the one-shot ends 0
+    # -> gates-have-teeth.sh "volumes-are-reowned: a deep tree runs the one-shot out of processes"
+
+  Scenario: a folder carried away while root is in it leads nowhere
+    When the service moves a folder that root is walking to another place in its volume
+    Then the one-shot stops, because the way back up is not the folder it came from
+    # -> gates-have-teeth.sh "volumes-are-reowned: the way back up is not asked where it leads"
+
+  Scenario: a file the old service makes behind the walk is found
+    Given the service still runs with its old uid
+    When it makes a file in a folder the walk has left
+    Then the volume is looked at again and walked again, up to three times
+    # -> gates-have-teeth.sh "volumes-are-reowned: a file made behind the walk keeps its old owner"
+    # -> gates-have-teeth.sh "volumes-are-reowned: the walk gives up a volume without saying so when a chown is refused"
+
+  Scenario: a second name for a file gives it to nobody
+    Given two services share a volume and one links a file of the other under a name of its own
+    When init-volumes runs
+    Then in the policy archive that name goes and the stream stays its producer's
+    And in the traces volume the one-shot stops and says which name it is
+    # -> gates-have-teeth.sh "volumes-are-reowned: a second name in the archive gives a stream away"
+    # -> gates-have-teeth.sh "volumes-are-reowned: a second name in the traces volume gives the gateway's journal away"
 
   Scenario: an old version in the policy archive is made readable with nobody else's hand in the folder
     Given a version an earlier wardryx wrote 0600
