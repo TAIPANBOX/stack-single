@@ -5236,13 +5236,25 @@ rekey_revoke() { # ID: a revocation in the stream the witness watches, for each 
   secrets_must_mark revoked "$1"
 }
 rekey_quiet() { # ID: nothing signs, and nothing writes the volumes that are moved
-  local svc
-  for svc in $REKEY_PLANES; do
-    keys_find "$svc"
-    [ -n "$KEYS_CID" ] || continue
-    docker stop "$KEYS_CID" >/dev/null 2>&1 || secrets_stop "$svc could not be stopped. Look at: docker ps"
-    keys_find "$svc"
-    [ -z "$KEYS_CID" ] || secrets_stop "$svc still runs."
+  local svc left why again=1 passes=4
+  # Docker can list a container for a moment after its stop, and an early plane can be up again while a later one
+  # is stopped. So each is given 30 seconds, and it ends on a pass that found none of them running.
+  while [ "$again" = 1 ]; do
+    again=0
+    passes=$((passes - 1))
+    for svc in $REKEY_PLANES; do
+      left=15
+      [ "$passes" -gt 0 ] || left=0
+      why="still runs."
+      while keys_find "$svc"; [ -n "$KEYS_CID" ]; do
+        [ "$left" -gt 0 ] || secrets_stop "$svc $why"
+        [ "$left" = 15 ] || sleep 2
+        left=$((left - 1))
+        again=1
+        why="still runs."
+        docker stop "$KEYS_CID" >/dev/null 2>&1 || why="could not be stopped. Look at: docker ps"
+      done
+    done
   done
 }
 rekey_move() { # ID

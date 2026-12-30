@@ -105,3 +105,11 @@ Feature: A secret somebody else had is changed from the box, at every end
     Then the change is refused, or the gate is red
     # -> gates-have-teeth.sh "secrets-verb: two names hold one value"
     # -> gates-have-teeth.sh "secrets-verb: the model does not know who holds a value"
+
+  Scenario: a plane that is slow to stop does not end a rekey
+    Given Docker lists a plane for a moment after its stop, or an early plane is up again when a later one stops
+    When the rekey stops what signs
+    Then it stops and looks again for 30 seconds, and moves the keys only when none of them runs
+    # -> gates-have-teeth.sh "secrets-verb: a plane Docker still lists for a moment ends the rekey"
+    # -> gates-have-teeth.sh "secrets-verb: a plane that never stops is passed over"
+    # -> gates-have-teeth.sh "secrets-verb: a plane that is up again is not looked for"

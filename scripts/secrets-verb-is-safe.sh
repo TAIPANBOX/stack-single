@@ -271,15 +271,25 @@ if a[0] == "ps":
     if any(x[1].endswith(".oneoff") and x[2] == "True" for x in lab):
         end("".join(f"{n} {n}\n" for n in S["oneoffs"]))
     svc = next((x[2] for x in lab if x[1].endswith(".service")), None)
-    got = [(s, c) for s, c in S["box"].items() if (svc in (None, s)) and (c["up"] or "-aq" in a or "-a" in a)]
+    late = [s for s, n in S["listed"].items() if n > 0 and svc in (None, s) and not S["box"][s]["up"]]
+    for s in late:
+        S["listed"][s] -= 1
+    got = [(s, c) for s, c in S["box"].items() if (svc in (None, s)) and (c["up"] or s in late or "-aq" in a or "-a" in a)]
     state = lambda c: (" running" if c["up"] else " exited") if ".State}}" in " ".join(a) else ""
     end("".join((f"{s} {c['id']}{state(c)}\n" if "--format" in a else c["id"] + "\n") for s, c in got))
 if a[0] == "restart":
     start(by_id(a[1]))
     end()
 if a[0] == "stop":
-    S["box"][by_id(a[1])]["up"] = False
-    S["stops"].append(by_id(a[1]))
+    svc = by_id(a[1])
+    # LINGERS: {service: n}: Docker lists it so many times more after its stop. RISES: {service: another}: that one is
+    # up again, once, when this one is stopped.
+    if S["box"][svc]["up"]:
+        S["listed"][svc] = S["lingers"].pop(svc, 0)
+    S["box"][svc]["up"] = False
+    S["stops"].append(svc)
+    if svc in S["rises"]:
+        start(S["rises"].pop(svc))
     end()
 if a[0] == "logs":
     end(S["box"][by_id(a[3])]["log"])
@@ -341,6 +351,8 @@ if a[0] == "run":
         where = {dst: (vol(src[len("agent-stack_"):]) if src.startswith("agent-stack_") else src) for src, dst, _ in mounts}
         cmd = a[a.index("sh"):]
         flaky("volume")
+        if "/v" in where and "/r" in where:
+            S["moved_under"] += [s for s in ("record-seal", "vouchryx", "wardryx", "keyryx-witness", "keyryx") if runs(s)]
         cmd = [re.sub(r"(?<![\w./*])(/[verw])(?=/|\s|$|\")", lambda m: where.get(m.group(1), m.group(1)), x) for x in cmd]
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         open(W + "/volumes.log", "a").write(r.stderr)
@@ -495,7 +507,7 @@ class Box:
         self.vols0 = {v: self.tree(f"{self.dir}/vols/{v}") for v in VOLS}
         json.dump(ENV, open(self.dir + "/env.json", "w")); json.dump(MOUNTS, open(self.dir + "/mounts.json", "w"))
         open(self.dir + "/now", "w").write(str(T)); open(self.dir + "/calls", "w").close(); open(self.dir + "/moves", "w").close()
-        self.put(dict(serial=20, calls=0, db=s["DB"], box={}, flaky={}, silent=[], broken=[], keeps={}, oneoffs={}, approvals=[], policy_bad=False, no_console=False, head_at=T, starts=[], stops=[], shown=[]))
+        self.put(dict(serial=20, calls=0, db=s["DB"], box={}, flaky={}, silent=[], broken=[], keeps={}, oneoffs={}, approvals=[], policy_bad=False, no_console=False, head_at=T, starts=[], stops=[], shown=[], lingers={}, listed={}, rises={}, moved_under=[]))
         st, e = self.get(), self.env()
         for i, svc in enumerate(ENV):
             if svc in off:
@@ -1019,6 +1031,25 @@ def _():
     if rc != 0 or len(b.retired("keyryx")) != 2 or b.tree(f"{b.stack}/{d}") != first:
         fail(f"rekey twice: ended {rc}, or the first set of old keys was changed: {tail(out)}")
     b.settled("rekey twice", pins_too=True)
+
+@part("a plane that is slow to stop")
+def _():
+    # Killed at the end of its ten seconds, a container is listed for a moment more.
+    for n in (1, 2):
+        b = Box(lingers={"keyryx-witness": n})
+        rc, out = b.run(*REKEY, **W_)
+        if rc != 0:
+            fail(f"a plane Docker lists {n} time(s) after its stop: rekey ended {rc}: {tail(out)}")
+        b.settled("a plane that is slow to stop", pins_too=True); b.rekeyed("a plane that is slow to stop")
+    b = Box(rises={"keyryx": "record-seal"})
+    rc, out = b.run(*REKEY, **W_)
+    if rc != 0:
+        fail(f"a plane that is up again: rekey ended {rc}: {tail(out)}")
+    if b.get()["moved_under"]:
+        fail(f"a plane that is up again: the volumes were moved under {b.get()['moved_under']}")
+    b.settled("a plane that is up again", pins_too=True); b.rekeyed("a plane that is up again")
+    b = Box(lingers={"keyryx-witness": 10 ** 6})
+    stops("a plane that never stops", REKEY, r"keyryx-witness still runs\.", lambda b: b.set(listed={}), rekey=True, box=b)
 
 @part("rekey with custody dead, with no witness, over an open change")
 def _():

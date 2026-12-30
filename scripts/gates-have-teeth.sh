@@ -9454,6 +9454,21 @@ run_case "secrets-verb: what stops is not said at the terminal" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "secrets_rotate", "note \"agent calls are refused", "true \"agent calls are refused")')" \
 	"what stops is not said before it starts: agent calls"
+
+run_case "secrets-verb: a plane Docker still lists for a moment ends the rekey" fail \
+	'SECRETS_ONLY="slow to stop" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_quiet", "left=15\n", "left=1\n")')" \
+	"a plane Docker lists 1 time(s) after its stop: rekey ended"
+
+run_case "secrets-verb: a plane that never stops is passed over" fail \
+	'SECRETS_ONLY="slow to stop" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_quiet", "|| secrets_stop \"$svc $why\"", "|| break")')" \
+	"a plane that never stops: ended 0"
+
+run_case "secrets-verb: a plane that is up again is not looked for" fail \
+	'SECRETS_ONLY="slow to stop" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_quiet", "        again=1\n", "")')" \
+	"a plane that is up again: the volumes were moved under"
 # end of invariant 100
 
 
