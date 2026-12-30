@@ -1587,7 +1587,7 @@ jobs:
             v="$(line "$n")"; [ -n "$v" ] || bad "this box has no $n"; echo "::add-mask::${v%%=*}"; echo "$n ${v%%=*}" >>"$RUNNER_TEMP/old.txt"
           done
           # A plane somebody stopped: docker start would bring it back with the old values.
-          sudo docker stop agent-stack-vouchryx-1 >/dev/null
+          sudo docker stop agent-stack-tokenfuse-cloud-1 >/dev/null
           stack secrets rotate --class internal --why ci >"$RUNNER_TEMP/first.txt" 2>&1 &
           for _ in $(seq 240); do sudo grep -q ' swapped id=1$' "$STACK_DIR/.secrets-history" 2>/dev/null && break; sleep 0.5; done
           # The brackets keep pkill from finding its own command line.
@@ -1607,11 +1607,11 @@ jobs:
               grep -qF "$v" <<<"$(sudo docker inspect -f '{{json .Config.Env}}' "$c")" && bad "$(sudo docker inspect -f '{{.Name}}' "$c") still holds the old $n"
             done
           done <"$RUNNER_TEMP/old.txt"
-          [ "$(sudo docker inspect -f '{{.State.Running}}' agent-stack-vouchryx-1)" = false ] || bad "a stopped plane was started"
-          grep -qF "$(line CONSOLE_REVOKE_KEY)" <<<"$(sudo docker inspect -f '{{json .Config.Env}}' agent-stack-vouchryx-1)" || bad "the stopped plane was not made again with the new value"
-          sudo docker start agent-stack-vouchryx-1 >/dev/null
-          for _ in $(seq 60); do [ "$(sudo docker inspect -f '{{.State.Health.Status}}' agent-stack-vouchryx-1)" = healthy ] && break; sleep 2; done
-          [ "$(sudo docker inspect -f '{{.State.Health.Status}}' agent-stack-vouchryx-1)" = healthy ] || bad "the plane that was made again does not start"
+          [ "$(sudo docker inspect -f '{{.State.Running}}' agent-stack-tokenfuse-cloud-1)" = false ] || bad "a stopped plane was started"
+          grep -qF "$(line CLOUD_ADMIN)" <<<"$(sudo docker inspect -f '{{json .Config.Env}}' agent-stack-tokenfuse-cloud-1)" || bad "the stopped plane was not made again with the new value"
+          sudo docker start agent-stack-tokenfuse-cloud-1 >/dev/null
+          for _ in $(seq 60); do [ "$(sudo docker inspect -f '{{.State.Health.Status}}' agent-stack-tokenfuse-cloud-1)" = healthy ] && break; sleep 2; done
+          [ "$(sudo docker inspect -f '{{.State.Health.Status}}' agent-stack-tokenfuse-cloud-1)" = healthy ] || bad "the plane that was made again does not start"
           old() { sed -n "s/^$1 //p" "$RUNNER_TEMP/old.txt"; }
           refused() { [ "$2" = 401 ] || bad "$1: the old value is answered $2, not 401"; [ "$3" = "$4" ] || bad "$1: the new value is answered $3, not $4"; echo "$1: old 401, new $3"; }
           refused WARDRYX_ADMIN "$(inside wardryx 8090 /v1/policies "Authorization: Bearer $(old WARDRYX_ADMIN)")" "$(inside wardryx 8090 /v1/policies "Authorization: Bearer $(line WARDRYX_ADMIN)")" 200

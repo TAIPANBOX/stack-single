@@ -8951,7 +8951,7 @@ run_case "secrets-verb: a plane Docker does not show is a clean one" fail \
 run_case "secrets-verb: a plane that reads a key file is not started again" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "secrets_restart", "  secrets_runs \"$2\" || return 0\n", "  return 0\n")')" \
-	"console started before a file it reads was changed"
+	"record-seal started before a file it reads was changed"
 
 run_case "secrets-verb: the operator's own keys are changed on the box alone" fail \
 	'SECRETS_ONLY="rotate one name" ./scripts/secrets-verb-is-safe.sh' \
