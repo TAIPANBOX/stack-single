@@ -7607,7 +7607,7 @@ run_case "routines-run-by-default: the findings stay in the log" fail \
 
 run_case "routines-run-by-default: the findings carry a fixed trust domain" fail \
 	"$RBD" \
-	"$(py 'edit("compose.yaml", "${IDRYX_TRUST_DOMAIN:-${RECORD_TRUST_DOMAIN:-local}}", "${IDRYX_TRUST_DOMAIN:-local}")')" \
+	"$(py 'edit("compose.yaml", "${IDRYX_TRUST_DOMAIN:-${RECORD_TRUST_DOMAIN:-local}}\n    # The entrypoint", "${IDRYX_TRUST_DOMAIN:-local}\n    # The entrypoint")')" \
 	"trust domain is 'local', want 'acme.example'"
 
 run_case "routines-run-by-default: a capital letter in the trust domain reaches idryx" fail \
