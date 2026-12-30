@@ -2851,7 +2851,7 @@ run_case "bus-has-a-writer: the OpenAI door's file is not pre-created" fail \
 
 run_case "bus-names: the idryx pin goes back before the OpenAI door's row" fail \
 	'./scripts/bus-names-match-their-source.sh' \
-	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.5.0", "ghcr.io/taipanbox/idryx:v1.1.0")')" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.6.0", "ghcr.io/taipanbox/idryx:v1.1.0")')" \
 	"older than v1.2.0"
 
 run_case "bus-names: the heraldyx pin goes back before the OpenAI door's row" fail \
@@ -7592,7 +7592,7 @@ run_case "routines-run-by-default: the sweep is not started again after a reboot
 
 run_case "routines-run-by-default: the idryx pin goes back before --every" fail \
 	"$RBD" \
-	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.5.0", "ghcr.io/taipanbox/idryx:v1.4.3")')" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.6.0", "ghcr.io/taipanbox/idryx:v1.4.3")')" \
 	"idryx 1.5.0 is the first that takes --every"
 
 run_case "routines-run-by-default: the sweep does not read the OpenAI door" fail \
