@@ -4752,6 +4752,10 @@ secrets_door() { # NAME VALUE
     VOUCHRYX_REVOKE_KEYS|CONSOLE_REVOKE_KEY) code="$(console_revoke_status "$2")"; [ "$code" != 400 ] || code=200 ;;
     TOKENFUSE_MCP_KEYS)
       code="$(status_of "$(http_request POST http://tokenfuse-mcp-broker:4200/mcp "$json"$'X-Fuse-Mcp-Upstream: typryx\r\nx-fuse-agent-id: agent://local.invalid/install-check\r\n'"x-fuse-key: $2"$'\r\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')")" ;;
+    RECORD_SEAL_KEY)
+      # A request with nothing to sign: 401 to a caller custody does not know, 400 to the seal.
+      code="$(status_of "$(http_request POST http://keyryx:4340/v1/keys/trailryx-root/sign "$json""Authorization: Bearer $2"$'\r\n' '{}')")"
+      [ "$code" != 400 ] || code=200 ;;
     *)
       # A client key of the gateway.
       [ "$(secrets_row "$1" 2)" = minted ] || { echo unknown; return 0; }
@@ -4759,10 +4763,6 @@ secrets_door() { # NAME VALUE
       code="$(status_of "$(http_request POST http://tokenfuse-gateway:4100/v1/messages "$json"$'x-fuse-run-id: install-check\r\nx-fuse-budget-usd: 0.000001\r\n'"x-fuse-key: $2"$'\r\n' \
         '{"model":"claude-haiku-4-5","max_tokens":1,"messages":[{"role":"user","content":"rotation check"}]}')")"
       case "$code" in 400|402|403) code=200 ;; esac ;;
-    RECORD_SEAL_KEY)
-      # A request with nothing to sign: 401 to a caller custody does not know, 400 to the seal.
-      code="$(status_of "$(http_request POST http://keyryx:4340/v1/keys/trailryx-root/sign "$json""Authorization: Bearer $2"$'\r\n' '{}')")"
-      [ "$code" != 400 ] || code=200 ;;
   esac
   case "$code" in 200) echo taken ;; 401|403) echo refused ;; *) echo unknown ;; esac
 }
