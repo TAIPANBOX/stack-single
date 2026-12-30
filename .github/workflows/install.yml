@@ -856,6 +856,13 @@ jobs:
           grep -q '"code":-32002' <<<"$c" || { echo "::error::a raw secret in tool arguments was not refused -32002: $c"; exit 1; }
           grep -q '"code":-32004' <<<"$d" || { echo "::error::a tool the starter policy denies was not refused -32004: $d"; exit 1; }
 
+      # Invariant 105. The whole path of one held call on this box's own broker, wardryx, policy and approver key, the
+      # risk signal off. The grant asks for the arguments to be opened, because this box is new (invariant 102).
+      - name: "a held call: approved by a person who saw it, passed once, and nothing else opened by it"
+        if: matrix.profile == 'typed-risk'
+        run: |
+          sudo python3 "$GITHUB_WORKSPACE/.github/held-call.py" /opt/agent-stack
+
       # CLAUDE.md invariant 74: the fire drills for the MCP broker, three ways, against this box's broker, wardryx and
       # policy (the tool-hold floor and grant-drills), with the drills' key at the broker.
       #   1. As the box ships them: `docker compose run --rm mockryx-drill`, mockryx's two scan drills and this box's

@@ -7513,7 +7513,7 @@ run_case "routines-run-by-default: the findings stay in the log" fail \
 run_case "routines-run-by-default: the findings carry a fixed trust domain" fail \
 	"$RBD" \
 	"$(py 'edit("compose.yaml", "${IDRYX_TRUST_DOMAIN:-${RECORD_TRUST_DOMAIN:-local}}", "${IDRYX_TRUST_DOMAIN:-local}")')" \
-	"want '"'"'acme.example'"'"'"
+	"trust domain is 'local', want 'acme.example'"
 
 run_case "routines-run-by-default: a capital letter in the trust domain reaches idryx" fail \
 	"$RBD" \
@@ -7548,6 +7548,69 @@ run_case "routines-run-by-default: the block is gone (measured nothing)" fail \
 run_case "routines-run-by-default: a comment is reworded (must pass)" pass \
 	"$RBD" \
 	"$(py 'edit("install.sh", "# Two routines of the box that need", "# Two of the routines here that need")')"
+
+# invariant 105: a held call, approved by a person who saw it, passes once.
+HCO='./scripts/a-held-call-passes-once.sh'
+
+run_case "a-held-call-passes-once: the walk stops looking at the second repeat" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "if held(\"2+2\", \"one approval opened the call twice\") == first:", "if False:")')" \
+	"B. opens-twice: the walk ends OK"
+
+run_case "a-held-call-passes-once: the walk never repeats the approved call" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "if call(\"2+2\")[0] != \"passed\":", "if False:")')" \
+	"B. repeat-held: the walk"
+
+run_case "a-held-call-passes-once: the walk does not try other arguments" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "if held(\"3+1\", \"the grant opened a call with other arguments\") == first:", "if False:")')" \
+	"B. opens-others: the walk"
+
+run_case "a-held-call-passes-once: the walk does not try a bare key" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "refused(decide(first), \"approver_statement_required\", \"an admin key alone decided a held call\")", "pass")')" \
+	"B. key-approves: the walk ends OK"
+
+run_case "a-held-call-passes-once: the walk does not try an unread call" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "refused(decide(first, statement(first, seen[\"tool_call_digest\"], \"none\")), \"approver_statement_mismatch\",\n        \"a person who was not shown the arguments approved the call\")", "pass")')" \
+	"B. unread-approved: the walk ends OK"
+
+run_case "a-held-call-passes-once: the walk does not try a call too long to show" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "refused(decide(long_call, statement(long_call, unseen[\"tool_call_digest\"], \"none\")), \"preview_required\",\n        \"a call whose arguments are too long to be shown was approved\")", "pass")')" \
+	"B. long-approved: the walk ends OK"
+
+run_case "a-held-call-passes-once: the walk signs a statement wardryx would refuse" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "\"typ\": \"approver-statement+jwt\"", "\"typ\": \"JWT\"")')" \
+	"A. the walk does not end OK"
+
+run_case "a-held-call-passes-once: the walk prints the statement" fail \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "status, answer = decide(first, statement(first, seen[\"tool_call_digest\"], seen[\"pvd\"]))\n", "status, answer = decide(first, statement(first, seen[\"tool_call_digest\"], seen[\"pvd\"]))\nprint(answer)\n")')" \
+	"prints a key, a token or a statement"
+
+run_case "a-held-call-passes-once: the workflow stops walking the path" fail \
+	"$HCO" \
+	"$(py 'edit(".github/workflows/install.yml", "          sudo python3 \"$GITHUB_WORKSPACE/.github/held-call.py\" /opt/agent-stack\n", "          true\n")')" \
+	"does not walk the path"
+
+run_case "a-held-call-passes-once: the document forgets that the pass is one" fail \
+	"$HCO" \
+	"$(py 'edit("docs/holds-and-record.md", "passes once", "passes")')" \
+	"does not say: passes once"
+
+run_case "a-held-call-passes-once: the walk is gone (measured nothing)" fail \
+	"$HCO" \
+	"$(py 'import os
+os.remove(".github/held-call.py")')" \
+	"measured NOTHING"
+
+run_case "a-held-call-passes-once: a comment in the walk is reworded (must pass)" pass \
+	"$HCO" \
+	"$(py 'edit(".github/held-call.py", "# DER: SEQUENCE { INTEGER r, INTEGER s }, both short for P-256;", "# DER: SEQUENCE { INTEGER r, INTEGER s }, each short for P-256;")')"
 
 # invariant 81 (stack-single#62): no fresh .env over a stack whose volumes are already on the box.
 EGV='./scripts/env-is-not-regenerated-over-a-stack.sh'

@@ -63,6 +63,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/typed-data-mode.sh
 ./scripts/typed-risk-signal.sh
 ./scripts/tool-hold-is-seeded.sh
+./scripts/a-held-call-passes-once.sh
 ./scripts/policy-is-read-before-the-swap.sh
 ./scripts/finops-is-opt-in.sh
 ./scripts/closure-off-by-default.sh
@@ -261,6 +262,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 79 The installer's ask through the MCP broker reads a call held for a person as held: it asks the same call again, at most four times in all, five seconds apart, and reads every other answer on the first try.
 - 89 Typed answers from Jev come with the hold: a tool call Jev did not answer waits for a person.
 - 102 On a new box the tool hold's floor asks for the argument preview, so a held call with arguments is granted only by a person who opened them; a policy file that is already there is never changed for it, and is told what to add.
+- 105 A held tool call is approved by a person who saw its arguments and then passes once, and CI walks that path on the box it installs.
 - 95 The wardryx a run starts reads `policy.yaml` before any container is replaced, and a file it refuses stops the run with wardryx's own words.
 
 ### Keyryx, the record and the seal

@@ -85,6 +85,8 @@ jobs:
         run: ./scripts/routines-run-by-default.sh
       - name: a tool call nothing grants is held for a person, and an upgrade stops with the list (invariant 70)
         run: ./scripts/tool-hold-is-seeded.sh
+      - name: the walk of a held call stops at every step that could be wrong (invariant 105)
+        run: ./scripts/a-held-call-passes-once.sh
       - name: the wardryx a run starts reads policy.yaml before any container is replaced (invariant 95)
         run: ./scripts/policy-is-read-before-the-swap.sh
       - name: the FinOps console is an optional add-on that leaves the core unchanged
