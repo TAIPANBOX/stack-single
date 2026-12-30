@@ -2550,7 +2550,7 @@ run_case "typed-risk-signal: wardryx is pinned before when_absent" fail \
 
 run_case "typed-risk-signal: tokenfuse is pinned before it sent the tool call" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.41.0@sha256:d8105d4174b54d878672370a799dc10fb06b040c3f10a33c2624e07725f41e61}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
 	"the broker sends no tool_call to the policy plane before it"
 
 run_case "typed-risk-signal: install.sh starts the proxy profile unconditionally" fail \
@@ -7695,6 +7695,13 @@ run_case "broker-memory: the memory limit goes back to 512m" fail \
 	'./scripts/broker-fits-its-memory.sh' \
 	"$(py 'edit("compose.yaml", "(CLAUDE.md invariant 106).\n    mem_limit: 1g\n", "(CLAUDE.md invariant 106).\n    mem_limit: 512m\n")')" \
 	"over the broker's limit of 512 MiB"
+
+# With requests this small a call holds the most while its answer is scanned: 13 of them are 1002 MiB as parsed JSON.
+run_case "broker-memory: the scanners are outside the sum" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"8\"", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"13\"")
+edit("compose.yaml", "TOKENFUSE_MAX_BODY_BYTES: \"1048576\"", "TOKENFUSE_MAX_BODY_BYTES: \"65536\"")')" \
+	"can take 1026 MiB, most of it while a scanner reads, over the broker's limit"
 
 run_case "broker-memory: the largest answer is left to the image" fail \
 	'./scripts/broker-fits-its-memory.sh' \
