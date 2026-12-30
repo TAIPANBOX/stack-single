@@ -2101,7 +2101,7 @@ services:
     # `disk I/O error (6410)`, a warning that goes red nowhere (invariant 24).
     tmpfs:
       - /tmp:size=256m
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
     networks:
       - core
       - agents
@@ -2125,7 +2125,7 @@ services:
       GENARYX_STATE_DIR: /var/lib/stack/genaryx
       # The Keyryx witness's findings, which are not on the bus (invariant 54):
       # a stream the console tails read only beside its events directory. The
-      # console pinned here (genaryx v0.2.0; genaryx-console v1.7.0 and later too) reads it; an older
+      # console pinned here (genaryx v0.3.0; genaryx-console v1.7.0 and later too) reads it; an older
       # console ignores it.
       GENARYX_EVENTS_EXTRA: /var/lib/keyryx-alerts/keyryx.ndjson
       GENARYX_SCAN_TARGET: /srv/ui
@@ -2182,6 +2182,8 @@ services:
       # gateway's recorded calls. Both are the same paths the writers use: the archive is a directory
       # of the events volume the console already mounts, and the traces are the gateway's own data
       # directory, mounted below read only. Unset, the console says the proof is not configured.
+      # The Money panel's "Cost" on a run (genaryx 0.3.0) reads the same directory. The gateway here
+      # has no TOKENFUSE_PRICE_BOOK, so the console is given none.
       WARDRYX_POLICY_ARCHIVE: /var/lib/stack/events/wardryx-policy-archive
       TOKENFUSE_DATA_DIR: /var/lib/stack/traces/gateway
       GENARYX_WG_IFACE: ${WG_IFACE:-wg-op}
@@ -2602,7 +2604,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
     networks:
       - core
     user: "10001:10001"
@@ -2651,7 +2653,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 128
     mem_limit: 1g
-    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}
+    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}
     user: "20020:10001"
     profiles: ["slo-signal"]
     environment:

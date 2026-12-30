@@ -8015,13 +8015,13 @@ CAT='./scripts/console-reads-the-assure-tabs.sh'
 
 run_case "console-assure: the console goes back to genaryx-console" fail \
 	"$CAT" \
-	"$(py 'edit("compose.yaml", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3}\n    networks:\n      - core\n      - agents\n", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx-console:v1.14.0@sha256:583fcbe19330c461c6de7784f383620feaabf3f7474f977917570b6dfd3641ca}\n    networks:\n      - core\n      - agents\n")')" \
+	"$(py 'edit("compose.yaml", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7}\n    networks:\n      - core\n      - agents\n", "    image: ${CONSOLE_IMAGE:-ghcr.io/taipanbox/genaryx-console:v1.14.0@sha256:583fcbe19330c461c6de7784f383620feaabf3f7474f977917570b6dfd3641ca}\n    networks:\n      - core\n      - agents\n")')" \
 	"not genaryx's own release image"
 
 run_case "console-assure: a routine runs another console image" fail \
 	"$CAT" \
 	"$(py 's = open("compose.yaml").read()
-a = "ghcr.io/taipanbox/genaryx:v0.2.0@sha256:81067cf1ea8912482fb8a89d99848c551704962f493b73c3dfeb322f335b07b3"
+a = "ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7"
 i = s.rindex(a)
 open("compose.yaml", "w").write(s[:i] + "ghcr.io/taipanbox/genaryx:v0.1.1@sha256:" + "1" * 64 + s[i + len(a):])')" \
 	"the console's image is one pin"
