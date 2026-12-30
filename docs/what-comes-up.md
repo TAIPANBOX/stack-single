@@ -774,6 +774,8 @@ x-fuse-run-id: <the run this fetch belongs to>
 - `params._meta["scopyx/key"]` holds the handle; the broker replaces it with the key on the last hop and
   scopyx removes it at its door.
 - An answer whose label the gateway did not take is withheld.
+- A page over 1 MiB (`SCOPYX_MAX_BYTES`) arrives cut and marked as cut, and a screenshot over it is refused with its size.
+  The broker works on 8 calls at once: one more gets `-32011`, was not sent, and can be repeated after a second.
 
 **Needs agent tokens.** The broker reports the fetch to the gateway with its own client key, which
 exists only while agent tokens are on, the default. `WITH_EGRESS` or `WITH_BROWSER` with

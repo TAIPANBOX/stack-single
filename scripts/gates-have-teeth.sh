@@ -5524,6 +5524,11 @@ run_case "guest-door-routes: the broker's port forwards every route" fail \
 	"$(py 'edit("guest-door/Caddyfile", "reverse_proxy @agent tokenfuse-mcp-broker:4200 {", "reverse_proxy tokenfuse-mcp-broker:4200 {")')" \
 	":4200 forwards with"
 
+run_case "guest-door-routes: an idle connection outlives the door it goes to" fail \
+	'./scripts/guest-door-routes.sh' \
+	"$(py 'edit("guest-door/Caddyfile", "\t\treverse_proxy @agent tokenfuse-mcp-broker:4200 {\n\t\t\theader_up X-Guest-Door 1\n\t\t\tflush_interval -1\n\t\t\ttransport http {\n\t\t\t\tkeepalive 60s\n\t\t\t}\n", "\t\treverse_proxy @agent tokenfuse-mcp-broker:4200 {\n\t\t\theader_up X-Guest-Door 1\n\t\t\tflush_interval -1\n")')" \
+	":4200 keeps an idle connection"
+
 run_case "guest-door-routes: a loop is forwarded before it is answered" fail \
 	'./scripts/guest-door-routes.sh' \
 	"$(py 'edit("guest-door/Caddyfile", "\t\trespond @loop \"guest-door: a request that came back to the door\" 508\n\t\treverse_proxy @agent vouchryx:4310 {\n\t\t\theader_up X-Guest-Door 1\n\t\t}\n", "\t\treverse_proxy @agent vouchryx:4310 {\n\t\t\theader_up X-Guest-Door 1\n\t\t}\n\t\trespond @loop \"guest-door: a request that came back to the door\" 508\n")')" \
@@ -6870,7 +6875,7 @@ run_case "scopyx-broker: scopyx stops taking the key in the call" fail \
 
 run_case "scopyx-broker: the browser stops taking the key in the call" fail \
 	"$G21" \
-	"$(py 'edit("compose.yaml", "      SCOPYX_BACKEND: chromium\n      SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}\n      # As on scopyx above: the broker hands the key over in params._meta.\n      SCOPYX_ACCEPT_KEY_IN_META: \"1\"\n", "      SCOPYX_BACKEND: chromium\n      SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}\n")')" \
+	"$(py 'edit("compose.yaml", "      SCOPYX_BACKEND: chromium\n      SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}\n      # A longer page is cut here and marked as cut; the broker takes answers of 2 MiB (CLAUDE.md invariant 106).\n      SCOPYX_MAX_BYTES: \"1048576\"\n      # As on scopyx above: the broker hands the key over in params._meta.\n      SCOPYX_ACCEPT_KEY_IN_META: \"1\"\n", "      SCOPYX_BACKEND: chromium\n      SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}\n")')" \
 	"scopyx-browser does not take the key in params._meta"
 
 run_case "scopyx-broker: scopyx joins the agents network" fail \
@@ -7558,6 +7563,47 @@ run_case "drills-broker: the default server is the web" fail \
 	'./scripts/drills-reach-the-broker.sh' \
 	"$(py 'edit("compose.yaml", "      TOKENFUSE_MCP_UPSTREAM: http://typryx:4320/mcp\n", "      TOKENFUSE_MCP_UPSTREAM: http://scopyx:4300/\n")')" \
 	"not the typed plane"
+
+# invariant 106: the broker fits its memory. Each fault takes the sum over the limit, leaves a number to the image, or
+# lets a tool server take or send what the broker refuses.
+run_case "broker-memory: twice the calls in the same memory" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"8\"", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"16\"")')" \
+	"over the broker's limit"
+
+run_case "broker-memory: the memory limit goes back to 512m" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "(CLAUDE.md invariant 106).\n    mem_limit: 1g\n", "(CLAUDE.md invariant 106).\n    mem_limit: 512m\n")')" \
+	"over the broker's limit of 512 MiB"
+
+run_case "broker-memory: the largest answer is left to the image" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES: \"2097152\"\n", "")')" \
+	"does not set TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES"
+
+run_case "broker-memory: the largest request is left to the image" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_MAX_BODY_BYTES: \"1048576\"\n", "")')" \
+	"does not set TOKENFUSE_MAX_BODY_BYTES"
+
+run_case "broker-memory: a request typryx takes is refused by the broker" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_MAX_BODY_BYTES: \"1048576\"", "TOKENFUSE_MAX_BODY_BYTES: \"65536\"")')" \
+	"which typryx and scopyx take"
+
+run_case "broker-memory: a browser page is longer than an answer" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 's = open("compose.yaml").read(); i = s.index("\n  scopyx-browser:\n"); j = s.index("SCOPYX_MAX_BYTES: \"1048576\"", i); open("compose.yaml", "w").write(s[:j] + "SCOPYX_MAX_BYTES: \"33554432\"" + s[j + 27:])')" \
+	"scopyx-browser: a page of 32 MiB"
+
+run_case "broker-memory: the broker is gone (measured nothing)" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "\n  tokenfuse-mcp-broker:\n", "\n  tokenfuse-mcp-door:\n")')" \
+	"measured NOTHING"
+
+run_case "broker-memory: fewer calls (must pass)" pass \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"8\"", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"6\"")')"
 
 # invariant 105: a held call, approved by a person who saw it, passes once.
 HCO='./scripts/a-held-call-passes-once.sh'

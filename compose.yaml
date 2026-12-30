@@ -898,6 +898,8 @@ services:
       SCOPYX_EXTERNAL_ENDPOINT: ${SCOPYX_EXTERNAL_ENDPOINT:-}
       SCOPYX_EXTERNAL_KEY: ${SCOPYX_EXTERNAL_KEY:-}
       SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}
+      # A longer page is cut here and marked as cut; the broker takes answers of 2 MiB (CLAUDE.md invariant 106).
+      SCOPYX_MAX_BYTES: "1048576"
       # The broker forwards a call with nothing of the caller's, so the key
       # arrives at params._meta["scopyx/key"] (written by the agent as
       # `{{secret:scopyx_key_<agent>}}`, filled in from the broker's vault on the
@@ -955,6 +957,8 @@ services:
       SCOPYX_EVENTS: /var/lib/scopyx/events.ndjson
       SCOPYX_BACKEND: chromium
       SCOPYX_MAX_FETCHES_PER_HOUR: ${SCOPYX_MAX_FETCHES_PER_HOUR:-200}
+      # A longer page is cut here and marked as cut; the broker takes answers of 2 MiB (CLAUDE.md invariant 106).
+      SCOPYX_MAX_BYTES: "1048576"
       # As on scopyx above: the broker hands the key over in params._meta.
       SCOPYX_ACCEPT_KEY_IN_META: "1"
       # NOT set here, and the omission is the decision.
@@ -1135,7 +1139,8 @@ services:
   tokenfuse-mcp-broker:
     <<: [*restart, *baseline]
     pids_limit: 1024
-    mem_limit: 512m
+    # Eight calls of the sizes below can take 904 MiB (CLAUDE.md invariant 106).
+    mem_limit: 1g
     profiles: ["typed", "egress", "egress-browser"]
     image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.38.0@sha256:7d2a55ed1608fa6f6a3bcf5aff21315105bf1fef3a8dcd4042034a340009ffcd}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
@@ -1165,6 +1170,12 @@ services:
       # one of the planes, the other upstream is simply never called.
       TOKENFUSE_MCP_UPSTREAM: http://typryx:4320/mcp
       TOKENFUSE_MCP_UPSTREAMS: typryx=http://typryx:4320/mcp,scopyx=http://scopyx:4300
+      # What fits mem_limit above (CLAUDE.md invariant 106, scripts/broker-fits-its-memory.sh): the calls at once
+      # (read from tokenfuse 1.39.0 on; one more gets -32011 and was not sent), the largest answer and the largest
+      # request. Raise one and raise mem_limit with it.
+      TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: "8"
+      TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES: "2097152"
+      TOKENFUSE_MAX_BODY_BYTES: "1048576"
       # What the output of an upstream carries (tokenfuse v1.21.0, invariant 143):
       # scopyx's answers are the web. Set together with BROKER_TAINT_GATEWAY by
       # install.sh when agent tokens are on, and empty with it when they are off:
@@ -2021,6 +2032,10 @@ services:
     tmpfs:
       - /config:size=1m
       - /data:size=1m
+    # Caddy reads the mounted file once, at start, and Compose does not see a change in it. Raise this number with the
+    # file, and an upgrade makes the container again.
+    labels:
+      agent-stack.guest-door.configuration: "2"
     volumes:
       - ./guest-door/Caddyfile:/etc/guest-door/Caddyfile:ro
     networks:

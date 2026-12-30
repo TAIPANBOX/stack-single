@@ -87,6 +87,8 @@ jobs:
         run: ./scripts/tool-hold-is-seeded.sh
       - name: the walk of a held call stops at every step that could be wrong (invariant 105)
         run: ./scripts/a-held-call-passes-once.sh
+      - name: the MCP broker's calls at once fit its memory (invariant 106)
+        run: ./scripts/broker-fits-its-memory.sh
       - name: the wardryx a run starts reads policy.yaml before any container is replaced (invariant 95)
         run: ./scripts/policy-is-read-before-the-swap.sh
       - name: the FinOps console is an optional add-on that leaves the core unchanged

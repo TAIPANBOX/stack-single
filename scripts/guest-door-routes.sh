@@ -103,6 +103,10 @@ for port, (upstream, paths) in EXPECT.items():
     ups = [x for x in inner if x.startswith("header_up ")]
     if ups != ["header_up X-Guest-Door 1"]:
         say(":%s sets %s upstream, not the one header the loop guard reads" % (port, ups))
+    # tokenfuse 1.39.0 ends a connection that is idle for 75 s; Caddy's own 2 minutes would send a call down one of those.
+    idle = [re.fullmatch(r"keepalive (\d+)s", x) for x in inner if x.startswith("keepalive ")]
+    if port in ("4100", "4200") and not (len(idle) == 1 and idle[0] and 0 < int(idle[0][1]) < 75):
+        say(":%s keeps an idle connection to its door as long as the door does (75 s) or longer, so a guest's call can meet one that has just ended" % port)
 print("\n".join(bad))
 PY
 while IFS= read -r l; do [ -z "$l" ] || report "$l"; done <"$W/caddyfile.out"

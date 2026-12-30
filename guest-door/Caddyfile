@@ -6,6 +6,7 @@
 # door the port names. It forwards only the routes an agent uses and answers every other one 404
 # itself, so a guest reaches no administrative route of a door. scripts/guest-door-routes.sh holds
 # this file: the three sites, each route list, the upstream of each, and the order inside each site.
+# The gateway and the broker end a connection that has been idle for 75 s, so this proxy lets one go after 60.
 {
 	admin off
 	auto_https off
@@ -41,6 +42,9 @@
 		reverse_proxy @agent tokenfuse-gateway:4100 {
 			header_up X-Guest-Door 1
 			flush_interval -1
+			transport http {
+				keepalive 60s
+			}
 		}
 		respond "guest-door: not a route a guest is given" 404
 	}
@@ -55,6 +59,9 @@
 		reverse_proxy @agent tokenfuse-mcp-broker:4200 {
 			header_up X-Guest-Door 1
 			flush_interval -1
+			transport http {
+				keepalive 60s
+			}
 		}
 		respond "guest-door: not a route a guest is given" 404
 	}
