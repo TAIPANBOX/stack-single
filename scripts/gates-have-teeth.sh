@@ -6724,7 +6724,7 @@ run_case "volumes-are-reowned: only the top of a volume decides whether it is wa
 
 run_case "volumes-are-reowned: a folder is entered and nobody asks where it is" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "[ \"$$PWD\" = \"$$here\" ] || own_lost \"$$here\"\n          for", ":\n          for")')" \
+	"$(py 'edit("compose.yaml", "[ \"$$PWD\" = \"$$here\" ] || own_lost \"$$here\"\n          own_names", ":\n          own_names")')" \
 	"a folder of another volume was given away"
 
 run_case "volumes-are-reowned: a name in the walk is given away through a link" fail \
@@ -6734,7 +6734,7 @@ run_case "volumes-are-reowned: a name in the walk is given away through a link" 
 
 run_case "volumes-are-reowned: the top of a volume is given away before what is in it, and it alone is looked at" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "          for e in * .[!.]* ..?*; do", "          chown -h \"$$o\" .\n          for e in * .[!.]* ..?*; do") or edit("compose.yaml", "find \"$$d\" \"$$@\"", "find \"$$d\" -prune \"$$@\"")')" \
+	"$(py 'edit("compose.yaml", "          own_names\n", "          chown -h \"$$o\" .\n          own_names\n") or edit("compose.yaml", "find \"$$d\" \"$$@\"", "find \"$$d\" -prune \"$$@\"")')" \
 	"after a run cut at chown"
 
 run_case "volumes-are-reowned: a folder that went away stops the one-shot" fail \
@@ -6744,7 +6744,7 @@ run_case "volumes-are-reowned: a folder that went away stops the one-shot" fail 
 
 run_case "volumes-are-reowned: hidden names are left to the old owner" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "for e in * .[!.]* ..?*; do", "for e in *; do")')" \
+	"$(py 'edit_all("compose.yaml", "for e in * .[!.]* ..?*; do", "for e in *; do")')" \
 	"after a first start"
 
 run_case "volumes-are-reowned: the gateway is given the other doors' folders" fail \
@@ -6754,12 +6754,12 @@ run_case "volumes-are-reowned: the gateway is given the other doors' folders" fa
 
 run_case "volumes-are-reowned: the archive's modes are set in a folder wardryx can write" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "          chown 0:10001 /vol/events/wardryx-policy-archive\n", "")')" \
+	"$(py 'edit("compose.yaml", "        chown 0:10001 /vol/events/wardryx-policy-archive\n", "")')" \
 	"chmod follows a link"
 
 run_case "volumes-are-reowned: the archive's folder is taken and its group can still write it" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "          chmod 0750 /vol/events/wardryx-policy-archive\n", "")')" \
+	"$(py 'edit("compose.yaml", "        chmod 0750 /vol/events/wardryx-policy-archive\n        find", "        find")')" \
 	"while its group can write the folder"
 
 run_case "volumes-are-reowned: the add-on's one-shot has another own" fail \
@@ -6814,13 +6814,28 @@ run_case "volumes-are-reowned: a name made of two of the names left alone is lef
 
 run_case "volumes-are-reowned: a second name in the archive gives a stream away" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "          find /vol/events/wardryx-policy-archive -maxdepth 1 ! -type d -links +1 -exec rm -f {} \";\"\n", "")')" \
-	"a stream keeps its second name in the archive"
+	"$(py 'edit("compose.yaml", "        find /vol/events/wardryx-policy-archive -maxdepth 1 ! -type d -links +1 -exec rm -f {} \";\"\n", "")')" \
+	"a stream linked into the archive"
 
 run_case "volumes-are-reowned: a second name in the traces volume gives the gateway's journal away" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "if n=\"$$(find /vol/traces ! -type d -links +1 -print -quit)\" &&", "if false && n= &&")')" \
-	"a second name for the gateway's journal"
+	"$(py 'edit("compose.yaml", "&& [ -z \"$$twice\" ]; then", "&& twice=\"\"; then")')" \
+	"a second name made behind the look"
+
+run_case "volumes-are-reowned: the names in a folder are judged while others can write it" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if chown -h 0 . && chmod go-w .; then", "if chown -h 0 .; then")')" \
+	"are judged while somebody else can write it"
+
+run_case "volumes-are-reowned: a folder loses its mode in the walk" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "*) chmod go+w . ;; esac", "*) : ;; esac")')" \
+	"does not have its mode after the walk"
+
+run_case "volumes-are-reowned: the archive is closed only when a look found something" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        chown 0:10001 /vol/events/wardryx-policy-archive\n        chmod 0750 /vol/events/wardryx-policy-archive\n", "        if [ -n \"$$(find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -print -quit)\" ]; then\n        chown 0:10001 /vol/events/wardryx-policy-archive\n        chmod 0750 /vol/events/wardryx-policy-archive\n        fi\n")')" \
+	"is looked at before root has taken and closed it"
 
 # This one needs the pinned busybox under the one-shot's own limits: a book of owners has no limit on processes.
 run_case "volumes-are-reowned: a deep tree runs the one-shot out of processes" fail \
@@ -7122,7 +7137,7 @@ run_case "console-proofs: the archive is given away without a recursive chown" f
 
 run_case "console-proofs: versions an earlier wardryx wrote stay 0600" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "          find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} + || true\n", "")')" \
+	"$(py 'edit("compose.yaml", "        find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} + || true\n", "")')" \
 	"does not make a version an earlier wardryx wrote readable"
 
 run_case "console-proofs: versions are made readable by everyone" fail \

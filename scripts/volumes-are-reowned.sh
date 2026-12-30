@@ -160,7 +160,12 @@ for f in "$scratch"/bodies/*.sh; do
   root="$scratch/root-$b"
   calls="$(grep -c "^$b chown " "$LOG" || true)"
   i=1
+  # The walk is one function, so its calls are refused in the first volume it walks; every other chown is a line of
+  # its own and is refused one by one.
+  walked="$(sed -nE 's#^ *([^\#]*; )?own [0-9:]+ (/vol/[^/ ;]*).*#\2/#p' "$f" | sort -u)"; first="${walked%%$'\n'*}"
   while [ "$i" -le "$calls" ]; do
+    call="$(grep "^$b chown " "$LOG" | sed -n "${i}p")/"; at="/vol/${call##*/vol/}"; at="/vol/$(cut -d/ -f3 <<<"$at")/"
+    case "$call" in *" -h "*) if [ "$at" != "$first" ] && grep -qxF "$at" <<<"$walked"; then i=$((i + 1)); continue; fi ;; esac
     # Counted in a file: a chown inside the walk runs in a subshell, and a variable set there is lost.
     # Once refused, the same call is refused again: own looks at what is left and walks once more.
     : >"$root.count"; : >"$root.no"

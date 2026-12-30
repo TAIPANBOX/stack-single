@@ -107,9 +107,17 @@ Feature: an upgraded box's files are given back to the uid that writes them
     Given two services share a volume and one links a file of the other under a name of its own
     When init-volumes runs
     Then in the policy archive that name goes and the stream stays its producer's
-    And in the traces volume the one-shot stops and says which name it is
+    And anywhere else the one-shot stops and says which name it is, also when the name was made behind its first look
     # -> gates-have-teeth.sh "volumes-are-reowned: a second name in the archive gives a stream away"
     # -> gates-have-teeth.sh "volumes-are-reowned: a second name in the traces volume gives the gateway's journal away"
+    # -> gates-have-teeth.sh "volumes-are-reowned: the archive is closed only when a look found something"
+
+  Scenario: the names in a folder are judged with nobody else's hand in it
+    Given a folder other users of the volume can write
+    When root judges and gives the names in it
+    Then the folder is root's and closed for that moment, and has its owner and its mode after it
+    # -> gates-have-teeth.sh "volumes-are-reowned: the names in a folder are judged while others can write it"
+    # -> gates-have-teeth.sh "volumes-are-reowned: a folder loses its mode in the walk"
 
   Scenario: an old version in the policy archive is made readable with nobody else's hand in the folder
     Given a version an earlier wardryx wrote 0600
