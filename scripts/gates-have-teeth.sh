@@ -9228,7 +9228,7 @@ run_case "secrets-verb: one end is changed and the other is not" fail \
 
 run_case "secrets-verb: a value is changed inside a longer word" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
-	"$(py 'within("install.sh", "secrets_swapped", "*[A-Za-z0-9]*) out=", "no-such-pair) out=")')" \
+	"$(py 'within("install.sh", "secrets_swapped", "*[A-Za-z0-9_-]*) out=", "no-such-pair) out=")')" \
 	"a line of .env that holds no rotated secret was changed"
 
 run_case "secrets-verb: the old value is not shown to its plane" fail \
@@ -9244,12 +9244,12 @@ run_case "secrets-verb: no answer counts as a refusal" fail \
 run_case "secrets-verb: the database keeps its old password" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "secrets_carry", "|| secrets_db_alter \"${SECRETS_NEW[i]}\"", "|| true")')" \
-	"wardryx did not come back"
+	"the database keeps another password than .env"
 
 run_case "secrets-verb: a plane that runs with an old value is not looked for" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "secrets_holders", "if secrets_holds \"$env\" \"$old\"; then", "if false; then")')" \
-	"wardryx did not come back"
+	"tokenfuse-cloud runs with another value than .env"
 
 run_case "secrets-verb: a plane Docker does not show is a clean one" fail \
 	'SECRETS_ONLY="Docker does not say" ./scripts/secrets-verb-is-safe.sh' \
@@ -9259,7 +9259,7 @@ run_case "secrets-verb: a plane Docker does not show is a clean one" fail \
 run_case "secrets-verb: a plane that reads a key file is not started again" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "secrets_restart", "  secrets_runs \"$2\" || return 0\n", "  return 0\n")')" \
-	"rotate the class: ended 1"
+	"record-seal started before a file it reads was changed"
 
 run_case "secrets-verb: the operator's own keys are changed on the box alone" fail \
 	'SECRETS_ONLY="rotate one name" ./scripts/secrets-verb-is-safe.sh' \
@@ -9269,7 +9269,7 @@ run_case "secrets-verb: the operator's own keys are changed on the box alone" fa
 run_case "secrets-verb: resume makes a third value" fail \
 	'SECRETS_ONLY="a plane that does not come back" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "secrets_finish", "if ! secrets_marked ready \"$id\"; then", "if true; then")')" \
-	"does not come back"
+	"resume ended with a value the first run did not make"
 
 run_case "secrets-verb: what was typed is repeated" fail \
 	'SECRETS_ONLY="refused" ./scripts/secrets-verb-is-safe.sh' \
@@ -9299,7 +9299,7 @@ run_case "secrets-verb: a rekey deletes the old keys" fail \
 run_case "secrets-verb: a rekey leaves the old pins" fail \
 	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "rekey_pin", "    keys_pins_apply \"$key\"\n", "    :\n")')" \
-	"rekey: ended 1"
+	"TRAILRYX_KEYRYX_KID is not the new custody"
 
 run_case "secrets-verb: the old public keys are not kept" fail \
 	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
@@ -9315,6 +9315,60 @@ run_case "secrets-verb: a rekey does not wait for the witness" fail \
 	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "rekey_revoke", "if keys_until \"\" keys_covered key_revoked \"$last\"; then", "if false; then")')" \
 	"the witness was not waited for"
+run_case "minted-secret: a volume nobody said holds no key" fail \
+	'./scripts/every-minted-secret-has-a-rotation-class.sh' \
+	"$(py 'edit("compose.yaml", "\nvolumes:\n", "\nvolumes:\n  newstate:\n")')" \
+	"the volume newstate is in no row"
+
+run_case "minted-secret: a webhook is handed to a service" fail \
+	'./scripts/every-minted-secret-has-a-rotation-class.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_CLOUD_HOST: 0.0.0.0\n", "      TOKENFUSE_CLOUD_HOST: 0.0.0.0\n      HERALDYX_WEBHOOK: ${HERALDYX_WEBHOOK:-}\n")')" \
+	"hands HERALDYX_WEBHOOK to a service"
+
+run_case "minted-secret: a key is made with wg genkey" fail \
+	'./scripts/every-minted-secret-has-a-rotation-class.sh' \
+	"$(py 'edit("install.sh", "# secrets: begin\n", "# secrets: begin\nnew_tunnel_key() { wg genkey; }\n")')" \
+	"makes a secret that no row of SECRETS_TABLE is for: new_tunnel_key"
+
+run_case "secrets-verb: an install goes on over an open rekey" fail \
+	'SECRETS_ONLY="an install and" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_install_guard", "&& [ \"${SECRETS_I_OP[id]}\" = rotate ] && secrets_marked swapped \"$id\"; then", "; then")')" \
+	"an install went on over an open rekey"
+
+run_case "secrets-verb: a rekey says that nothing was changed" fail \
+	'SECRETS_ONLY="disk inside" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_no_start", "if [ -n \"${SECRETS_REKEY:-}\" ]; then", "if false; then")')" \
+	"and says that nothing was changed"
+
+run_case "secrets-verb: a one-off with an old value is passed over" fail \
+	'SECRETS_ONLY="a one-off" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_carry", "\n  secrets_oneoffs", "\n  :")')" \
+	"a one-off with an old value is not named"
+
+run_case "secrets-verb: a peer is not told" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "rekey_finish", "still takes the old root", "is fine")')" \
+	"a peer is not told"
+
+run_case "secrets-verb: two names hold one value" fail \
+	'SECRETS_ONLY="one value" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_twins", "= \"$v\" ]", "= \"$v.\" ]")')" \
+	"one value under two names, rotate: ended 1"
+
+run_case "secrets-verb: a killed rekey does not say how to go back" fail \
+	'SECRETS_ONLY="back by hand" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_unfinished", "then rekey_undo_words \"$id\"; echo; fi", "then :; fi")')" \
+	"does not say how to undo it"
+
+run_case "secrets-verb: the model does not know who holds a value" fail \
+	'SECRETS_ONLY="^static" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_CLOUD_HOST: 0.0.0.0\n", "      TOKENFUSE_CLOUD_HOST: 0.0.0.0\n      SPARE: ${GATEWAY_ADMIN}\n")')" \
+	"compose hands GATEWAY_ADMIN to tokenfuse-cloud and the model does not know"
+
+run_case "secrets-verb: what stops is not said at the terminal" fail \
+	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'within("install.sh", "secrets_rotate", "note \"agent calls are refused", "true \"agent calls are refused")')" \
+	"what stops is not said before it starts: agent calls"
 # end of invariant 100
 
 

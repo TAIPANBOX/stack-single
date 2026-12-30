@@ -2522,7 +2522,7 @@ journal_begin() { # TREE: its directory, empty for a piped install, which has no
   if [ -n "$rollback_reason" ]; then
     journal_append "$(journal_entry rollback) reason=\"$rollback_reason\"" || die "could not write $JOURNAL"
   fi
-  journal_append "$(journal_entry attempt) compose=$cv docker=$dv" || die "could not write $JOURNAL"
+  journal_append "$(journal_entry attempt) compose=$cv docker=$dv${secrets_over:+ over_unfinished=\"$secrets_over\"}" || die "could not write $JOURNAL"
 }
 # The last thing a run does. Only a run with no failed check moves the floor.
 journal_end() {
@@ -4167,6 +4167,7 @@ keys_main() { # keys COMMAND ...
   fi
   env_load .env || die "$STACK_DIR/.env was not read: $ENV_FAULTS. Correct it there. Nothing was changed."
   gateway_probe_resolve
+  [ "$cmd" != list ] || secrets_unfinished # before custody is asked: in a rekey it is down
   # compose reads a variable of the shell before .env, and this run is about to change these in .env.
   unset TRAILRYX_KEYRYX_KID VOUCHRYX_KEYRYX_ROOT_PIN KEYRYX_WITNESS_DELEGATION_ROOT_PIN
   if docker compose version >/dev/null 2>&1; then COMPOSE=(docker compose)
@@ -4358,6 +4359,9 @@ CONSOLE_LOGIN|external||console-password
 FIRST_DEVICE|external||
 VOUCHRYX_FILE_KEY|external||delegation/signing.pem
 DEMO_ISSUER_KEY|external||delegation/idp.pem
+TUNNEL_SERVER_KEY|external||
+TLS_KEYS|external||
+FINOPS_SESSION_KEY|external||
 UPSTREAM_KEYS|external|GATEWAY_UPSTREAM_KEY_FILE OPENAI_DOOR_UPSTREAM_KEY_FILE|upstream
 TYPED_PROVIDER_KEYS|external|TYPRYX_JEV_KEY_FILE TYPRYX_OPENAI_KEY_FILE|typed
 OPENAI_DOOR_CLIENT_KEYS|external|OPENAI_DOOR_CLIENT_KEYS|
@@ -4379,6 +4383,9 @@ secrets_advice() { # NAME
     AGENT_ENROLMENT) echo "move $STACK_DIR/agent-token.key away, run ./install.sh, and give the enrolled agent the new secret from that file" ;;
     CONSOLE_LOGIN) echo "set a new password for the console as docs/after-a-compromise.md says, and enrol each person's passkey again if the console's volume could be read" ;;
     FIRST_DEVICE) echo "in the console, revoke each WireGuard device and issue it again; its config is a private key that lives on the person's phone or laptop" ;;
+    TUNNEL_SERVER_KEY) echo "the tunnel's own private key is in the volume agent-stack_wgstate, where the wg container made it, and a copy of that volume is enough to answer as this box. A new one ends the config of every device: docs/after-a-compromise.md says how" ;;
+    TLS_KEYS) echo "the TLS keys of the console's name and the ACME account key are in the volume agent-stack_caddydata, where Caddy made them. Revoke the certificate at the authority and let Caddy take a new one: docs/after-a-compromise.md says how" ;;
+    FINOPS_SESSION_KEY) echo "only where you run the FinOps console: it signs its sessions with .session-secret in its own volume, and whoever has that can sign in as anybody. docs/after-a-compromise.md says what to do" ;;
     VOUCHRYX_FILE_KEY) echo "used only with VOUCHRYX_SIGNER=file: move $STACK_DIR/delegation/signing.pem away and run ./install.sh with WITH_DELEGATION=1; each peer site that pins your key set needs the new one" ;;
     DEMO_ISSUER_KEY) echo "the demo identity provider's key: move $STACK_DIR/delegation/idp.pem away and run ./install.sh as it was installed; tokens it signed before are refused" ;;
     UPSTREAM_KEYS) echo "make a new key at the model provider, delete the old one there, and give the new file to ./install.sh the way the first one was given (docs/install.md)" ;;
@@ -4438,7 +4445,7 @@ secrets_holds() { # TEXT VALUE: VALUE stands in TEXT, and is no part of a longer
   while [ "${rest#*"$2"}" != "$rest" ]; do
     before="${rest%%"$2"*}" rest="${rest#*"$2"}"
     b="${before: -1}" a="${rest:0:1}"
-    case "$b$a" in *[A-Za-z0-9]*) ;; *) return 0 ;; esac
+    case "$b$a" in *[A-Za-z0-9_-]*) ;; *) return 0 ;; esac
   done
   return 1
 }
@@ -4453,7 +4460,7 @@ secrets_swapped() { # TEXT, for the pairs in SECRETS_OLD and SECRETS_NEW: sets S
       [ -z "$before" ] || b="${before: -1}"
       a="${rest:0:1}"
       case "$b$a" in
-        *[A-Za-z0-9]*) out="$out$before${SECRETS_OLD[i]}" ;;
+        *[A-Za-z0-9_-]*) out="$out$before${SECRETS_OLD[i]}" ;;
         *) out="$out$before${SECRETS_NEW[i]}" ;;
       esac
     done
@@ -4478,6 +4485,8 @@ secrets_faults() { # NAME: why its ends do not hold one value, or nothing. It na
 }
 secrets_there() { # NAME: whether this box has it at all
   local end
+  # Made by a container, in a volume, so nothing in .env or this directory says whether it is there.
+  case "$1" in UPSTREAM_KEYS|FIRST_DEVICE|TUNNEL_SERVER_KEY|TLS_KEYS|FINOPS_SESSION_KEY) return 0 ;; esac
   [ -n "$(secrets_values "$1")" ] && return 0
   if [ "$(secrets_class "$1")" = external ]; then
     for end in $(secrets_row "$1" 3); do [ -z "$(tool_hold_env_get "$end")" ] || return 0; done
@@ -4568,17 +4577,33 @@ secrets_unfinished() { # for an install and for status
   if ! secrets_journal_scan; then printf '   secrets: %s\n' "$SECRETS_BAD"; return 0; fi
   for id in ${SECRETS_OPEN[@]+"${SECRETS_OPEN[@]}"}; do
     printf '   secrets: NOT FINISHED: %s, started %s. One end can be new and the other old. Finish it: ./install.sh secrets resume\n' "$(secrets_said "$id")" "${SECRETS_I_WHEN[id]}"
+    if [ "${SECRETS_I_OP[id]}" = rekey ] && ! secrets_marked emptied "$id"; then rekey_undo_words "$id"; echo; fi
   done
 }
 # An install starts custody and every plane. Between two ends of a rotation, or with custody's state half moved, that
 # would start a new custody over the old one's volume.
+secrets_over=""
 secrets_install_guard() {
+  local id
   secrets_journal_scan || die "$SECRETS_BAD Nothing was changed."
-  [ "${#SECRETS_OPEN[@]}" = 0 ] \
-    || die "$(secrets_said "${SECRETS_OPEN[0]}"), started ${SECRETS_I_WHEN[${SECRETS_OPEN[0]}]}, is not finished, and an install in the middle of it would start planes that do not know each other. Finish it first: ./install.sh secrets resume. Nothing was changed."
+  secrets_tidy
+  [ "${#SECRETS_OPEN[@]}" -gt 0 ] || return 0
+  id="${SECRETS_OPEN[0]}"
+  # A rotation whose new values are all in .env is carried by an install as well, and a plane that keeps it from ending
+  # can need just that. Half of a rekey is no box to install over.
+  if [ "${#SECRETS_OPEN[@]}" = 1 ] && [ "${SECRETS_I_OP[id]}" = rotate ] && secrets_marked swapped "$id"; then
+    if [ -z "${SECRETS_UNFINISHED_OK:-}" ]; then
+      die "$(secrets_said "$id"), started ${SECRETS_I_WHEN[id]}, is not finished. Finish it first: ./install.sh secrets resume. If it cannot end before an install puts a plane right, give the reason: SECRETS_UNFINISHED_OK='why' ./install.sh. Nothing was changed."
+    fi
+    rollback_reason_ok "$SECRETS_UNFINISHED_OK" || die "SECRETS_UNFINISHED_OK needs a written reason, one line of at most 300 characters with no quote or backslash. Nothing was changed."
+    secrets_over="$SECRETS_UNFINISHED_OK" # for the attempt line of the install journal
+    note "the install goes on over $(secrets_said "$id"), which is not finished: $SECRETS_UNFINISHED_OK. Run ./install.sh secrets resume after it"
+    return 0
+  fi
+  die "$(secrets_said "${SECRETS_OPEN[0]}"), started ${SECRETS_I_WHEN[${SECRETS_OPEN[0]}]}, is not finished, and an install in the middle of it would start planes that do not know each other. Finish it first: ./install.sh secrets resume. Nothing was changed."
 }
 secrets_stop() { # WHY: it stays open
-  local undo="" id="${SECRETS_PREPARING:-}"
+  local undo="" id="${SECRETS_PREPARING:-}" why
   if [ -n "$id" ]; then
     # Nothing on the box has changed yet, so there is nothing to finish. Unwritten, the mark leaves it open, and a
     # resume prepares it again.
@@ -4588,10 +4613,17 @@ secrets_stop() { # WHY: it stays open
       [ -n "${SECRETS_REKEY:-}" ] || die "$1 Nothing was changed."
     fi
   fi
-  if [ -n "${SECRETS_REKEY:-}" ] && ! secrets_marked emptied "$SECRETS_REKEY"; then undo="$(rekey_undo_words)"; fi
-  die "$1
+  # A plane can need another at its start or to answer, and one that is stopped is nowhere else in the message.
+  why="$(awk 'NF && $1 !~ /init/ { print $1 }' <<<"${SECRETS_SLEEPS:-}" | sort -u | paste -sd' ' -)"
+  [ -z "$why" ] || why="
+   Stopped on this box, which another plane can need: $why. Start it with docker start and resume."
+  if [ -n "${SECRETS_REKEY:-}" ] && ! secrets_marked emptied "$SECRETS_REKEY"; then undo="$(rekey_undo_words "$SECRETS_REKEY")"; fi
+  die "$1$why
    It is not finished and stays open in $SECRETS_JOURNAL. When that is put right:
      ./install.sh secrets resume$undo"
+}
+secrets_no_start() { # WHY: a change is not begun. Inside a rekey much has been changed by then
+  if [ -n "${SECRETS_REKEY:-}" ]; then secrets_stop "$1"; else die "$1 Nothing was changed."; fi
 }
 secrets_begin() { # OP NAMES KIDS HEAD WHY: sets SECRETS_LAST
   local id=$((SECRETS_LAST + 1)) stamp before="" left=5
@@ -4600,15 +4632,15 @@ secrets_begin() { # OP NAMES KIDS HEAD WHY: sets SECRETS_LAST
     stamp="$(date -u +%Y%m%dT%H%M%SZ)"
     [ -e "$STACK_DIR/keyryx.retired-$stamp" ] || [ -L "$STACK_DIR/keyryx.retired-$stamp" ] || [ -e "$STACK_DIR/secrets.retired-$stamp" ] || [ -L "$STACK_DIR/secrets.retired-$stamp" ] || break
     left=$((left - 1))
-    [ "$left" -gt 0 ] || die "$STACK_DIR/keyryx.retired-$stamp or secrets.retired-$stamp is there already, and what is moved aside goes into a directory of its own. Nothing was changed."
+    [ "$left" -gt 0 ] || secrets_no_start "$STACK_DIR/keyryx.retired-$stamp or secrets.retired-$stamp is there already, and what is moved aside goes into a directory of its own."
     sleep 1
   done
   keys_replace "$STACK_DIR/.keys-room" <"$STACK_DIR/.env" \
-    || { rm -f "$STACK_DIR/.keys-room"; die "$STACK_DIR has no room for a new copy of .env, and a change that starts must be able to end. Nothing was changed."; }
+    || { rm -f "$STACK_DIR/.keys-room"; secrets_no_start "$STACK_DIR has no room for a new copy of .env, and a change that starts must be able to end."; }
   rm -f "$STACK_DIR/.keys-room"
-  if [ -e "$SECRETS_JOURNAL" ]; then before="$(cat "$SECRETS_JOURNAL")" || die "$SECRETS_JOURNAL cannot be read. Nothing was changed."; fi
+  if [ -e "$SECRETS_JOURNAL" ]; then before="$(cat "$SECRETS_JOURNAL")" || secrets_no_start "$SECRETS_JOURNAL cannot be read."; fi
   printf '%s%s intent id=%s op=%s stamp=%s names=%s kids=%s head=%s why="%s"\n' "${before:+$before$'\n'}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$id" "$1" "$stamp" "$2" "$3" "$4" "$5" \
-    | keys_replace "$SECRETS_JOURNAL" || die "$SECRETS_JOURNAL cannot be written. Nothing was changed."
+    | keys_replace "$SECRETS_JOURNAL" || secrets_no_start "$SECRETS_JOURNAL cannot be written."
   chmod 0640 "$SECRETS_JOURNAL" || die "could not set the mode of $SECRETS_JOURNAL. Run ./install.sh secrets resume."
   secrets_journal_scan || die "$SECRETS_BAD"
 }
@@ -4661,9 +4693,21 @@ secrets_asleep() {
   for p in $PROFILES_INSTALLED $PROFILES_OPERATOR; do profiles+=(--profile "$p"); done
   for svc in $SECRETS_ASLEEP; do
     "${COMPOSE[@]}" "${profiles[@]}" up --no-start --no-deps "$svc" >/dev/null 2>&1 </dev/null \
-      || secrets_stop "$svc is stopped and holds an old value, and compose could not make its container again. To see why: cd $STACK_DIR && ${COMPOSE[*]} up --no-start --no-deps $svc"
+      || secrets_stop "$svc is stopped and holds an old value, and compose could not make its container again. To see why: cd $STACK_DIR && ${COMPOSE[*]} up --no-start --no-deps $svc. If it is not needed: docker rm agent-stack-$svc-1"
     note "$svc is stopped. Its container was made again with the new values, and not started"
   done
+}
+# What `docker compose run` left behind is no service, so nothing makes it again. The value opens nothing any more, and
+# Docker still shows it to everybody who may ask.
+secrets_oneoffs() {
+  local left=12 out name
+  while ! out="$(docker ps -a --filter label=com.docker.compose.project=agent-stack --filter label=com.docker.compose.oneoff=True --format '{{.Names}} {{.ID}}' 2>/dev/null)"; do
+    left=$((left - 1))
+    [ "$left" -gt 0 ] || secrets_stop "Docker did not say what docker compose run left here. Look at: systemctl status docker"
+    sleep 5
+  done
+  secrets_holders "$out"
+  for name in $SECRETS_HOLDERS; do note "$name was left by docker compose run and was made with an old value, which no plane takes. Remove it: docker rm $name"; done
 }
 # The image of a service that has a container here, running or stopped.
 secrets_image() { # SERVICE
@@ -4759,19 +4803,20 @@ secrets_prepare() { # ID
       APPROVER_KEY)
         ( umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$new/approver.pem" ) >/dev/null 2>&1 || secrets_stop "openssl did not make the console's new approver key."
         { chown 10001:10001 "$new/approver.pem" && chmod 0600 "$new/approver.pem"; } || secrets_stop "the approver key could not be given to the console."
-        img="$(secrets_image console)" && [ -n "$img" ] || secrets_stop "the console has no container here or Docker did not say, and it is the console that prints the public half of its approver key."
+        if ! img="$(secrets_image console)" || [ -z "$img" ]; then secrets_stop "the console has no container here or Docker did not say, and it is the console that prints the public half of its approver key."; fi
         got="$(docker run --rm --network none --user 10001:10001 -v "$new/approver.pem:/run/approver.pem:ro" --entrypoint /usr/local/bin/genaryx-web "$img" approver-jwks --key-file /run/approver.pem 2>/dev/null)" || got=""
         grep -q '"kid"' <<<"$got" || secrets_stop "the console did not print the public half of its new approver key."
         { printf '%s\n' "$got" >"$new/approver-jwks.json" && chmod 0644 "$new/approver-jwks.json"; } || secrets_stop "$new cannot be written. Is the disk full?"
         ;;
       PREVIEW_KEY)
-        img="$(secrets_image console)" && [ -n "$img" ] || secrets_stop "the console has no container here or Docker did not say, and it is the console that makes the preview pair."
+        if ! img="$(secrets_image console)" || [ -z "$img" ]; then secrets_stop "the console has no container here or Docker did not say, and it is the console that makes the preview pair."; fi
         { mkdir -m 0700 "$new/mint" && chown 10001:10001 "$new/mint"; } || secrets_stop "$new cannot be written. Is the disk full?"
         got="$(docker run --rm --network none --user 10001:10001 -v "$new/mint:/out" --entrypoint /usr/local/bin/genaryx-web "$img" preview-key --out /out/preview.key 2>/dev/null | head -1)" || got=""
         # Another uid wrote it: it is taken only as one plain file, and root copies its bytes into a file of its own.
-        [[ "$got" =~ ^hpke:647a:[A-Za-z0-9_-]+$ ]] && [ -f "$new/mint/preview.key" ] && [ ! -L "$new/mint/preview.key" ] \
-          && [ "$(stat -c '%h' "$new/mint/preview.key" 2>/dev/null || stat -f '%l' "$new/mint/preview.key" 2>/dev/null)" = 1 ] \
-          || secrets_stop "the console did not make a new preview pair."
+        if ! [[ "$got" =~ ^hpke:647a:[A-Za-z0-9_-]+$ ]] || [ ! -f "$new/mint/preview.key" ] || [ -L "$new/mint/preview.key" ] \
+          || [ "$(stat -c '%h' "$new/mint/preview.key" 2>/dev/null || stat -f '%l' "$new/mint/preview.key" 2>/dev/null)" != 1 ]; then
+          secrets_stop "the console did not make a new preview pair."
+        fi
         ( umask 077; head -c 8192 "$new/mint/preview.key" >"$new/preview.key" ) || secrets_stop "$new cannot be written. Is the disk full?"
         rm -rf "$new/mint"
         { [ "$(wc -l <"$new/preview.key" | tr -d ' ')" = 1 ] && grep -qE '^hpke-private:647a:[A-Za-z0-9_-]+$' "$new/preview.key"; } || secrets_stop "what the console wrote is no preview key."
@@ -4781,7 +4826,7 @@ secrets_prepare() { # ID
         [ -z "$v" ] || ( umask 077; printf '%s\t%s\t%s\n' "$name" "$v" "$got" >>"$dir/values" ) || secrets_stop "$dir cannot be written. Is the disk full?"
         ;;
       *)
-        [ -n "$f" ] && [ -e "$STACK_DIR/$f" ] || continue
+        if [ -z "$f" ] || [ ! -e "$STACK_DIR/$f" ]; then continue; fi
         line="$(awk -F'\t' -v n="$name" '$1 == n { print $3 }' "$dir/values")"
         ( umask 077; printf '%s' "$line" >"$new/$name" ) || secrets_stop "$new cannot be written. Is the disk full?"
         case "$name" in GATEWAY_BROKER_KEY) v=20012:10001 ;; DRILLS_BROKER_KEY) v=65532:10001 ;; *) v=10001:10001 ;; esac
@@ -4797,7 +4842,7 @@ secrets_load() { # ID: the pairs, from the file, into SECRETS_OLD, SECRETS_NEW a
   local name old new dir
   dir="$STACK_DIR/secrets.retired-${SECRETS_I_STAMP[$1]}"
   SECRETS_OLD=() SECRETS_NEW=() SECRETS_OF=()
-  [ -d "$dir" ] && [ ! -L "$dir" ] && [ -f "$dir/values" ] && [ ! -L "$dir/values" ] || secrets_stop "$dir/values is gone, and it holds the new values of this rotation."
+  if [ ! -d "$dir" ] || [ -L "$dir" ] || [ ! -f "$dir/values" ] || [ -L "$dir/values" ]; then secrets_stop "$dir/values is gone, and it holds the new values of this rotation."; fi
   while IFS=$'\t' read -r name old new; do
     { [ -n "$old" ] && [ -n "$new" ]; } || secrets_stop "$dir/values cannot be read whole."
     SECRETS_OF+=("$name") SECRETS_OLD+=("$old") SECRETS_NEW+=("$new")
@@ -4964,7 +5009,8 @@ secrets_carry() { # ID: every plane runs with the new values
   secrets_stale
   [ -z "$SECRETS_ASLEEP" ] || secrets_stop "$SECRETS_ASLEEP is stopped and still holds an old value, which it would come back with. Does a compose override of yours set it?"
   [ -z "$SECRETS_STALE" ] || secrets_stop "$SECRETS_STALE still run(s) with an old value. Does a compose override of yours set it?"
-  note "no container of this box, running or stopped, holds an old value"
+  note "no service container of this stack, running or stopped, holds an old value"
+  secrets_oneoffs
 }
 secrets_check() { # ID
   local id="$1" i name dir="$STACK_DIR/secrets.retired-${SECRETS_I_STAMP[$1]}" f
@@ -5010,6 +5056,21 @@ secrets_finish() { # ID
   say "done: $(secrets_said "$id")"
   [ ! -d "$STACK_DIR/secrets.retired-${SECRETS_I_STAMP[id]}" ] || note "the old key files are in $STACK_DIR/secrets.retired-${SECRETS_I_STAMP[id]} (root, 0700). No plane takes them; keep them or delete them"
 }
+# Two names with one value could not be told apart: the second would find nothing to replace, and its plane never judged.
+secrets_twins() { # NAME...: prints the two that hold one value
+  local name v i
+  local -a of=() values=()
+  for name in "$@"; do
+    while IFS= read -r v; do
+      [ -n "$v" ] || continue
+      for i in ${of[@]+"${!of[@]}"}; do
+        if [ "${values[i]}" = "$v" ] && [ "${of[i]}" != "$name" ]; then printf '%s and %s' "${of[i]}" "$name"; return 0; fi
+      done
+      of+=("$name") values+=("$v")
+    done <<<"$(secrets_values "$name")"
+  done
+}
+secrets_logs_said() { note "$1each plane that is made again loses its docker logs. To keep them first: cd $STACK_DIR && ${COMPOSE[*]} logs --no-color >logs-before.txt"; }
 secrets_rotate() { # NAMES WHY
   local names="$1" name f
   if [[ ",$names," =~ ,(POLICY_DB_PASSWORD|APPROVAL_SECRET|WARDRYX_ADMIN|WARDRYX_GATEWAY|APPROVER_KEY|PREVIEW_KEY), ]]; then
@@ -5022,11 +5083,17 @@ secrets_rotate() { # NAMES WHY
     f="$(secrets_faults "$name")"
     [ -z "$f" ] || die "the ends of $name do not agree: ${f%%$'\n'*}. Changing one of two values would leave the other in use. Put that right in $STACK_DIR/.env, run ./install.sh, and rotate again. Nothing was changed."
   done
+  # shellcheck disable=SC2086  # one word each
+  f="$(secrets_twins ${names//,/ })"
+  [ -z "$f" ] || die "$f hold one value. Give each its own in $STACK_DIR/.env and run ./install.sh. Nothing was changed."
   case ",$names," in *,PREVIEW_KEY,*)
     secrets_pending || die "wardryx did not list the held calls (status $TOOL_HOLD_STATUS), and the new preview pair makes the arguments of every one that waits unreadable. Nothing was changed. Look at: ${COMPOSE[*]} logs wardryx"
     secrets_pending_said ;;
   esac
   say "rotating ${names//,/, }"
+  note "agent calls are refused for about a minute while the planes start again"
+  case ",$names," in *,APPROVAL_SECRET,*) note "approvals already given are refused after this; the agent asks again" ;; esac
+  secrets_logs_said ""
   secrets_begin rotate "$names" - - "$2"
   secrets_finish "$SECRETS_LAST"
 }
@@ -5035,7 +5102,7 @@ secrets_external() { # what is left to do by hand, one entry for each that this 
   note "the other end of these is not on this box, so nothing here can change them:"
   while IFS='|' read -r name _; do
     [ "$(secrets_class "$name")" = external ] || continue
-    case "$name" in UPSTREAM_KEYS|FIRST_DEVICE) ;; *) secrets_there "$name" || continue ;; esac
+    secrets_there "$name" || continue
     printf '     %s\n       %s\n' "$name" "$(secrets_advice "$name")"
   done <<<"$SECRETS_TABLE"
   name="$(secrets_added)"
@@ -5048,9 +5115,8 @@ secrets_list() {
   printf '\n   %-26s %-9s %-8s %s\n' SECRET CLASS ENDS 'WHERE IT IS'
   while IFS='|' read -r name _; do
     class="$(secrets_class "$name")" word=-
-    if ! secrets_there "$name"; then
-      case "$name" in UPSTREAM_KEYS|FIRST_DEVICE) ;; *) continue ;; esac
-    elif [ "$class" = internal ]; then
+    secrets_there "$name" || continue
+    if [ "$class" = internal ]; then
       f="$(secrets_faults "$name")"
       word=agree
       [ -z "$f" ] || word=differ
@@ -5071,9 +5137,9 @@ secrets_list() {
 REKEY_VOLUMES="keyryxstate keyryxwitness keyryxattest"
 REKEY_PLANES="record-seal vouchryx wardryx keyryx-witness keyryx" # the order they are stopped in
 rekey_dir() { printf '%s/keyryx.retired-%s' "$STACK_DIR" "${SECRETS_I_STAMP[$1]}"; }
-rekey_undo_words() {
+rekey_undo_words() { # ID
   local dir
-  dir="$(rekey_dir "$SECRETS_REKEY")"
+  dir="$(rekey_dir "$1")"
   printf '\n   Or go back: nothing is lost yet. The old keys that were revoked stay revoked, so custody makes new ones and the pins are taken again:\n     cd %s\n     [ ! -d %s/keyryx ] || mv %s/keyryx keyryx\n     [ ! -e %s/keys-history ] || mv %s/keys-history .keys-history\n     mv .secrets-history .secrets-history.undone\n     sed -i -E %s .env\n     ./install.sh' \
     "$STACK_DIR" "$dir" "$dir" "$dir" "$dir" "'/^(TRAILRYX_KEYRYX_KID|VOUCHRYX_KEYRYX_ROOT_PIN|KEYRYX_WITNESS_DELEGATION_ROOT_PIN)=/d'"
 }
@@ -5092,7 +5158,7 @@ rekey_save() { # ID: what an auditor needs of the old custody, all of it public,
   cut -d' ' -f1 <<<"$SECRETS_RUNS" >"$dir/before/running" || secrets_stop "$dir cannot be written. Is the disk full?"
   if keys_fetch http://keyryx:4340/v1/keys >"$dir/before/keys.json"; then
     for name in wardryx-approval trailryx-root keyryx.delegation-root; do
-      keys_fetch "http://keyryx:4340/v1/jwks/$name" >"$dir/before/$name.jwks.json" || secrets_stop "custody did not give the public half of $name, and what it signed is checked against that. "
+      keys_fetch "http://keyryx:4340/v1/jwks/$name" >"$dir/before/$name.jwks.json" || secrets_stop "custody did not give the public half of $name, and what it signed is checked against that"
     done
   else
     rm -f "$dir/before/keys.json"
@@ -5232,8 +5298,10 @@ rekey_start() { # ID: every plane that ran, on the new pins
 secrets_policy_file_loads() { # as secrets_policy_loads, for a wardryx that is stopped: asked of the image it ran
   local rc=0 image
   grep -qx wardryx "$(rekey_dir "$SECRETS_REKEY")/before/running" || return 0
-  image="$(secrets_image wardryx)" && [ -n "$image" ] \
-    || { SECRETS_WHY="Docker did not say which wardryx ran here, so policy.yaml was not checked. Look at: systemctl status docker"; return 1; }
+  if ! image="$(secrets_image wardryx)" || [ -z "$image" ]; then
+    SECRETS_WHY="Docker did not say which wardryx ran here, so policy.yaml was not checked. Look at: systemctl status docker"
+    return 1
+  fi
   policy_ask_image "$STACK_DIR/policy.yaml" "$image" || rc=$?
   [ "$rc" != 1 ] || { SECRETS_WHY="wardryx does not load policy.yaml, so it would not start. It said: ${POLICY_WHY%%$'\n'*}"; return 1; }
   [ "$rc" = 0 ] || { SECRETS_WHY="Docker did not run wardryx's check of policy.yaml. Look at: systemctl status docker"; return 1; }
@@ -5261,7 +5329,7 @@ rekey_check() { # ID: no key of the old custody is served anywhere, and the new 
   fi
 }
 rekey_finish() { # ID
-  local id="$1" n open=""
+  local id="$1" n open="" names
   SECRETS_REKEY="$id"
   secrets_marked saved "$id" || rekey_save "$id"
   secrets_marked revoked "$id" || rekey_revoke "$id"
@@ -5281,10 +5349,13 @@ rekey_finish() { # ID
     if [ "$n" -gt "$id" ] && [ "${SECRETS_I_OP[n]}" = rotate ] && ! secrets_marked dropped "$n"; then open="$n"; fi
   done
   if [ -z "$open" ]; then
-    secrets_begin rotate "$(secrets_internal | grep -vx RECORD_SEAL_KEY | paste -sd, -)" - - "part of the rekey"
-    open="$SECRETS_LAST"
+    names="$(secrets_internal | grep -vx RECORD_SEAL_KEY | paste -sd, -)" || names=""
+    if [ -n "$names" ]; then
+      secrets_begin rotate "$names" - - "part of the rekey"
+      open="$SECRETS_LAST"
+    fi
   fi
-  secrets_marked good "$open" || secrets_finish "$open"
+  [ -z "$open" ] || secrets_marked good "$open" || secrets_finish "$open"
   keys_table || secrets_stop "custody does not answer."
   rekey_check "$id"
   secrets_must_mark good "$id"
@@ -5293,6 +5364,10 @@ rekey_finish() { # ID
   note "the old keys and the old state are in $(rekey_dir "$id") (root, 0700). Nothing was deleted. Keep them off this box if you can"
   note "what the old record key signed is checked against $(rekey_dir "$id")/before/trailryx-root.jwks.json"
   secrets_external
+  names="$(tool_hold_env_get VOUCHRYX_ISSUER)"
+  if grep -qx vouchryx "$(rekey_dir "$id")/before/running" && [ -n "$names" ]; then
+    note "a peer site that pins this site's key set still takes the old root: send it the new set, ${names%/}/.well-known/jwks.json, today"
+  fi
   note "what else a compromise asks for: docs/after-a-compromise.md"
 }
 rekey_begin() { # WHY
@@ -5300,18 +5375,23 @@ rekey_begin() { # WHY
   keys_journal_scan || note "$KEYS_JOURNAL_BAD It goes aside with the old custody"
   secrets_policy_loads || die "$SECRETS_WHY. Nothing was changed. If this cannot wait, stop wardryx, which stops every agent call: docker stop agent-stack-wardryx-1"
   if [ -L "$STACK_DIR/keyryx" ] || [ ! -d "$STACK_DIR/keyryx" ]; then die "$STACK_DIR/keyryx is a link or no directory, so there is no custody here to rekey. Nothing was changed."; fi
-  [ -n "$(secrets_image console)" ] || die "the console has no container here or Docker did not say, and it is the console that makes two of the new keys. Nothing was changed."
+  ! grep -qxE 'APPROVER_KEY|PREVIEW_KEY' <<<"$(secrets_internal)" || [ -n "$(secrets_image console)" ] || die "the console has no container here or Docker did not say, and it is the console that makes two of the new keys. Nothing was changed."
   for name in $(secrets_internal); do
     [ -z "$(secrets_faults "$name")" ] || die "the ends of $name do not agree, so its rotation, which is a part of this, could not end: ./install.sh secrets list. Nothing was changed."
   done
+  # shellcheck disable=SC2046  # one word each
+  name="$(secrets_twins $(secrets_internal))"
+  [ -z "$name" ] || die "$name hold one value. Give each its own in $STACK_DIR/.env and run ./install.sh. Nothing was changed."
   # Without custody, what .env pins of it is what is known of its keys.
   kids="$(tool_hold_env_get TRAILRYX_KEYRYX_KID),$(tool_hold_env_get VOUCHRYX_KEYRYX_ROOT_PIN)"
   kids="${kids#,}" kids="${kids%,}"
   [[ "$kids" =~ ^$KEYS_KID(,$KEYS_KID)*$ ]] || kids=-
   if keys_table; then alive=1; kids="$(awk -F'|' '$3 != "revoked" && $3 != "expired" { print $2 }' <<<"$KEYS_TABLE" | paste -sd, -)"; fi
+  [ -n "$kids" ] || kids=-
   say "keys rekey: what this does"
   note "1. saves the public keys custody serves now, and revokes each of them in the stream its witness watches"
   [ "$alive" = 1 ] || note "   (custody does not answer, so nothing is saved or revoked there)"
+  [ -z "$(tool_hold_env_get SMTP_HOST)" ] || note "   With mail set up, each revoked key is one mail"
   note "2. stops what signs: $REKEY_PLANES. Every agent call is refused until step 5, for some minutes"
   note "3. moves $STACK_DIR/keyryx and the state of custody and its witness into $STACK_DIR/keyryx.retired-<time>/. Nothing is deleted"
   note "4. makes new roots, starts custody on them and moves the three pins. From here it only goes forward"
@@ -5320,6 +5400,7 @@ rekey_begin() { # WHY
   for name in ${KEYS_OPEN[@]+"${KEYS_OPEN[@]}"}; do note "$(keys_said "$name") is not finished. It ends with the old custody"; done
   if secrets_pending; then secrets_pending_said; else note "wardryx did not list the held calls, so how many previews are lost is NOT KNOWN: the arguments of every call that waits can no longer be shown"; fi
   note "Approvals already given are signed by the old custody, and are refused after this."
+  secrets_logs_said "In 2 and 5 "
   note "This answers a copied key. If somebody had root here, the box itself is lost: docs/after-a-compromise.md, first."
   if [ -n "${REKEY_WORD:-}" ]; then
     word="$REKEY_WORD"
@@ -5364,7 +5445,7 @@ secrets_main() { # secrets COMMAND ..., and keys rekey --why TEXT as rekey
   esac
   # What was typed is not repeated: a secret pasted in the place of a name would be repeated with it.
   if [ -n "$name" ]; then
-    [[ "$name" =~ ^[A-Z_]+$ ]] && [ -n "$(secrets_row "$name" 2)" ] || die "there is no secret of that name; ./install.sh secrets list shows them. Nothing was changed."
+    if ! [[ "$name" =~ ^[A-Z_]+$ ]] || [ -z "$(secrets_row "$name" 2)" ]; then die "there is no secret of that name; ./install.sh secrets list shows them. Nothing was changed."; fi
   fi
   [ "$(id -u)" = 0 ] || die "run as root: the secrets are in $STACK_DIR/.env. Nothing was changed."
   [ -f "$STACK_DIR/.env" ] || die "nothing is installed in $STACK_DIR (there is no .env there). Set STACK_DIR if it lives elsewhere. Nothing was changed."

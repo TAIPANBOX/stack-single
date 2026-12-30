@@ -19,6 +19,7 @@
 #     crash      killed at calls to docker and at every rename and sync, and `resume` ends in the same place
 #
 # SECRETS_ALL=1 kills a run at twice as many renames and at every second call to docker. A sample is the default.
+# SECRETS_SHARD=I/N takes every Nth of them, for .github/workflows/secrets-every-stop.yml.
 # SECRETS_ONLY=REGEX runs the parts whose name matches, for the mutants in gates-have-teeth.sh.
 #
 # AND IT REFUSES TO REPORT OK ON NOTHING: no `# secrets:` block, or no part that ran, fails.
@@ -267,6 +268,8 @@ if a[0] == "compose":
 if a[0] == "ps":
     flaky("ps")
     lab = [x.split("=", 2) for x in a if x.startswith("label=")]
+    if any(x[1].endswith(".oneoff") and x[2] == "True" for x in lab):
+        end("".join(f"{n} {n}\n" for n in S["oneoffs"]))
     svc = next((x[2] for x in lab if x[1].endswith(".service")), None)
     got = [(s, c) for s, c in S["box"].items() if (svc in (None, s)) and (c["up"] or "-aq" in a or "-a" in a)]
     state = lambda c: (" running" if c["up"] else " exited") if ".State}}" in " ".join(a) else ""
@@ -282,6 +285,8 @@ if a[0] == "logs":
     end(S["box"][by_id(a[3])]["log"])
 if a[0] == "inspect":
     flaky("inspect")
+    if a[3] in S["oneoffs"]:
+        end("".join(f"{k}={v}\n" for k, v in S["oneoffs"][a[3]].items()) + "PATH=/bin\n")
     c, t = S["box"][by_id(a[3])], a[2]
     if "println" in t:
         end("".join(f"{k}={v}\n" for k, v in c["env"].items()) + "PATH=/bin\n")
@@ -372,9 +377,10 @@ for tool in mv sync; do
   cat >"$work/bin/$tool" <<STUB
 #!/bin/sh
 echo $tool >>"\$WORLD/moves"
+echo "$tool \$*" >>"\$WORLD/moves.args"
 n="\$(wc -l <"\$WORLD/moves" | tr -d ' ')"
 if [ "\${CRASH_MOVE:-}" = "\$n:before" ]; then kill -9 "\$RUN_PID"; exit 137; fi
-if [ -n "\${NO_MOVE:-}" ]; then case "\$*" in *\$NO_MOVE*) echo "mv: No space left on device" >&2; exit 1 ;; esac; fi
+if [ -n "\${NO_MOVE:-}" ] && [ "\$n" -ge "\${NO_MOVE_FROM:-0}" ]; then case "\$*" in *\$NO_MOVE*) echo "mv: No space left on device" >&2; exit 1 ;; esac; fi
 $real "\$@"; rc=\$?
 if [ "\${CRASH_MOVE:-}" = "\$n:after" ]; then kill -9 "\$RUN_PID"; exit 137; fi
 exit \$rc
@@ -419,10 +425,13 @@ ENV = {
     "tokenfuse-cloud": {"TOKENFUSE_CLOUD_KEYS": ["CLOUD_KEYS"]},
     "wardryx": {"WARDRYX_KEYS": ["WARDRYX_KEYS"], "WARDRYX_DB": ["POLICY_DB_DSN"], "WARDRYX_APPROVAL_SECRET": ["APPROVAL_SECRET"], "WARDRYX_PREVIEW_RECIPIENT": ["WARDRYX_PREVIEW_RECIPIENT"]},
     "scopyx": {"SCOPYX_KEYS": ["SCOPYX_KEYS"], "SCOPYX_WARDRYX_KEY": ["SCOPYX_WARDRYX_KEY"]},
+    "scopyx-browser": {"SCOPYX_KEYS": ["SCOPYX_KEYS"], "SCOPYX_WARDRYX_KEY": ["SCOPYX_WARDRYX_KEY"]},
     "typryx": {"TYPRYX_KEYS": ["TYPRYX_KEYS"]},
     "tokenfuse-mcp-broker": {"TOKENFUSE_MCP_KEYS": ["TOKENFUSE_MCP_KEYS"], "TOKENFUSE_MCP_SECRETS": ["TOKENFUSE_MCP_SECRETS"], "TOKENFUSE_WARDRYX_KEY": ["WARDRYX_GATEWAY"]},
     "vouchryx": {"VOUCHRYX_REVOKE_KEYS": ["VOUCHRYX_REVOKE_KEYS", "CONSOLE_REVOKE_KEY"], "VOUCHRYX_KEYRYX_ROOT_PIN": ["VOUCHRYX_KEYRYX_ROOT_PIN"]},
     "tokenfuse-gateway": {"TOKENFUSE_ADMIN_KEYS": ["GATEWAY_ADMIN"], "TOKENFUSE_DECLASSIFY_KEY": ["GATEWAY_DECLASSIFY_KEY"], "TOKENFUSE_CLOSURE_SECRET": ["CLOSURE_SECRET"], "TOKENFUSE_CLOUD_KEY": ["CLOUD_ADMIN"], "TOKENFUSE_WARDRYX_KEY": ["WARDRYX_GATEWAY"], "TOKENFUSE_CLIENT_KEYS": ["GATEWAY_CLIENT_KEYS"]},
+    "tokenfuse-gateway-openai": {"TOKENFUSE_ADMIN_KEYS": ["GATEWAY_ADMIN"], "TOKENFUSE_DECLASSIFY_KEY": ["GATEWAY_DECLASSIFY_KEY"], "TOKENFUSE_CLOUD_KEY": ["CLOUD_ADMIN"], "TOKENFUSE_WARDRYX_KEY": ["WARDRYX_GATEWAY"]},
+    "costcrew-run": {"ANTHROPIC_API_KEY": ["GATEWAY_COSTCREW_KEY"]},
     "console": {"TOKENFUSE_CLOUD_ADMIN_KEY": ["CLOUD_ADMIN"], "TOKENFUSE_GATEWAY_ADMIN_KEY": ["GATEWAY_ADMIN"], "WARDRYX_ADMIN_KEY": ["WARDRYX_ADMIN"], "GENARYX_COPILOT_FUSE_KEY": ["GENARYX_COPILOT_FUSE_KEY"]},
     "record-seal": {"TRAILRYX_KEYRYX_KID": ["TRAILRYX_KEYRYX_KID"]},
     "keyryx-witness": {"KEYRYX_WITNESS_DELEGATION_ROOT_PIN": ["KEYRYX_WITNESS_DELEGATION_ROOT_PIN"]},
@@ -443,7 +452,7 @@ class Box:
             Box.count += 1
             self.dir = f"{W}/box{Box.count}"
         self.stack = self.dir + "/stack"
-        off = flags.pop("off", [])
+        off = flags.pop("off", []) + ["costcrew-run"]  # a run of its own, which leaves no container
         asleep = flags.pop("asleep", [])
         own = flags.pop("own_keys", False)
         os.makedirs(self.stack)
@@ -461,10 +470,10 @@ class Box:
             f"SCOPYX_KEYS='{s['SCOPYX']}=agent://local.invalid/default-agent,{o['OPERATORSCOPYX']}=agent://mine/a,{s['SCOPYXAGENT']}=agent://local/agents/operator'", f"SCOPYX_WARDRYX_KEY='{s['WGATE']}'",
             f"TYPRYX_KEYS={s['TYPRYX']}=agent://local.invalid/default-agent", f"TOKENFUSE_MCP_KEYS={s['MCP']}:stack-single,{o['OPERATORMCP']}:mine,{s['DRILLB']}:drills-broker",
             f"TOKENFUSE_MCP_SECRETS='typryx_key={s['TYPRYX']},scopyx_key_operator={s['SCOPYXAGENT']},crm_key={o['OPERATORVAULT']}'", "TOKENFUSE_MCP_SECRET_SCOPES='typryx_key=tools:ask|ask_freeform|list_questions'",
-            f"VOUCHRYX_REVOKE_KEYS={s['VREVOKE']},{o['OPERATORREVOKE']}", f"OPENAI_DOOR_CLIENT_KEYS='{o['OPENAIDOOR']}:chat'", f"CONSOLE_REVOKE_KEY={s['CREVOKE']}", f"CLOSURE_SECRET={s['CLOS']}", "GATEWAY_BIND=127.0.0.1", f"# was {s['WGATE']}x before",
+            f"VOUCHRYX_REVOKE_KEYS={s['VREVOKE']},{o['OPERATORREVOKE']}", f"OPENAI_DOOR_CLIENT_KEYS='{o['OPENAIDOOR']}:chat'", f"CONSOLE_REVOKE_KEY={s['CREVOKE']}", f"CLOSURE_SECRET={s['CLOS']}", "GATEWAY_BIND=127.0.0.1", f"# was {s['WGATE']}x before", f"# and {s['WGATE']}_x, y-{s['WGATE']}",
             f"GENARYX_COPILOT_FUSE_KEY='{s['FELYX']}'", f"GATEWAY_AGENT_KEY='{o['AGENTKEY']}'", f"GATEWAY_DRILLS_KEY='{s['DRILLS']}'", f"GATEWAY_BROKER_KEY='{s['BROKER']}'", f"GATEWAY_AGENT_KEYS='{o['NAMEDKEY']}:agent-recon'",
             f"GATEWAY_CLIENT_KEYS='{s['FELYX']}:felyx,{o['AGENTKEY']}:agents,{s['DRILLS']}:drills,{s['BROKER']}:broker,{s['MCP']}:stack-single,{s['DRILLB']}:drills-broker,{o['NAMEDKEY']}:agent-recon'",
-            "WARDRYX_PREVIEW_RECIPIENT='hpke:647a:R0_public-half'", "VOUCHRYX_SIGNER='keyryx'", f"TRAILRYX_KEYRYX_KID={kid(2)}", f"VOUCHRYX_KEYRYX_ROOT_PIN='{kid(3)},{kid(4, True)}'"]
+            "WARDRYX_PREVIEW_RECIPIENT='hpke:647a:R0_public-half'", "VOUCHRYX_SIGNER='keyryx'", "VOUCHRYX_ISSUER='https://issuer.example'", f"TRAILRYX_KEYRYX_KID={kid(2)}", f"VOUCHRYX_KEYRYX_ROOT_PIN='{kid(3)},{kid(4, True)}'"]
         if not own:
             self.env0.append("GATEWAY_IDENTITY_MINTED='1'")
         self.write(".env", "\n".join(self.env0) + "\n")
@@ -486,7 +495,7 @@ class Box:
         self.vols0 = {v: self.tree(f"{self.dir}/vols/{v}") for v in VOLS}
         json.dump(ENV, open(self.dir + "/env.json", "w")); json.dump(MOUNTS, open(self.dir + "/mounts.json", "w"))
         open(self.dir + "/now", "w").write(str(T)); open(self.dir + "/calls", "w").close(); open(self.dir + "/moves", "w").close()
-        self.put(dict(serial=20, calls=0, db=s["DB"], box={}, flaky={}, silent=[], broken=[], keeps={}, approvals=[], policy_bad=False, no_console=False, head_at=T, starts=[], stops=[], shown=[]))
+        self.put(dict(serial=20, calls=0, db=s["DB"], box={}, flaky={}, silent=[], broken=[], keeps={}, oneoffs={}, approvals=[], policy_bad=False, no_console=False, head_at=T, starts=[], stops=[], shown=[]))
         st, e = self.get(), self.env()
         for i, svc in enumerate(ENV):
             if svc in off:
@@ -550,7 +559,7 @@ class Box:
         s, e = self.get(), self.env()
         old = {n: v for n, v in self.old.items() if n not in untouched}
         for n, v in old.items():
-            hits = [l.split("=")[0] for l in (self.read(".env") or "").splitlines() if re.search(rf"(?<![A-Za-z0-9]){v}(?![A-Za-z0-9])", l)]
+            hits = [l.split("=")[0] for l in (self.read(".env") or "").splitlines() if re.search(rf"(?<![A-Za-z0-9_-]){v}(?![A-Za-z0-9_-])", l)]
             if hits:
                 fail(f"{what}: .env still holds the old {n} in {hits}")
         w = e["WARDRYX_KEYS"].split(",")
@@ -563,7 +572,7 @@ class Box:
         for v in self.outside.values():
             if v not in self.read(".env"):
                 fail(f"{what}: a key of somebody outside the box was changed")
-        if f"SMTP_PASS='{ODD}'" not in self.read(".env").splitlines() or f"# was {self.old['WGATE']}x before" not in self.read(".env").splitlines():
+        if f"SMTP_PASS='{ODD}'" not in self.read(".env").splitlines() or f"# was {self.old['WGATE']}x before" not in self.read(".env").splitlines() or f"# and {self.old['WGATE']}_x, y-{self.old['WGATE']}" not in self.read(".env").splitlines():
             fail(f"{what}: a line of .env that holds no rotated secret was changed")
         if [l.split("=")[0] for l in self.env0 if l.split("=")[0] not in PINS] != [l.split("=")[0] for l in self.read(".env").splitlines() if l.split("=")[0] not in PINS]:
             fail(f"{what}: a line of .env is gone, or in another place")
@@ -635,6 +644,20 @@ def _():
         fail("an install does not stop at a rotation that is open each time it takes the lock")
     if re.search(r"rm -rf? [^\n]*retired-\$stamp\"?(?:\s|$)|rm -rf \"\$\(rekey_dir|docker volume rm", code):
         fail("the block deletes what was to be moved aside")
+    # The model's table of who holds what against compose.yaml, which is what a box runs.
+    ends = {e for l in re.search(r"^SECRETS_TABLE='(.*?)'$", src, re.M | re.S).group(1).split("\n") if l.split("|")[1] in ("internal", "minted") for e in l.split("|")[2].split()}
+    svc, pairs = None, 0
+    for l in open("compose.yaml"):
+        m = re.match(r"  ([a-z][a-z0-9-]*):\s*$", l)
+        svc = m.group(1) if m else svc
+        r = None if l.lstrip().startswith("#") else re.match(r"\s+([A-Z][A-Z0-9_]*):", l)
+        for var in re.findall(r"(?<!\$)\$\{([A-Z][A-Z0-9_]*)", l) if r else []:
+            if var in ends:
+                pairs += 1
+                if var not in ENV.get(svc, {}).get(r.group(1), []):
+                    fail(f"compose hands {var} to {svc} and the model does not know")
+    if pairs < 25:
+        fail(f"only {pairs} rotated values were read from compose.yaml, so this measured nothing")
     for want in ("internal|", "secrets_judge", "secrets_stale"):
         if want not in code:
             fail(f"the block has no {want}, so this measured nothing")
@@ -646,7 +669,7 @@ def _():
     rc, out = b.run("secrets", "list")
     if rc != 0 or b.look() != before:
         fail(f"list: ended {rc} or changed something: {tail(out)}")
-    for want in (r"WARDRYX_GATEWAY +internal +agree", r"GATEWAY_AGENT_KEY +external", r"CUSTODY_ROOT +custody", r"RECORD_SEAL_KEY +internal +agree", r"UPSTREAM_KEYS\n +make a new key at the model provider"):
+    for want in (r"WARDRYX_GATEWAY +internal +agree", r"GATEWAY_AGENT_KEY +external", r"CUSTODY_ROOT +custody", r"RECORD_SEAL_KEY +internal +agree", r"UPSTREAM_KEYS\n +make a new key at the model provider", r"TUNNEL_SERVER_KEY\n +\S.*agent-stack_wgstate", r"TLS_KEYS\n +\S.*agent-stack_caddydata"):
         if not re.search(want, out):
             fail(f"list: does not show {want}")
     for want in (r"OPENAI_DOOR_CLIENT_KEYS\n +\S", r"SCOPYX_KEYS: agent://mine/a\n", r"TOKENFUSE_MCP_KEYS: mine\n", r"VOUCHRYX_REVOKE_KEYS: entry 2\n", r"TOKENFUSE_MCP_SECRETS: crm_key\n", r"CLOUD_KEYS: default:viewer\n"):
@@ -673,6 +696,9 @@ def _():
     if rc != 0:
         fail(f"rotate the class: ended {rc}: {tail(out)}")
     b.settled("rotate the class")
+    for want in ("agent calls are refused", "approvals already given", "docker logs"):
+        if want not in out.split("every new value is in place")[0]:
+            fail(f"rotate the class: what stops is not said before it starts: {want}")
     shown = {v for _, _, v in b.get()["shown"]}
     for n in b.old:
         if n not in ("DB", "APPR", "CLOS", "SCOPYXAGENT") and b.old[n] not in shown:
@@ -717,6 +743,24 @@ def _():
     if any(b.old[n] not in b.read(".env") for n in ("FELYX", "DRILLS", "BROKER", "MCP", "DRILLB")):
         fail("rotate with the operator's keys: a key of the operator's own file was changed on the box alone")
 
+@part("one value under two names")
+def _():
+    for args in (ALL, REKEY):
+        b = Box()
+        b.write(".env", b.read(".env").replace(b.old["GADMIN"], b.old["CLOUDS"]))
+        before = b.look()
+        rc, out = b.run(*args, **W_)
+        if rc == 0 or "hold one value" not in out or "Nothing was changed" not in out or b.look() != before or b.journal():
+            fail(f"one value under two names, {args[1]}: ended {rc} or changed something: {tail(out)}")
+
+@part("a one-off")
+def _():
+    b = Box()
+    b.set(oneoffs={"agent-stack-drill-run-1": {"KEY": b.old["DRILLS"]}, "agent-stack-drill-run-2": {"KEY": "nothing-of-ours"}})
+    rc, out = b.run(*ALL)
+    if rc != 0 or "docker rm agent-stack-drill-run-1" not in out or "drill-run-2" in out:
+        fail(f"a one-off with an old value is not named, or another is: {rc}: {tail(out)}")
+
 @part("a stopped plane")
 def _():
     # `docker start` brings a stopped container back with the environment it was made with.
@@ -736,6 +780,12 @@ def _():
         if rc != 0:
             fail(f"a stopped plane that {what}: resume ended {rc}: {tail(out)}")
         b.settled(f"a stopped plane that {what}", untouched=[n for n in b.old if n not in ("SCOPYX", "SCOPYXAGENT")], asleep=["scopyx"])
+
+    # The gateway does not answer while a plane it needs is stopped: the message says which are.
+    b = Box(asleep=["tokenfuse-cloud"], silent=["tokenfuse-gateway"])
+    rc, out = b.run("secrets", "rotate", "GATEWAY_ADMIN", "--why", "x")
+    if rc == 0 or "Stopped on this box, which another plane can need: tokenfuse-cloud." not in out:
+        fail(f"a stopped plane another needs is not named: {rc}: {tail(out)}")
 
 @part("refused")
 def _():
@@ -797,7 +847,10 @@ def stops(what, args, out_has, heal, untouched=(), rekey=False, box=None, env=No
     if rc == 0 or b.marks()[-1:] == ["good"] or "secrets resume" not in out or not re.search(out_has, out):
         fail(f"{what}: ended {rc} with {b.marks()}: {tail(out)}")
     heal(b)
+    first = b.env() if "swapped" in b.marks() else None
     rc, out = b.run("secrets", "resume")
+    if first and not rekey and b.env() != first:
+        fail(f"{what}: resume ended with a value the first run did not make: {[k for k, v in b.env().items() if first.get(k) != v]}")
     if rc != 0:
         fail(f"{what}: resume ended {rc}: {tail(out)}")
     b.settled(what, untouched, pins_too=rekey)
@@ -862,6 +915,20 @@ def _():
             fail(f"a full disk {what}: resume ended {rc}: {tail(out)}")
         if "intent" in b.marks():
             b.settled(f"a full disk {what}")
+
+@part("a full disk inside a rekey")
+def _():
+    # The rotation that is a part of a rekey begins when custody is new already.
+    probe = Box(); probe.run(*REKEY, **W_)
+    room = [i + 1 for i, l in enumerate(open(probe.dir + "/moves.args")) if l.startswith("mv ") and l.rstrip().endswith(".keys-room")]
+    b = Box()
+    rc, out = b.run(*REKEY, NO_MOVE=".keys-room", NO_MOVE_FROM=room[-1], **W_)
+    if len(room) != 2 or rc == 0 or "secrets resume" not in out or "Nothing was changed" in out:
+        fail(f"a full disk inside a rekey: ended {rc} and says that nothing was changed, or not how to go on: {tail(out)}")
+    rc, out = b.run("secrets", "resume")
+    if rc != 0:
+        fail(f"a full disk inside a rekey: resume ended {rc}: {tail(out)}")
+    b.settled("a full disk inside a rekey", pins_too=True); b.rekeyed("a full disk inside a rekey")
 
 @part("a link in a directory's place")
 def _():
@@ -930,6 +997,10 @@ def _():
         fail("rekey: the held calls whose preview is lost are not counted and named")
     if out.index("held call(s)") > out.index("custody revoked"):
         fail("rekey: the held calls are named after the change began")
+    if "a peer site that pins this site's key set still takes the old root" not in out or "https://issuer.example/.well-known/jwks.json" not in out:
+        fail("rekey: a peer is not told")
+    if "docker logs" not in out.split("custody revoked")[0]:
+        fail("rekey: the plan does not say that the planes lose their logs")
     if not re.search(r"SMTP_PASS\n.*GATEWAY_AGENT_KEY|GATEWAY_AGENT_KEY\n", out) or "after-a-compromise.md" not in out:
         fail("rekey: the secrets outside the box are not listed at the end")
     ev = open(f"{b.dir}/vols/events/keyryx-custody.ndjson").read()
@@ -958,6 +1029,14 @@ def _():
     if rc != 0 or "custody does not answer" not in out:
         fail(f"rekey, custody dead: ended {rc}: {tail(out)}")
     b.settled("rekey, custody dead", pins_too=True); b.rekeyed("rekey, custody dead")
+    b = Box()  # custody answers, and every key it has is revoked
+    st = json.loads(b.vols0["keyryxstate"]["state.json"])
+    for k in st["keys"]:
+        k["state"] = "revoked"
+    b.vol("keyryxstate", "state.json", json.dumps(st))
+    rc, out = b.run(*REKEY, **W_)
+    if rc != 0:
+        fail(f"rekey, every key revoked: ended {rc}: {tail(out)}")
     b = Box(off=["keyryx-witness"])
     rc, out = b.run(*REKEY, **W_)
     if rc != 0 or "no witness ran on this box" not in out:
@@ -997,6 +1076,15 @@ def _():
         fail("back by hand: custody's state does not open under the root that was put back")
     if b.journal() or any(p in b.env() for p in PINS):
         fail("back by hand: the box is still held by the open rekey, or keeps a pin of a revoked key")
+    # A run that was killed prints nothing, so the list and status say it.
+    b = Box()
+    b.run(*REKEY, CRASH_AT=f"{stop + 1}:before", **W_)
+    rc, out = b.run("secrets", "list")
+    if "emptied" in b.marks() or "Or go back" not in out or "mv .secrets-history" not in out:
+        fail(f"back by hand: a rekey that was killed early does not say how to undo it: {b.marks()}: {tail(out)}")
+    rc, out = b.run("keys", "list")
+    if "NOT FINISHED: the rekey of custody" not in out:
+        fail(f"back by hand: keys list does not name the open rekey: {tail(out)}")
     # Past the point of no return nothing offers a way back.
     b = Box(flaky={"volume": [6, 1]})
     rc, out = b.run(*REKEY, **W_)
@@ -1010,12 +1098,38 @@ def _():
     before = b.look()
     fn = lambda name: re.search(rf"^{name}\(\) \{{.*?^\}}$", src, re.M | re.S).group(0)
     top = src[:src.index("\n# keys: begin")]
-    script = re.search(r"^# keys: begin$.*?^# keys: end$", src, re.M | re.S).group(0) + "\n" + block + '\ndie() { echo "!! $*"; exit 1; }\nif [ "$1" = install ]; then secrets_install_guard; else secrets_unfinished; fi\n'
+    script = fn("rollback_reason_ok") + "\n" + re.search(r"^# keys: begin$.*?^# keys: end$", src, re.M | re.S).group(0) + "\n" + block + '\ndie() { echo "!! $*"; exit 1; }\nnote() { echo "$*"; }\nif [ "$1" = install ]; then secrets_install_guard; else secrets_unfinished; fi\n'
     open(b.dir + "/lift.sh", "w").write("set -euo pipefail\n" + script)
     env = dict(PATH=f"{W}/bin:/usr/bin:/bin", STACK_DIR=b.stack, WORLD=b.dir, TOOL_HOLD_ON="")
     r = subprocess.run(["bash", b.dir + "/lift.sh", "install"], env=env, capture_output=True, text=True)
     if r.returncode == 0 or "secrets resume" not in r.stdout:
         fail(f"an install starts planes in the middle of a rotation: {r.returncode}: {tail(r.stdout + r.stderr)}")
+    def install(b, **more):
+        shutil.copy(lift, b.dir + "/lift.sh")
+        r = subprocess.run(["bash", b.dir + "/lift.sh", "install"], env=dict(env, STACK_DIR=b.stack, WORLD=b.dir, **more), capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+    lift = b.dir + "/lift.sh.0"
+    shutil.copy(b.dir + "/lift.sh", lift)
+    if "swapped" not in b.marks():
+        fail(f"an install over an open rotation: it was cut off too early to measure: {b.marks()}")
+    for reason, ok in (("a plane needs the fixed image", True), ('a "bad" one', False)):
+        rc, out = install(b, SECRETS_UNFINISHED_OK=reason)
+        if (rc == 0) != ok or (ok and (reason not in out or "secrets resume" not in out)):
+            fail(f"an install over an open rotation, with the reason {reason!r}: ended {rc}: {tail(out)}")
+    early = Box(); early.run(*ALL, CRASH_AT="12:before")
+    rc, out = install(early, SECRETS_UNFINISHED_OK="x y")
+    if rc == 0 or "swapped" in early.marks() or not early.marks():
+        fail(f"an install went on over a rotation that has not reached .env: {early.marks()}")
+    half = Box(); half.run(*REKEY, CRASH_AT="60:before", **W_)
+    rc, out = install(half, SECRETS_UNFINISHED_OK="x y")
+    if rc == 0 or not half.marks():
+        fail(f"an install went on over an open rekey: {half.marks()}")
+    done = Box(); done.run("secrets", "rotate", "GATEWAY_BROKER_KEY", "--why", "x")
+    left = done.retired("secrets")[0] + "/values"
+    done.write(left, "old\tvalues\n")
+    rc, out = install(done)
+    if rc != 0 or done.read(left) is not None:
+        fail(f"an install leaves the old values of a finished rotation on the disk: {rc}")
     r = subprocess.run(["bash", b.dir + "/lift.sh", "status"], env=env, capture_output=True, text=True)
     if r.returncode != 0 or "NOT FINISHED" not in r.stdout or b.look() != before:
         fail(f"status does not name an open rotation: {r.returncode}: {tail(r.stdout + r.stderr)}")
@@ -1031,6 +1145,8 @@ def crashes(what, args, step, rekey):
     side = lambda i: "before" if i % 2 else "after"
     points = [dict(CRASH_AT=f"{i}:{side(i // step)}") for i in range(1, n + 1, 2 if every else step)]
     points += [dict(CRASH_MOVE=f"{i}:{s}") for i in range(1, moves + 1) for s in ("before", "after") if every or s == side(i)]
+    part_, of = map(int, os.environ.get("SECRETS_SHARD", "1/1").split("/"))
+    points = points[part_ - 1::of]
     print(f"   {what}: {n} calls to docker, {moves} renames and syncs, {len(points)} points", flush=True)
     def one(p):
         b = Box()

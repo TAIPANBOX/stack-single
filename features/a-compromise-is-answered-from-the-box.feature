@@ -72,3 +72,36 @@ Feature: A secret somebody else had is changed from the box, at every end
     # -> gates-have-teeth.sh "secrets-verb: held calls wardryx did not list are none"
     # -> gates-have-teeth.sh "secrets-verb: a way back is offered after the volumes are emptied"
     # -> gates-have-teeth.sh "secrets-verb: what was typed is repeated"
+
+  Scenario: a key a container makes for itself is listed as well
+    Given a volume keeps a private key that no line of .env names
+    When the operator lists the secrets
+    Then its row says where it is and what to do
+    # -> gates-have-teeth.sh "minted-secret: a volume nobody said holds no key"
+    # -> gates-have-teeth.sh "minted-secret: a webhook is handed to a service"
+    # -> gates-have-teeth.sh "minted-secret: a key is made with wg genkey"
+
+  Scenario: an install can put right a plane that keeps a rotation open
+    Given the new values are all in .env and one plane does not take them
+    When the operator installs with a written reason
+    Then the install goes on, and never over a rekey
+    # -> gates-have-teeth.sh "secrets-verb: an install goes on over an open rekey"
+
+  Scenario: the operator is told what a change costs and what it leaves
+    When a rotation or a rekey runs
+    Then it says before it starts what stops, and at the end who still holds an old key
+    # -> gates-have-teeth.sh "secrets-verb: a rekey says that nothing was changed"
+    # -> gates-have-teeth.sh "secrets-verb: a one-off with an old value is passed over"
+    # -> gates-have-teeth.sh "secrets-verb: a peer is not told"
+    # -> gates-have-teeth.sh "secrets-verb: what stops is not said at the terminal"
+
+  Scenario: a rekey that was killed early is put back by hand
+    When the operator lists the secrets
+    Then the list prints the commands that put everything back
+    # -> gates-have-teeth.sh "secrets-verb: a killed rekey does not say how to go back"
+
+  Scenario: a rotation that could not be judged does not start
+    Given two names hold one value, or a plane is given a value the checks do not know
+    Then the change is refused, or the gate is red
+    # -> gates-have-teeth.sh "secrets-verb: two names hold one value"
+    # -> gates-have-teeth.sh "secrets-verb: the model does not know who holds a value"
