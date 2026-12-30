@@ -77,6 +77,9 @@ discard_copy() {
 trap discard_copy EXIT
 
 set -uo pipefail
+# The one case of volumes-are-reowned.sh that is about size alone (200000 files): small here, where the gate runs once
+# for each planted fault and none of them is about size. The gate's own run keeps the full number.
+export REOWN_MANY=2000
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
 # Two switches, read before anything else. Unset, a run is the whole list.

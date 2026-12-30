@@ -335,9 +335,10 @@ else
   rc=0
   if docker version --format '{{.Server.Version}}' >/dev/null 2>&1; then
     where="the pinned busybox"
+    # /vol is a volume, as on a box: the container's own layer is another file system and costs other memory.
     docker run --rm --network none --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
       --pids-limit "${PIDS:-32}" --memory "${MEM:-64m}" --memory-swap "${MEM:-64m}" \
-      --security-opt no-new-privileges -v "$scratch/cases:/cases:ro" -e R= -e MODEL= -e T=/t -e BODY=/cases/init-volumes.sh \
+      --security-opt no-new-privileges -v /vol -v "$scratch/cases:/cases:ro" -e R= -e MODEL= -e T=/t -e MANY="${REOWN_MANY:-200000}" -e BODY=/cases/init-volumes.sh \
       "$IMG" sh -c 'mkdir /t && exec sh /cases/cases.sh' >"$scratch/cases.out" 2>&1 || rc=$?
   else
     where="a book of owners (no Docker here; CI runs the pinned busybox)"
@@ -347,8 +348,8 @@ else
       sh scripts/testdata/reown/cases.sh >"$scratch/cases.out" 2>&1 || rc=$?
   fi
   grep '^FAIL ' "$scratch/cases.out" | sed "s#$scratch/model##g" || true
-  if [ "$rc" -ne 0 ] || ! grep -qx 'cases ok' "$scratch/cases.out"; then fail "the re-own is wrong in $where: $(tail -1 "$scratch/cases.out")"; fi
-  grep '^200000 files' "$scratch/cases.out" || true
+  if [ "$rc" -ne 0 ] || ! grep -qx 'cases ok' "$scratch/cases.out"; then fail "the re-own is wrong in $where (exit $rc): $(tail -4 "$scratch/cases.out")"; fi
+  grep '^[0-9]* files of an old user' "$scratch/cases.out" || true
   echo "the cases ran in $where"
 fi
 

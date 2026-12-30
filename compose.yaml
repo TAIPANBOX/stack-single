@@ -78,9 +78,11 @@ services:
     # uid is the whole of its job; with only the three capabilities that takes, each measured by
     # taking it out: CHOWN for chown, DAC_OVERRIDE to enter and create in a directory another uid
     # owns (keyryx's is 0700), FOWNER to chmod what another uid owns.
-    # PIDSNOTE
+    # Measured 2026-12-30 in the pinned image on a volume with a tree 60 folders deep and 200000 files of an old uid:
+    # 6 processes at most, whatever the depth. With nothing of it cached, as after a restart of the machine, it took
+    # 229 s under 64m, 133 s under 128m and 22 s under 256m: the shell needs 12 MiB, the kernel's file records the rest.
     pids_limit: 32
-    mem_limit: 64m
+    mem_limit: 256m
     cap_add:
       - CHOWN
       - DAC_OVERRIDE
@@ -2806,7 +2808,7 @@ services:
     profiles: ["finops"]
     <<: *baseline
     pids_limit: 32
-    mem_limit: 64m
+    mem_limit: 256m # the same work as init-volumes, measured there
     # chown and chmod over paths other uids own, for the few seconds it lives.
     cap_add:
       - CHOWN
