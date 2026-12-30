@@ -311,7 +311,7 @@ agent-conform https://github.com/TAIPANBOX/agent-stack-go/.github/workflows/rele
 costcrew https://github.com/TAIPANBOX/costcrew/.github/workflows/release.yml@refs/tags/v0.13.0
 genaryx https://github.com/TAIPANBOX/genaryx/.github/workflows/release.yml@refs/tags/v0.2.0
 heraldyx https://github.com/TAIPANBOX/heraldyx/.github/workflows/release.yml@refs/tags/v0.10.1
-idryx https://github.com/TAIPANBOX/idryx/.github/workflows/release.yml@refs/tags/v1.4.3
+idryx https://github.com/TAIPANBOX/idryx/.github/workflows/release.yml@refs/tags/v1.5.0
 keyryx https://github.com/TAIPANBOX/keyryx/.github/workflows/release.yml@refs/tags/v0.2.3
 mockryx https://github.com/TAIPANBOX/mockryx/.github/workflows/release.yml@refs/tags/v0.6.0
 scopyx https://github.com/TAIPANBOX/scopyx/.github/workflows/release.yml@refs/tags/v1.3.2
