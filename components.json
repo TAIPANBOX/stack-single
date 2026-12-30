@@ -122,7 +122,7 @@
         "pulls_images": [
           "ghcr.io/taipanbox/agent-conform:v2.1.0@sha256:ba5227acc8609ffb57d1331b5f0a4f86db49f3ae59ee312e7aa56b1e301debbf",
           "ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc",
-          "ghcr.io/taipanbox/genaryx:v0.3.0@sha256:232a66476d8625f3a53173ef0efdc62d7d5d4f00077e27c125d25236dc7fb1f7",
+          "ghcr.io/taipanbox/genaryx:v0.4.0@sha256:6643881a7304dcb1b8085a8e88698c6ebde17c7e2d459fa828444686b9c7ce23",
           "ghcr.io/taipanbox/heraldyx:v0.11.0@sha256:00f98ed70d570069c06fa388b29ee14c2bfe91cd83bbce69545df78689b0cf00",
           "ghcr.io/taipanbox/idryx:v1.6.0@sha256:834cdab694ab07a89aef7bc724a7ac97da315f571337aac3703ea94dbdbb4799",
           "ghcr.io/taipanbox/keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f",
@@ -133,7 +133,7 @@
           "ghcr.io/taipanbox/stack-wg:v1.8.1@sha256:8996ce01a5b8a9d38a71b711f06653e23b54d5ad3e1578669be49ae8c79ba3ae",
           "ghcr.io/taipanbox/tokenfuse-control-plane:v1.39.0@sha256:61b0b065b7bbc2c743deb4360294ca6a9b3c61604ebc49c547bd40e743b6139e",
           "ghcr.io/taipanbox/tokenfuse:v1.39.0@sha256:94888c2e03d913cfbf61f1f8b2b56ce7604128d6bf9e313f28fa6596ca5dd020",
-          "ghcr.io/taipanbox/trailryx-node:v1.9.0@sha256:04232c404843939ec4475339dceb2314e7d6076b42cf9c546018fd0098ff2f59",
+          "ghcr.io/taipanbox/trailryx-node:v1.10.0@sha256:4b5d32af628518a719ff7ab605b8b5111c9b71dd62423d3d5abae47e2cf56140",
           "ghcr.io/taipanbox/typryx:v0.7.2@sha256:fff4a5e71df601422797615179747e08c486db74aa3039c9d34821429b0b8f0f",
           "ghcr.io/taipanbox/vouchryx:v1.0.2@sha256:0aaf17ff07b47313fad59057432778bf36420e1fed8f6cf7c451be66cf9b55cd",
           "ghcr.io/taipanbox/wardryx:v2.11.0@sha256:5d15ceb8013e400eaffd20178295d70747fac4d6cee19c0af0dc63cafc9a79c5"

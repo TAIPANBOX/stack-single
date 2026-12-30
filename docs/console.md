@@ -204,7 +204,7 @@ All of it is Apache-2.0 and public, the console included: Genaryx went open on
 [`genaryx`](https://github.com/TAIPANBOX/genaryx) like anything else, and needs
 no token.
 
-The console runs genaryx's own release image, `ghcr.io/taipanbox/genaryx:v0.3.0`
+The console runs genaryx's own release image, `ghcr.io/taipanbox/genaryx:v0.4.0`
 (pinned by digest), signed by genaryx's release workflow and checked before it is pulled, like
 every image here. `BUILD_FROM_SOURCE=1` builds it from genaryx's own `Dockerfile` instead,
 which pulls the engine images it copies (wardryx, tokenfuse, trailryx-node) by digest, each checked

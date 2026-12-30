@@ -158,7 +158,7 @@ one after that. The root is the exception: its set is approved first, as said ab
 Each change is announced on the bus, in custody's own stream `keyryx-custody.ndjson`:
 `key_rotated` (info) and `key_revoked` (high). heraldyx reads it, so a revocation is mailed
 at the default `ALERT_MIN_SEVERITY` of `high` and a rotation goes in the digest. The record
-plane (trailryx 1.9.0) does not seal custody's two event types, so they are mailed and not in the
+plane (trailryx 1.10.0) does not seal custody's two event types, so they are mailed and not in the
 record; the console shows custody's state in its Keys tab, not the events themselves.
 - **a box installed before this release** keeps its old `alerts.ndjson` on the
   witness's state volume. Nothing reads it, and nothing deletes it.
