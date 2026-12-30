@@ -571,8 +571,16 @@ run_case "tool-hold-is-seeded: a policy file that was there is rewritten to ask 
 	"a policy file that was there is rewritten"
 run_case "tool-hold-is-seeded: a demand in a form the installer does not know is dropped" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "      else unclear = 1\n", "")')" \
+	"$(py 'edit("install.sh", "        else print \"unclear \" $0\n", "")')" \
 	"loses the demand on the next run, without a word"
+run_case "tool-hold-is-seeded: a rule that lets an id with no scheme by is not named" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\n", "\n")')" \
+	"is not named in one line"
+run_case "tool-hold-is-seeded: half a block is written" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "  block=\"$(tool_hold_block)\" || return 1\n  case \"$block\" in \x27# tool-hold: begin\x27*$\x27\\n\x27\x27# tool-hold: end\x27) ;; *) return 1 ;; esac\n", "  block=\"$(tool_hold_block)\" || true\n")')" \
+	"a block that was cut half way"
 run_case "tool-hold-is-seeded: the hold turned off and on forgets that it asked" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "\n  tool_hold_preview_keep\n", "\n")')" \

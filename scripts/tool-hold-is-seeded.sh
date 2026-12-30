@@ -331,7 +331,7 @@ grep -q ' check /etc /etc/wardryx/policy.yaml' "$d/state/log" || fail "B8: the i
 # B9. the floor asks for the preview on a new box, and a file that is there is never changed for it (CLAUDE.md
 # invariant 102). What runs is install.sh's own passage, from the preview key to the last block, so the order
 # and the question "is this box new" are the installer's and not this gate's.
-MAKE="$(sed -n '/^preview_key_apply$/,/^slo_policy_apply$/p' install.sh)"
+MAKE="$(sed -n '/^preview_key_apply$/,/^policy_file_check$/p' install.sh | sed '$d')"
 if ! grep -q '^  cat > policy.yaml' <<<"$MAKE" || ! grep -q '^tool_hold_policy_apply$' <<<"$MAKE"; then
 	fail "B9: install.sh does not make the preview key before it writes a new policy.yaml, so the floor cannot know whether a call can be shown"
 	exit 1
@@ -410,9 +410,9 @@ PY
 	[ "$(rc_of "$out")" = 0 ] || fail "B9: a floor that asks with $2 is refused: $out"
 	asks "$d" || fail "B9: a floor that asks for the preview with $2 loses the demand on the next run, without a word"
 	if [ "$1" = unclear ]; then
-		[ "$(grep -c 'does not read for sure' <<<"$out")" = 1 ] || fail "B9: a floor that asks with $2 is not told in one line how to write it"
+		[ "$(grep -c 'not plainly true or false' <<<"$out")" = 1 ] || fail "B9: a floor that asks with $2 is not told in one line how to write it"
 	else
-		grep -q 'does not read for sure' <<<"$out" && fail "B9: a floor that asks with $2 is called unreadable"
+		grep -q 'not plainly true or false' <<<"$out" && fail "B9: a floor that asks with $2 is called unreadable"
 	fi
 	grep -q 'was not changed' <<<"$out" && ! grep -q '^changed=0$' <<<"$out" && fail "B9: a run that changed policy.yaml says it was not changed ($2)"
 	run "$d" TOOL_HOLD=0 >/dev/null
@@ -434,15 +434,19 @@ asking plain 'the name last' 'b.replace("- name: tool-hold\n  target: \"*\"\n" +
 asking plain 'it as the first key' 'b.replace("- name: tool-hold\n  target: \"*\"\n" + L, "- require_preview: true\n  name: tool-hold\n  target: \"*\"\n")'
 asking plain 'the name in single quotes' 'b.replace("name: tool-hold\n", "name: \x27tool-hold\x27\n")'
 asking unclear 'a quoted value' 'b.replace(L, "  require_preview: \"true\"\n")'
-asking unclear 'yes' 'b.replace(L, "  require_preview: yes\n")'
+asking plain 'yes' 'b.replace(L, "  require_preview: yes\n")'
 asking unclear 'the value on the next line' 'b.replace(L, "  require_preview:\n    true\n")'
+asking plain 'On' 'b.replace(L, "  require_preview: On\n")'
+asking plain 'y' 'b.replace(L, "  require_preview: y\n")'
+asking unclear 'a word that is no boolean' 'b.replace(L, "  require_preview: enabled\n")'
+asking unclear 'the demand after a hash' 'b.replace("  target: \"*\"\n" + L, "  target: \"* # x\", require_preview: true\n")'
 asking unclear 'a tag' 'b.replace(L, "  require_preview: !!bool true\n")'
-asking unclear 'a rule on one line' 'b.replace("- name: tool-hold\n  target: \"*\"\n" + L + "  when_no_grant: hold\n", "- {name: tool-hold, target: \"*\", require_preview: true, when_no_grant: hold}\n")'
+asking plain 'a rule on one line' 'b.replace("- name: tool-hold\n  target: \"*\"\n" + L + "  when_no_grant: hold\n", "- {name: tool-hold, target: \"*\", require_preview: true, when_no_grant: hold}\n")'
 asking unclear 'an escape in the key' 'b.replace(L, "  \"require\\x5fpreview\": true\n")'
 asking unclear 'a merge' 'b.replace(L, "  <<: *ours\n")'
-[ "$forms" = 18 ] || fail "B9: $forms forms of the demand were tried, not 18"
+[ "$forms" = 22 ] || fail "B9: $forms forms of the demand were tried, not 22"
 # A plain false is an answer, and so is a comment: the floor does not ask, and the run says what to add.
-for no in '  require_preview: false' '  require_preview: False  # not here' '  # require_preview: true'; do
+for no in '  require_preview: false' '  require_preview: False  # not here' '  require_preview: no' '  require_preview: Off' '  require_preview: n' '  "require_preview" : false' '  # require_preview: true'; do
 	d="$(newbox)"
 	make_policy "$d" 1 >/dev/null
 	NO="$no" awk '$0 == "  require_preview: true" { print ENVIRON["NO"]; next } { print }' "$d/policy.yaml" >"$d/p" && mv "$d/p" "$d/policy.yaml"
@@ -452,6 +456,25 @@ for no in '  require_preview: false' '  require_preview: False  # not here' '  #
 	run "$d" TOOL_HOLD=0 >/dev/null
 	run "$d" TOOL_HOLD=1 >/dev/null
 	asks "$d" && fail "B9: a floor that said '$no' asks again after the hold was turned off and on"
+done
+
+# A rule of the operator's on agent://* lets an id with no scheme by: it is named in one line and stays as it is.
+d="$(newbox)"
+out="$(make_policy "$d" 1)"
+grep -q 'passes by' <<<"$out" && fail "B9: the rules this installer writes are said to let an agent by"
+{ printf -- '- name: ours\n  target: "agent://*"\n  deny_tool: [rm]\n- target: agent://* # all\n  name: second\n  max_steps: 9\n- name: fine\n  target: agent://acme.example/*\n  deny_tool: [rm]\n'; cat "$d/policy.yaml"; } >"$d/p" && mv "$d/p" "$d/policy.yaml"
+sum="$(cksum <"$d/policy.yaml")"
+out="$(make_policy "$d" 1)"
+[ "$(grep -c 'policy.yaml: ours, second target agent://\*, which' <<<"$out")" = 1 ] || fail "B9: a rule on agent://*, which an id with no scheme passes by, is not named in one line"
+[ "$sum" = "$(cksum <"$d/policy.yaml")" ] || fail "B9: naming a rule on agent://* changes policy.yaml"
+
+# Half a block is never written: one that stops after the target would load, and hold nothing.
+for half in 'printf "%s\n" "# tool-hold: begin (x)" "- name: tool-hold"; return 1' 'printf "%s\n" "# tool-hold: begin (x)" "- name: tool-hold"'; do
+	d="$(box)"
+	sum="$(cksum <"$d/policy.yaml")"
+	out="$(harness "$d" 'tool_hold_resolve; tool_hold_block() { eval "$HALF"; }; tool_hold_policy_apply' HALF="$half")" || true
+	[ "$(rc_of "$out")" != 0 ] || fail "B9: a block that was cut half way is written to policy.yaml"
+	[ "$sum" = "$(cksum <"$d/policy.yaml")" ] || fail "B9: a block that was cut half way changes policy.yaml"
 done
 
 # A policy file with no block (a box from before the hold) gets the hold as before, and the line to add.
