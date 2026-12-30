@@ -1600,7 +1600,7 @@ edit("install.sh", "  apt-get update -qq\n", "  apt-get update -qq\npii_config_r
 
 run_case "pii-config: the gateway image is not asked" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
-	"$(py 'edit("install.sh", "pii=(-e TOKENFUSE_PII_CONFIG=/etc/tokenfuse/identity/pii.json)", "pii=()")')" \
+	"$(py 'edit("install.sh", "=${PII_CONFIG_READ:+/etc/tokenfuse/identity/pii.json}", "=")')" \
 	"the gateway image was not given the file"
 
 run_case "pii-config: an image that does not know the setting is taken" fail \

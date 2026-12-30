@@ -7127,7 +7127,7 @@ identity_resolve() {
 # moves into place or removes.
 identity_check() {
   local img="$1" spec map="" stage name
-  local logs="" status="" left=40 orphans unbound pii=()
+  local logs="" status="" left=40 orphans unbound
   [ -n "$IDENTITY_DOOR" ] || die "internal: identity_check ran before identity_door named a door"
   # One name per STACK_DIR and door: a run cut short leaves its container behind,
   # and the next run on the same box removes it by this name before starting its
@@ -7164,7 +7164,6 @@ identity_check() {
   # The file of countries (section 0e), read by the same start.
   if [ -n "${PII_CONFIG_READ:-}" ]; then
     { cat "$PII_CONFIG_READ" >"$stage/pii.json" && chmod 0444 "$stage/pii.json"; } || die "could not stage the file of countries"
-    pii=(-e TOKENFUSE_PII_CONFIG=/etc/tokenfuse/identity/pii.json)
   fi
 
   docker rm -f "$name" >/dev/null 2>&1 || true
@@ -7180,7 +7179,7 @@ identity_check() {
       -e "TOKENFUSE_UPSTREAM=$ID_UPSTREAM" \
       -e TOKENFUSE_CLIENT_KEYS \
       -e "TOKENFUSE_IDENTITY_MAP=${map:+$IDENTITY_MAP_PATH}" \
-      ${pii[@]+"${pii[@]}"} \
+      -e "TOKENFUSE_PII_CONFIG=${PII_CONFIG_READ:+/etc/tokenfuse/identity/pii.json}" \
       -v "$stage:/etc/tokenfuse/identity:ro" \
       "$img" /usr/local/bin/tokenfuse >/dev/null \
     || die "could not start $img to check the identity files of $ID_LABEL. Nothing was changed."
