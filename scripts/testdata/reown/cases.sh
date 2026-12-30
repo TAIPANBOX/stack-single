@@ -51,10 +51,12 @@ cd() {
   if [ "$last" = .. ] && [ -n "${AWAY:-}" ] && [ "${PWD##*/}" = "$AWAY" ]; then mv "$PWD" "$V/traces/.old/away"; fi
   command cd "$@"
 }
+# What was given away is written out in parts: how many names had been given at each write.
+sync() { wc -l <"$T/log" >>"$T/synced"; }
 PRE
 body() { # FILE [VAR=VALUE...]: one run of it, as compose runs it
   f="$1"; shift
-  : >"$T/log"; : >"$T/hands"; : >"$T/open"; : >"$T/modes"
+  : >"$T/log"; : >"$T/hands"; : >"$T/open"; : >"$T/modes"; : >"$T/synced"
   if [ "${REAL:-}" = 1 ]; then cat "$f"; else cat "$T/pre" "$f"; fi >"$T/run" # REAL: nothing between the body and its tools
   env V="$V" T="$T" MODEL="$MODEL" "$@" sh -eu "$T/run" >"$T/out" 2>&1
 }
@@ -181,14 +183,24 @@ if [ -z "$MODEL" ]; then
     ( command cd "$V/typryx/many" && seq $((i + 1)) $((i + many / 10)) | sed 's/^/ledger-entry-/' | xargs touch )
     i=$((i + many / 10)); sync
   done
-  command chown -R 65532:65532 "$V/typryx"
+  command chown -R 65532:65532 "$V/typryx"; sync
   start="$(date +%s)"
   body "$BODY" || no "$many files of an old user: the one-shot ends non-zero: $(tail -1 "$T/out")"
-  echo "$many files of an old user in one folder were given away in $(($(date +%s) - start)) s"
+  echo "$many files of an old user in one folder were given away in $(($(date +%s) - start)) s, $(($(cat /sys/fs/cgroup/memory.peak 2>/dev/null || echo 0) / 1048576)) MiB at the peak"
   right_after "with $many files of an old user"
   rm -rf "$V/typryx/many"
 fi
 REAL=0
+
+# A folder of 5100 files: what was given away is written out on the way. The kernel cannot let go of a changed file
+# record before that, and without it the memory of the one-shot grows with the volume.
+mkdir "$V/typryx/part"
+( command cd "$V/typryx/part" && seq 5100 | sed 's/^/ledger-entry-/' | xargs touch )
+give -h 65532:65532 "$V/typryx/part/ledger-entry-1"
+body "$BODY" || no "5100 files: the one-shot ends non-zero: $(tail -1 "$T/out")"
+[ -s "$T/synced" ] || no "5100 files were given away and nothing was written out on the way, so memory grows with the volume"
+right_after "with 5100 files, written out in parts"
+rm -rf "$V/typryx/part"
 
 # A folder the running service removes during the walk is nobody's fault.
 old

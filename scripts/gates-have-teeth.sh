@@ -6865,6 +6865,11 @@ run_case "volumes-are-reowned: the archive is closed only when a look found some
 	"$(py 'edit("compose.yaml", "        chown 0:10001 /vol/events/wardryx-policy-archive\n        chmod 0750 /vol/events/wardryx-policy-archive\n", "        if [ -n \"$$(find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -print -quit)\" ]; then\n        chown 0:10001 /vol/events/wardryx-policy-archive\n        chmod 0750 /vol/events/wardryx-policy-archive\n        fi\n")')" \
 	"is looked at before root has taken and closed it"
 
+run_case "volumes-are-reowned: what was given away is never written out on the way" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit_all("compose.yaml", "given=0; sync -f . 2>/dev/null || sync; fi; }", "given=0; fi; }")')" \
+	"nothing was written out on the way"
+
 # This one needs the pinned busybox under the one-shot's own limits: a book of owners has no limit on processes.
 run_case "volumes-are-reowned: a deep tree runs the one-shot out of processes" fail \
 	'./scripts/volumes-are-reowned.sh' \
