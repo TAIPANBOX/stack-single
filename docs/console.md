@@ -21,8 +21,9 @@ through the console once you have one.
 
 The sequence for your first session:
 
-1. import the `.conf` file `install.sh` printed the path to (or scan the QR
-   it printed on that run) into your WireGuard client, and connect
+1. import the `.conf` file `install.sh` printed the path to into your WireGuard
+   client, and connect. The file holds the device's private key, so a QR of it is
+   printed only when the installer runs on a terminal (or with `SHOW_QR=1`)
 2. open `https://<your CONSOLE_DOMAIN>`, trusting this box's own CA first if
    you did not set `CLOUDFLARE_API_TOKEN` (see the next section)
 3. sign in with the password in the file the closing report names (`sudo cat` it,
@@ -153,7 +154,7 @@ into `./closure/secret`, readable only by the console. Nothing prints it, and a
 re-run keeps it. To turn closing off again, remove `CLOSURE_SECRET` and
 `CLOSURE_SECRET_FILE` from `.env` and run `docker compose up -d`.
 
-It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.39.0 and
+It needs tokenfuse v1.9.0 or later and console v1.1.34 or later. The images pinned here are tokenfuse v1.41.0 and
 the console from genaryx v0.4.0; an older image ignores the setting.
 
 ## Approvals and the console's approver key

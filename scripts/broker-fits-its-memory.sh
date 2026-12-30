@@ -15,7 +15,11 @@
 #      answer, 16 MiB a request), and calls x 35 x (answer + request) + 64 MiB for the process is within mem_limit;
 #   B. the request is no smaller than the 1 MiB typryx and scopyx take, so nothing they accept is refused on the way;
 #   C. scopyx and scopyx-browser cut a page at half the answer or less, so a long page arrives cut and marked, and
-#      not as an error. Half, because JSON writes some characters longer than the page does.
+#      not as an error. Half, because JSON writes some characters longer than the page does;
+#   D. the broker is tokenfuse v1.41.0 or later: before it, a request was read before its caller was known, and those
+#      requests were in no sum here.
+#      Over the ceiling up to 64 KiB of an admitted caller's body is still held for at most 5 s, out of the room the
+#      sum leaves under the limit.
 #
 # It refuses to report OK when it measured nothing: no compose render, or no such service.
 #
@@ -60,6 +64,12 @@ def number(service, name):
     return int(v)
 
 
+image = str(svc[BROKER].get("image") or "")
+rel = re.search(r":v(\d+)\.(\d+)\.(\d+)@sha256:", image)
+if not rel:
+    bad.append("the broker's image names no release by tag and digest, so what the broker reads before it knows the caller measured NOTHING")
+elif tuple(int(x) for x in rel.groups()) < (1, 41, 0):
+    bad.append("the broker's image is tokenfuse v%s.%s.%s: below v1.41.0 the broker reads a request before it knows the caller, so requests waiting at the door are outside this sum" % rel.groups())
 calls = number(BROKER, "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS")
 answer = number(BROKER, "TOKENFUSE_MCP_UPSTREAM_MAX_BODY_BYTES")
 request = number(BROKER, "TOKENFUSE_MAX_BODY_BYTES")

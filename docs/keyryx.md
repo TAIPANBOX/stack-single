@@ -103,8 +103,8 @@ vouchryx's own keys are not rotated by hand: it asks for a new one every 36 hour
 `keys revoke` takes a kid from the list, of a key that signs, waits or is retired. The key leaves every set
 at once and what it signed is refused. If it was the one that signs, custody has another at once and the pins
 move to it. wardryx and the tokenfuse doors restart where they hold the set, which costs their callers a
-few seconds. The kid of an ML-DSA-65 half of the root (`mldsa65:...`) is not taken: revoke the ES384 half, then
-rotate the root. Both commands take a reason, which goes in the journal.
+few seconds. The root has two halves, ES384 and ML-DSA-65 (`mldsa65:...`), and either
+is revoked by its kid (keyryx 0.2.4). To replace the other one too, rotate the root. Both commands take a reason, which goes in the journal.
 
 | What a change costs while it runs | |
 |---|---|
@@ -140,7 +140,7 @@ shows the set and pins it on trust, so read that list. If you changed the root y
 all of them. `./install.sh keys rekey --why '...'` starts custody and the witness from new roots
 ([after-a-compromise.md](after-a-compromise.md)).
 
-**By hand.** keyryx (pin `v0.2.3`) rotates and revokes only on its admin socket, inside custody's data
+**By hand.** keyryx (pin `v0.2.4`) rotates and revokes only on its admin socket, inside custody's data
 directory, for root and custody's own uid. There is no network admin key: keyryx refuses to
 start if `KEYRYX_ADMIN_KEYS` holds anything, and this launcher never sets it (CLAUDE.md
 invariant 86). The commands above use the same socket, and so can you:

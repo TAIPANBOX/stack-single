@@ -234,8 +234,8 @@ if a[0] == "compose":
         if a[5] == "revoke":
             st = custody()
             k = next(k for k in st["keys"] if k["kid"] == a[6])
-            if ":" in a[6]:
-                err('keyryx admin: "x" is not a key name or a kid\n')
+            if ":" in a[6].removeprefix("" if S.get("colon") else "mldsa65:"):  # keyryx 0.2.4; "colon": 0.2.3
+                err('keyryx admin: "%s" is not a key name or a kid\n' % a[6])
             was, k["state"], k["revoked"] = k["state"], "revoked", now
             announce("key_revoked", a[6])
             if was == "active":
@@ -381,7 +381,7 @@ if "-d" in a:
 print(datetime.fromtimestamp(t, timezone.utc).strftime(next(x for x in a if x.startswith("+"))[1:]))
 STUB
 printf '#!/bin/sh\n[ -n "${NOT_ROOT:-}" ] && echo 1000 || echo 0\n' >"$work/bin/id"
-printf '#!/bin/sh\nexit 0\n' >"$work/bin/chown"
+printf '#!/bin/sh\necho "$*" >>"$WORLD/chowns"\n' >"$work/bin/chown"
 # A rename and a sync are where the box changes with no call to docker, so a run is killed at each of them too.
 for tool in mv sync; do
   real=/bin/$tool
@@ -550,7 +550,7 @@ class Box:
         e = dict(PATH=f"{W}/bin:/usr/bin:/bin:/usr/sbin:/sbin", WORLD=self.dir, STACK_DIR=self.stack, HOME=self.dir, TMPDIR=self.dir)
         e.update({k: str(v) for k, v in env.items()})
         for _ in range(60):
-            r = subprocess.run(["bash", "-c", 'export RUN_PID=$$; exec "$BASH" "$0" "$@"', ROOT + "/install.sh", *args], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            r = subprocess.run(["bash", "-c", 'umask "${BOX_UMASK:-022}"; export RUN_PID=$$; exec "$BASH" "$0" "$@"', ROOT + "/install.sh", *args], env=e, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
             r.stdout = r.stdout.decode("utf-8", "replace")
             if r.returncode in (-11, 139):  # bash itself fell over
                 continue
@@ -1017,7 +1017,7 @@ def _():
         fail("rekey: the secrets outside the box are not listed at the end")
     ev = open(f"{b.dir}/vols/events/keyryx-custody.ndjson").read()
     for k in b.kids:
-        if ":" not in k and f'"key_revoked","data":{{"kid":"{k}"' not in ev:
+        if f'"key_revoked","data":{{"kid":"{k}"' not in ev:
             fail(f"rekey: {k} was not revoked in the stream the witness watches")
     if "covers the revocations" not in out:
         fail("rekey: the witness was not waited for before it was stopped")
@@ -1050,6 +1050,47 @@ def _():
     b.settled("a plane that is up again", pins_too=True); b.rekeyed("a plane that is up again")
     b = Box(lingers={"keyryx-witness": 10 ** 6})
     stops("a plane that never stops", REKEY, r"keyryx-witness still runs\.", lambda b: b.set(listed={}), rekey=True, box=b)
+
+@part("modes are not the umask's")
+def _():
+    def shape(b):
+        modes = {}
+        for p, ds, fs in os.walk(b.stack):
+            for n in ds + fs:
+                modes[os.path.relpath(os.path.join(p, n), b.stack)] = "%04o" % stat.S_IMODE(os.lstat(os.path.join(p, n)).st_mode)
+        owners = open(b.dir + "/chowns").read() if os.path.exists(b.dir + "/chowns") else ""
+        return modes, sorted(re.sub(r"\.(tmp|keys)\.[A-Za-z0-9]+|\.preview-mint\.\w+", ".tmp", re.sub(r"\S*/box\d+", "", l)) for l in owners.splitlines())
+    # What a container's uid enters or reads, and a wrapper's `umask 077` would close.
+    for args in (REKEY, ("secrets", "rotate", "--class", "internal", "--why", "ci"), ("keys", "revoke", "K05_".ljust(43, "x"), "--why", "ci")):
+        what, seen = " ".join(args[:2]), {}
+        for mask in ("022", "077"):
+            b = Box()
+            rc, out = b.run(*args, BOX_UMASK=mask, **W_)
+            if rc != 0:
+                fail(f"modes: {what} under umask {mask} ended {rc}: {tail(out)}")
+            seen[mask] = shape(b)
+        (m2, o2), (m7, o7) = seen["022"], seen["077"]
+        other = sorted(f"{f} {m2.get(f)}/{m7.get(f)}" for f in set(m2) | set(m7) if m2.get(f) != m7.get(f))
+        if other:
+            fail(f"modes: {what} leaves other modes under umask 077 than under 022 (022/077): {other[:8]}")
+        if o2 != o7:
+            fail(f"modes: {what} gives other owners under umask 077 than under 022: {sorted(set(o2) ^ set(o7))[:6]}")
+        if args == REKEY and m7.get("keyryx/sock") != "0755":
+            fail(f"modes: keys rekey under umask 077 leaves keyryx/sock {m7.get('keyryx/sock')}, and custody goes through it")
+    # A first install runs none of the above, and no box here can be installed: it is held by the line that decides.
+    head = open("install.sh").read().split("\nSTACK_VERSION=")[0]
+    if not re.search(r"(?m)^umask 022$", head):
+        fail("modes: install.sh does not set `umask 022` before it makes anything, so a first install under 077 closes what the containers read")
+
+@part("rekey with an older custody")
+def _():
+    b = Box(colon=True)
+    rc, out = b.run(*REKEY, **W_)
+    if rc != 0:
+        fail(f"rekey, older custody: ended {rc}: {tail(out)}")
+    if "older than keyryx 0.2.4" not in out or "1 ML-DSA-65" not in out or "KEYRYX_IMAGE" not in out:
+        fail(f"rekey, older custody: it does not say which keys custody would not revoke, and why: {tail(out)}")
+    b.settled("rekey, older custody", pins_too=True); b.rekeyed("rekey, older custody")
 
 @part("rekey with custody dead, with no witness, over an open change")
 def _():

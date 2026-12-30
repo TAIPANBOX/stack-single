@@ -2550,7 +2550,7 @@ run_case "typed-risk-signal: wardryx is pinned before when_absent" fail \
 
 run_case "typed-risk-signal: tokenfuse is pinned before it sent the tool call" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.39.0@sha256:94888c2e03d913cfbf61f1f8b2b56ce7604128d6bf9e313f28fa6596ca5dd020}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.41.0@sha256:d8105d4174b54d878672370a799dc10fb06b040c3f10a33c2624e07725f41e61}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
 	"the broker sends no tool_call to the policy plane before it"
 
 run_case "typed-risk-signal: install.sh starts the proxy profile unconditionally" fail \
@@ -2851,7 +2851,7 @@ run_case "bus-has-a-writer: the OpenAI door's file is not pre-created" fail \
 
 run_case "bus-names: the idryx pin goes back before the OpenAI door's row" fail \
 	'./scripts/bus-names-match-their-source.sh' \
-	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.6.0", "ghcr.io/taipanbox/idryx:v1.1.0")')" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.6.1", "ghcr.io/taipanbox/idryx:v1.1.0")')" \
 	"older than v1.2.0"
 
 run_case "bus-names: the heraldyx pin goes back before the OpenAI door's row" fail \
@@ -3106,13 +3106,28 @@ run_case "root-temp-files: a name beside a file mktemp made" fail \
 
 run_case "root-temp-files: the first device's step leaves its directory" fail \
 	'./scripts/root-temp-files-are-private.sh' \
-	"$(py 'edit("install.sh", "      cat \"$device_tmp/said\" >&2\n      rm -rf \"$device_tmp\"; device_tmp=\"\"\n", "      cat \"$device_tmp/said\" >&2\n")')" \
+	"$(py 'edit("install.sh", "      fi\n      rm -rf \"$device_tmp\"; device_tmp=\"\"\n    else\n", "      fi\n    else\n")')" \
 	"leaves a file behind"
 
 run_case "root-temp-files: a failed first device says nothing" fail \
 	'./scripts/root-temp-files-are-private.sh' \
-	"$(py 'edit("install.sh", "      sed \x27s/^/   /\x27 \"$device_tmp/said\" >&2\n", "")')" \
+	"$(py 'edit("install.sh", "        sed \x27s/^/   /\x27 \"$device_tmp/said\" >&2\n      else\n", "        :\n      else\n"); edit("install.sh", "\"$device_tmp/said\" || true; } | sed", "/dev/null || true; } | sed")')" \
 	"does not show what the console said"
+
+run_case "root-temp-files: the first device's key is printed where no terminal is" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "      if [ -t 2 ] || [ \"${SHOW_QR:-0}\" = 1 ]; then\n        cat ", "      if true; then\n        cat ")')" \
+	"private key is printed"
+
+run_case "root-temp-files: a failed first device prints the key into a log" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "grep -vE \x27█|▀|▄|PrivateKey\x27", "grep -vE \x27nothing-is-this\x27")')" \
+	"prints a key where stderr is no terminal"
+
+run_case "root-temp-files: SHOW_QR=1 shows nothing" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit_all("install.sh", "[ \"${SHOW_QR:-0}\" = 1 ]", "[ \"${SHOW_QR:-0}\" = never ]")')" \
+	"SHOW_QR=1 does not show"
 
 run_case "root-temp-files: another private directory is not a fault" pass \
 	'./scripts/root-temp-files-are-private.sh' \
@@ -3623,7 +3638,7 @@ run_case "finops: its root filesystem becomes writable" fail \
 
 run_case "finops: its image is unpinned" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}", "ghcr.io/taipanbox/costcrew:latest}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.15.0@sha256:97083ee11c8d095dcad14aaf23ec17d6011dd416a3bc718f8a760568ebb76f2e}", "ghcr.io/taipanbox/costcrew:latest}")')" \
 	"is not the pinned"
 
 run_case "finops: it is published on every address" fail \
@@ -3674,7 +3689,7 @@ run_case "finops: the console stops waiting for its one-shot" fail \
 
 run_case "finops: no console left to judge" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}", "${COSTCREW_IMAGE:-registry.invalid/costcrew}")')" \
+	"$(py 'edit("compose.yaml", "${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.15.0@sha256:97083ee11c8d095dcad14aaf23ec17d6011dd416a3bc718f8a760568ebb76f2e}", "${COSTCREW_IMAGE:-registry.invalid/costcrew}")')" \
 	"measured NOTHING about the FinOps console"
 
 # The rendering half: text a parser accepts and compose does not.
@@ -3764,7 +3779,7 @@ run_case "finops: the owner default changes" pass \
 
 run_case "finops: the pinned tag moves" pass \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}", "ghcr.io/taipanbox/costcrew:v0.6.1}")')"
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.15.0@sha256:97083ee11c8d095dcad14aaf23ec17d6011dd416a3bc718f8a760568ebb76f2e}", "ghcr.io/taipanbox/costcrew:v0.6.1}")')"
 
 run_case "finops: the loopback port moves" pass \
 	'./scripts/finops-is-opt-in.sh' \
@@ -5115,14 +5130,14 @@ json.dump(d, open("hardening-exceptions.json", "w"))')" \
 
 run_case "containers-carry-the-baseline: keyryx is pinned back to v0.1.3" fail \
 	'./scripts/containers-carry-the-baseline.sh' \
-	"$(py 'edit("compose.yaml", "keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f", "keyryx:v0.1.3@sha256:26d5d49cd4a67eb463f35895de96e628e2304183775bf031170e190c579c0147")')" \
+	"$(py 'edit("compose.yaml", "keyryx:v0.2.4@sha256:8137b5db69e2fe2a4c97c23c60518896a300c7d393d3790d03d7d6a914289f55", "keyryx:v0.1.3@sha256:26d5d49cd4a67eb463f35895de96e628e2304183775bf031170e190c579c0147")')" \
 	"keyryx is pinned at v0.1.3, below v0.1.4"
 
 run_case "containers-carry-the-baseline: keyryx is pinned by no digest (measured nothing)" fail \
 	'./scripts/containers-carry-the-baseline.sh' \
 	"$(py 'import re
 s = open("compose.yaml").read()
-s, n = re.subn(r"keyryx:v0\.2\.3@sha256:[0-9a-f]{64}", "keyryx:v0.2.3", s)
+s, n = re.subn(r"keyryx:v0\.2\.4@sha256:[0-9a-f]{64}", "keyryx:v0.2.4", s)
 assert n == 2
 open("compose.yaml", "w").write(s)')" \
 	"the custody under the three was measured against NOTHING"
@@ -7565,7 +7580,7 @@ run_case "costcrew-reads-spend: an idle door gets a file written for it" fail \
 
 run_case "costcrew-reads-spend: the console is pinned below the empty-folder fix" fail \
 	"$CRS" \
-	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.14.0@", "ghcr.io/taipanbox/costcrew:v0.10.2@")')" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.15.0@", "ghcr.io/taipanbox/costcrew:v0.10.2@")')" \
 	"older than v0.11.0"
 
 run_case "costcrew-reads-spend: install.sh stops checking the export" fail \
@@ -7607,7 +7622,7 @@ run_case "routines-run-by-default: the sweep is not started again after a reboot
 
 run_case "routines-run-by-default: the idryx pin goes back before --every" fail \
 	"$RBD" \
-	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.6.0", "ghcr.io/taipanbox/idryx:v1.4.3")')" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/idryx:v1.6.1", "ghcr.io/taipanbox/idryx:v1.4.3")')" \
 	"idryx 1.5.0 is the first that takes --every"
 
 run_case "routines-run-by-default: the sweep does not read the OpenAI door" fail \
@@ -7705,6 +7720,16 @@ run_case "broker-memory: the broker is gone (measured nothing)" fail \
 	'./scripts/broker-fits-its-memory.sh' \
 	"$(py 'edit("compose.yaml", "\n  tokenfuse-mcp-broker:\n", "\n  tokenfuse-mcp-door:\n")')" \
 	"measured NOTHING"
+
+run_case "broker-memory: the broker reads a request before its caller is known" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'import re
+s = open("compose.yaml").read()
+i = s.index("\n  tokenfuse-mcp-broker:\n")
+s2, n = re.subn(r"tokenfuse:v[0-9]+\.[0-9]+\.[0-9]+@", "tokenfuse:v1.40.0@", s[i:], count=1)
+assert n == 1
+open("compose.yaml", "w").write(s[:i] + s2)')" \
+	"is tokenfuse v1.40.0"
 
 run_case "broker-memory: fewer calls (must pass)" pass \
 	'./scripts/broker-fits-its-memory.sh' \
@@ -8129,7 +8154,7 @@ run_case "keyryx-custody: install.sh writes an admin key" fail \
 
 run_case "keyryx-custody: keyryx is pinned back to v0.1.5" fail \
 	"$KCA" \
-	"$(py 'edit_all("compose.yaml", "keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f", "keyryx:v0.1.5@sha256:967dd49907d48edea9cb0af926ec9beae39de31909ced8149eff1546200d99e7")')" \
+	"$(py 'edit_all("compose.yaml", "keyryx:v0.2.4@sha256:8137b5db69e2fe2a4c97c23c60518896a300c7d393d3790d03d7d6a914289f55", "keyryx:v0.1.5@sha256:967dd49907d48edea9cb0af926ec9beae39de31909ced8149eff1546200d99e7")')" \
 	"keyryx 0.2.0 is the first"
 
 run_case "keyryx-custody: heraldyx is pinned below 0.10.0" fail \
@@ -9154,6 +9179,25 @@ run_case "keys-verb: the witness is pinned to the pair that signs" fail \
 	"$(py 'within("install.sh", "keys_pins_of", "\"$(keys_served \"$1\")\"", "\"$KEYS_NOW\"")')" \
 	"rotate keyryx.delegation-root: KEYRYX_WITNESS_DELEGATION_ROOT_PIN in .env is"
 
+run_case "keys-verb: an ML-DSA half is refused again" fail \
+	'KEYS_ONLY="ML-DSA half" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "  case \"$name\" in keyryx.delegation-root.*) name=", "  case \"$kid\" in mldsa65:*) die \"not taken. Nothing was changed.\" ;; esac\n  case \"$name\" in keyryx.delegation-root.*) name=")')" \
+	"revoke the ML-DSA half: ended"
+
+run_case "keys-verb: keyryx is pinned back to v0.2.3" fail \
+	'KEYS_ONLY="static" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'import re
+s = open("compose.yaml").read()
+s, n = re.subn(r"keyryx:v[0-9]+\.[0-9]+\.[0-9]+@", "keyryx:v0.2.3@", s)
+assert n == 2
+open("compose.yaml", "w").write(s)')" \
+	"below v0.2.4"
+
+run_case "keys-verb: an older custody's refusal names no way out" fail \
+	'KEYS_ONLY="older custody" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "        [[ \"$kid\" != mldsa65:* ]] || die ", "        true || die ")')" \
+	"the refusal does not say"
+
 run_case "keys-verb: one 409 over a half that has not moved ends it" fail \
 	'KEYS_ONLY="one half moved" ./scripts/keys-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "keys_ask_rotate", "twice=0 left=5", "twice=1 left=5"); within("install.sh", "keys_ask_rotate", "    twice=0\n", "")')" \
@@ -9385,6 +9429,26 @@ run_case "minted-secret: a service mounts keys nobody gave a class" fail \
 	./scripts/every-minted-secret-has-a-rotation-class.sh \
 	"$(py 'edit("install.sh", "TYPRYX_OPENAI_KEY_FILE|typed\n", "TYPRYX_OPENAI_KEY_FILE|\n")')" \
 	"mounts ./typed into a service"
+
+run_case "secrets-verb: rekey passes over the ML-DSA halves" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "      if keys_admin revoke \"$kid\"; then said=", "      case \"$kid\" in mldsa65:*) continue ;; esac\n      if keys_admin revoke \"$kid\"; then said=")')" \
+	"was not revoked in the stream the witness watches"
+
+run_case "secrets-verb: an older custody's ML-DSA refusals are not named" fail \
+	'SECRETS_ONLY="older custody" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "case \"$kid:$KEYS_SAID\" in mldsa65:*", "case \"$kid:$KEYS_SAID\" in nothing:*")')" \
+	"it does not say which keys custody would not revoke"
+
+run_case "secrets-verb: a first install takes its modes from the caller's shell" fail \
+	'SECRETS_ONLY="modes are not" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "\numask 022\n", "\n:\n")')" \
+	"does not set \`umask 022\`"
+
+run_case "secrets-verb: a re-key under umask 077 closes custody's socket directories" fail \
+	'SECRETS_ONLY="modes are not" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "\numask 022\n", "\n:\n"); edit("install.sh", "chmod 0755 \"$kdir/sock\" || die", "true || die")')" \
+	"leaves keyryx/sock 0700"
 
 run_case "secrets-verb: an entry the operator added is not named" fail \
 	'SECRETS_ONLY="^list" ./scripts/secrets-verb-is-safe.sh' \

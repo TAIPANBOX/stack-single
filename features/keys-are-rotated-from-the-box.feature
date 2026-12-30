@@ -142,3 +142,25 @@ Feature: A key is rotated or revoked from the box with one command
     # -> gates-have-teeth.sh "keys-verb: there is no compose.yaml (measured nothing)"
     # -> gates-have-teeth.sh "keys-verb: the witness is never handed its pin"
     # -> gates-have-teeth.sh "keys-verb: a reworded comment is not a fault"
+
+  Scenario: the ML-DSA-65 half of the root is revoked by its kid
+    Given custody runs keyryx 0.2.4, whose command line takes a kid that begins with mldsa65:
+    When a person revokes that half, or rekeys the box after a compromise
+    Then custody is asked for it by its kid, and the pins move as they do for the other half
+    # -> gates-have-teeth.sh "keys-verb: an ML-DSA half is refused again"
+    # -> gates-have-teeth.sh "secrets-verb: rekey passes over the ML-DSA halves"
+
+  Scenario: a custody older than keyryx 0.2.4 refuses the ML-DSA-65 half
+    Given KEYRYX_IMAGE names a custody whose command line takes no colon
+    When a person revokes that half
+    Then the change is closed as refused, nothing moves, and the message names how to get on
+    # -> gates-have-teeth.sh "keys-verb: an older custody's refusal names no way out"
+    # -> gates-have-teeth.sh "keys-verb: keyryx is pinned back to v0.2.3"
+    # -> gates-have-teeth.sh "secrets-verb: an older custody's ML-DSA refusals are not named"
+
+  Scenario: a closed shell umask closes nothing a container reads
+    Given the shell that runs the installer has umask 077
+    When the box is re-keyed
+    Then every file and directory has the mode and owner it has under umask 022
+    # -> gates-have-teeth.sh "secrets-verb: a first install takes its modes from the caller's shell"
+    # -> gates-have-teeth.sh "secrets-verb: a re-key under umask 077 closes custody's socket directories"

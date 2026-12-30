@@ -34,3 +34,9 @@ Feature: the MCP broker fits its memory
     Given an operator lets fewer calls in at once
     Then the gate still passes
     # -> gates-have-teeth.sh "broker-memory: fewer calls (must pass)"
+
+  Scenario: a request waits for its place before it is read
+    Given the broker pinned at a release below tokenfuse v1.41.0, which reads a request before it knows the caller
+    When the gate adds up what the broker can hold
+    Then it refuses, because requests waiting at the door are in no sum
+    # -> gates-have-teeth.sh "broker-memory: the broker reads a request before its caller is known"

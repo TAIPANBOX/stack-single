@@ -140,6 +140,11 @@
 # of disk and a long wait, most of it Rust.
 set -euo pipefail
 
+# What this run makes is read by containers that run as other users, so their modes never come from the caller's
+# shell: under `umask 077` a re-key left custody's socket directories closed and every call was refused. A secret
+# is written under its own `umask 077` and given its mode where it is made.
+umask 022
+
 # The image definitions come from stack-k8s as a whole, because some of them
 # need files beside the Dockerfile (see the fetch below). Only BUILD_FROM_SOURCE
 # reads them: every image the stack runs is pulled, pinned by digest and
@@ -2392,7 +2397,7 @@ browser_profile_status() {
 #
 # STACK_VERSION is what the journal records: the newest docs/releases/vX.Y.Z.md, the same
 # number as x-stack-version in compose.yaml (scripts/version-is-one-number.sh).
-STACK_VERSION="1.26.0"
+STACK_VERSION="1.27.0"
 # Raised only when an older tree has become unsafe to run on a box that ran this one, and
 # only with a line in that release's notes that starts `security:` or `irreversible:` and
 # names `rollback index N` (scripts/rollback-floor.sh).
@@ -3634,6 +3639,10 @@ keys_ask_revoke() { # ID: sets KEYS_OWED when custody has not confirmed it
     keys_table || keys_stop "custody did not say yes to the revocation and does not answer now (${KEYS_SAID:-it said nothing})."
     if [ "$(keys_of "$kid" 3)" != revoked ]; then
       keys_journal_add "refused id=$id" || true
+      # keyryx before 0.2.4 refuses the colon of an ML-DSA-65 kid on its command line, so its log says nothing.
+      case "$KEYS_SAID" in *'is not a key name or a kid'*)
+        [[ "$kid" != mldsa65:* ]] || die "the keyryx on this box is older than keyryx 0.2.4 and does not take the kid of an ML-DSA-65 half. Nothing was changed. Run ./install.sh (or move KEYRYX_IMAGE to 0.2.4 or later) and ask again. If the key is in the wrong hands and this cannot wait, revoke the ES384 half, which takes the pair out of use, and then rotate the root: ./install.sh keys revoke $(keys_in keyryx.delegation-root.es384 active 2) --why '...', then ./install.sh keys rotate keyryx.delegation-root --why '...'." ;;
+      esac
       die "custody did not revoke $kid and its keys are as they were: ${KEYS_SAID:-it said nothing}. The reason is in: ${COMPOSE[*]} logs keyryx"
     fi
     left=$((left - 1))
@@ -4072,10 +4081,6 @@ keys_revoke() { # KID WHY
   [[ "$kid" =~ ^$KEYS_KID$ ]] || die "keys revoke takes a kid, as ./install.sh keys list shows it. Nothing was changed."
   name="$(keys_of "$kid" 1)"
   [ -n "$name" ] || die "custody holds no key with this kid; ./install.sh keys list shows what it holds. Nothing was changed."
-  case "$kid" in mldsa65:*)
-    # keyryx's own command line does not take a kid with a colon in it.
-    die "keyryx's command line does not take the kid of an ML-DSA-65 half. A statement needs both halves of the root, so revoking the ES384 half takes the pair out of use, and a rotation then replaces this one: ./install.sh keys revoke $(keys_in keyryx.delegation-root.es384 active 2) --why '...', then ./install.sh keys rotate keyryx.delegation-root --why '...'. Nothing was changed." ;;
-  esac
   case "$name" in keyryx.delegation-root.*) name=keyryx.delegation-root ;; esac
   [[ "$name" =~ ^($KEYS_NAMES|vouchryx)$ ]] || die "this box does not know who uses the key $name, so it cannot say who must be told. Nothing was changed."
   KEYS_BY_HAND="
@@ -4302,6 +4307,8 @@ record_seal_key_prepare() { # POLICY: fills the record-seal consumer's digest in
 keyryx_prepare() { # [DIR]: where, when it is not custody's own place
   local kdir="${1:-$STACK_DIR/keyryx}" policy_before=""
   mkdir -p "$kdir/sock" || die "could not create $kdir/sock"
+  # Set, not inherited: custody (uid 20101) goes through it, and a box made under a closed umask is healed here.
+  chmod 0755 "$kdir/sock" || die "could not set the mode of $kdir/sock"
   [ ! -f "$kdir/policy.json" ] || policy_before="$(cat "$kdir/policy.json")"
   chmod 0700 "$kdir" || die "could not set the mode of $kdir"
   keyryx_root_key "$kdir/root.key" 20101
@@ -5215,18 +5222,19 @@ rekey_save() { # ID: what an auditor needs of the old custody, all of it public,
   secrets_must_mark saved "$1"
 }
 rekey_revoke() { # ID: a revocation in the stream the witness watches, for each key custody still publishes
-  local dir kid last="" said=0 left=0
+  local dir kid last="" said=0 left=0 old=0
   dir="$(rekey_dir "$1")"
   if [ -e "$dir/before/keys.json" ] && keys_table; then
     while IFS= read -r kid <&7; do
       [ -n "$kid" ] || continue
       # Made since by the revocation of the one before it: it signs nothing, and goes aside with the rest.
       grep -qF "\"$kid\"" "$dir/before/keys.json" || continue
-      case "$kid" in mldsa65:*) continue ;; esac # keyryx's command line takes no kid with a colon; a statement needs both halves
-      if keys_admin revoke "$kid"; then said=$((said + 1)) last="$kid"; else left=$((left + 1)); fi
+      if keys_admin revoke "$kid"; then said=$((said + 1)) last="$kid"; continue; fi
+      case "$kid:$KEYS_SAID" in mldsa65:*'is not a key name or a kid'*) old=$((old + 1)) ;; *) left=$((left + 1)) ;; esac
     done 7<<<"$(awk -F'|' '$3 != "revoked" && $3 != "expired" { print $2 }' <<<"$KEYS_TABLE")"
     note "custody revoked $said key(s) in its own stream"
     [ "$left" = 0 ] || note "custody did not confirm $left more. They go aside with its state, and no plane will take them"
+    [ "$old" = 0 ] || note "the keyryx on this box is older than keyryx 0.2.4 and takes no kid of an ML-DSA-65 half, so $old ML-DSA-65 key(s) are not revoked in its stream. They go aside with its state, and no plane will take them. Move KEYRYX_IMAGE to 0.2.4 or later"
     if [ -n "$last" ] && [ -n "$(keys_container keyryx-witness)" ]; then
       if keys_until "" keys_covered key_revoked "$last"; then note "the witness's signed head covers the revocations"; else note "the witness has not covered the revocations within 5 minutes; its log goes aside as it is"; fi
     fi
@@ -6312,6 +6320,7 @@ typed_apply() {
       fi
       ;;
   esac
+  [ ! -d "$STACK_DIR/typed" ] || chmod 0755 "$STACK_DIR/typed" || die "could not set the mode of $STACK_DIR/typed"
   # The training log, apart from the mode: it is the operator's own record and
   # survives a change of mode. The path is inside the typryxdata volume, beside
   # the ledger (compose.yaml sets TYPRYX_LEDGER_DIR there) that holds the human
@@ -9283,6 +9292,10 @@ if [ -n "$HERE" ]; then
 else
   die "no tree beside this script, and no verified tree was fetched for it. Nothing was changed."
 fi
+# Mounted into containers from the tree, and `cp -a` keeps what a checkout made under a closed umask gave them.
+for f in drill-scenarios policy.yaml; do
+  [ ! -e "$STACK_DIR/$f" ] || chmod -R a+rX "$STACK_DIR/$f" || die "could not make $STACK_DIR/$f readable"
+done
 cd "$STACK_DIR"
 
 # ---- 1a. the guests' two proxies (CLAUDE.md invariant 77) ----------------------
@@ -10657,6 +10670,7 @@ policy_file_check
 # keeps the secret; turning closing off is removing CLOSURE_SECRET and
 # CLOSURE_SECRET_FILE from .env. Invariant 26.
 mkdir -p closure || die "could not create ./closure"
+chmod 0755 closure || die "could not set the mode of ./closure"
 if [ "${WITH_CLOSURE:-}" = "1" ]; then
   add_env_default CLOSURE_SECRET "$(gen 48)"
   add_env_default CLOSURE_SECRET_FILE /run/closure/secret
@@ -10735,6 +10749,8 @@ if [ ! -f environments/single.json ]; then
 EOF
   note "wrote environments/single.json"
 fi
+# The console's container reads them as its own user.
+{ chmod 0755 environments && chmod a+r environments/*.json; } || die "could not set the modes under ./environments"
 # Unconditionally, like environments/ above, whether or not WITH_DELEGATION is
 # set: the gateway's own compose block always bind-mounts this directory (so
 # TOKENFUSE_DELEGATION_JWKS names a path that exists once delegation is
@@ -11333,7 +11349,8 @@ if compose_has console; then
   else
     say "your first device"
     # stdout is the config and stderr is the QR plus the notes, so the redirect
-    # saves the file and the QR still reaches the terminal.
+    # saves the file. The QR is the device's private key: it reaches a terminal,
+    # never a journal, a CI log or a remote command's record (SHOW_QR=1 shows it anyway).
     #
     # umask in a subshell, not chmod afterwards. This file carries the device's
     # private key from the moment the first byte lands, and a chmod after the
@@ -11346,12 +11363,23 @@ if compose_has console; then
          "${COMPOSE[@]}" exec -T console /usr/local/bin/genaryx-web issue-device --no-color \
            >"$CONF_OUT.tmp" 2>"$device_tmp/said" ); then
       mv "$CONF_OUT.tmp" "$CONF_OUT"
-      cat "$device_tmp/said" >&2
+      if [ -t 2 ] || [ "${SHOW_QR:-0}" = 1 ]; then
+        cat "$device_tmp/said" >&2
+        note "saved to $CONF_OUT (mode 0600)"
+      else
+        note "saved to $CONF_OUT (mode 0600). It holds the device's private key, and this is not a terminal,"
+        note "so neither it nor its QR code is printed. On a terminal: sudo cat $CONF_OUT"
+        note "and for a QR code: sudo apt-get install -y --no-remove qrencode && sudo qrencode -t ansiutf8 -r $CONF_OUT"
+      fi
       rm -rf "$device_tmp"; device_tmp=""
-      note "saved to $CONF_OUT (mode 0600)"
     else
       rm -f "$CONF_OUT.tmp"
-      sed 's/^/   /' "$device_tmp/said" >&2
+      if [ -t 2 ] || [ "${SHOW_QR:-0}" = 1 ]; then
+        sed 's/^/   /' "$device_tmp/said" >&2
+      else
+        # The reason, without the lines a key or its QR code would be on.
+        { grep -vE '█|▀|▄|PrivateKey' "$device_tmp/said" || true; } | sed 's/^/   /' >&2
+      fi
       rm -rf "$device_tmp"; device_tmp=""
       # Not `die`: the rest of the install is sound, and an operator can run
       # this by hand once they want the first device. Printing the exact
@@ -11578,7 +11606,8 @@ $CONSOLE_ACCESS_NOTE
   for your first session is:
 
       1. import $STACK_DIR/$CONSOLE_DOMAIN.conf (or scan the QR this run
-         printed above) into your WireGuard client, and connect
+         printed above, if it ran on a terminal) into your WireGuard client,
+         and connect
       2. open https://$CONSOLE_DOMAIN, trusting this box's own CA first if
          no CLOUDFLARE_API_TOKEN was set (see above)
       3. sign in with the password above
