@@ -7607,7 +7607,7 @@ run_case "routines-run-by-default: the findings carry a fixed trust domain" fail
 
 run_case "routines-run-by-default: a capital letter in the trust domain reaches idryx" fail \
 	"$RBD" \
-	"$(py 'edit("install.sh", "low=\"$(printf '"'%s'"' \"$td\" | tr '"'A-Z' 'a-z'"')\"", "low=\"$td\"")')" \
+	"$(py 'edit("install.sh", "low=\"$(printf '"'%s'"' \"$td\" | LC_ALL=C tr '"'[:upper:]' '[:lower:]'"')\"", "low=\"$td\"")')" \
 	"a domain with a capital letter: got"
 
 run_case "routines-run-by-default: the drift check starts with no baseline" fail \
