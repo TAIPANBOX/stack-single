@@ -114,10 +114,17 @@ docker() {
 STUB
   box() { local d; d="$(mktemp -d "$scratch/box.XXXXXX")"; printf 'SENTINEL=1\n' >"$d/.env"; printf '%s' "$d"; }
   run() { # BOX COMMANDS [NAME=VALUE...]
-    local d="$1" what="$2"; shift 2
-    env -i PATH="$PATH" HOME="$d" TMPDIR="$scratch" STACK_DIR="$d" NET=agent-stack_core "$@" bash -c '
-      set -euo pipefail
-      . "$1"; . "$2"; eval "$3"; echo rc=0' _ "$scratch/stub.sh" "$scratch/lib.sh" "$what" 2>&1
+    local d="$1" what="$2" said rc; shift 2
+    # A bash that crashed (139; one of the Mac's does, at random) has given no verdict: it is asked again.
+    for _ in 1 2 3 4 5; do
+      said="$(env -i PATH="$PATH" HOME="$d" TMPDIR="$scratch" STACK_DIR="$d" NET=agent-stack_core "$@" bash -c '
+        set -euo pipefail
+        . "$1"; . "$2"; eval "$3"; echo rc=0' _ "$scratch/stub.sh" "$scratch/lib.sh" "$what" 2>&1)" && rc=0 || rc=$?
+      [ "$rc" = 139 ] || break
+      rm -rf "$scratch"/tmp.*
+    done
+    printf '%s\n' "$said"
+    return "$rc"
   }
   both='pii_config_resolve; pii_config_apply; pii_config_prune'
   secret=allowed-value-of-somebody
