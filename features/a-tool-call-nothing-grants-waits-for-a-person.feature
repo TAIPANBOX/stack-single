@@ -134,6 +134,33 @@ Feature: A tool call nothing grants waits for a person
     # -> gates-have-teeth.sh "tool-hold-is-seeded: nothing reads what wardryx loaded"
     # -> gates-have-teeth.sh "tool-hold-is-seeded: what wardryx loaded is read off the bus again"
 
+  Scenario: A new box grants a held call only to a person who opened its arguments
+    Given a box with no policy.yaml and a console that can show a call
+    When the installer writes the starter policy
+    Then the floor says require_preview: true and the pinned wardryx loads it
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a new box's floor does not ask for the preview"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: the preview key is made after the policy file"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a first run cut short forgets that the box is new"
+
+  Scenario: A new box with previews off does not ask for one
+    Given a box with no policy.yaml and a console that cannot make a preview key
+    Then the field is left out and one line says so
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a new box with previews off asks for one all the same"
+
+  Scenario: A policy file that is already there is not changed for it
+    Given a box from an earlier release
+    Then its policy.yaml stays byte for byte and one line says what to add
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a policy file that was there is rewritten to ask for the preview"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a box from an earlier release is not told what to add"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a run that changed the file says it did not"
+
+  Scenario: A demand a person wrote is never dropped in silence
+    Given a floor that asks for the preview in any form YAML has
+    When the installer runs again, or the hold is turned off and on
+    Then the floor still asks
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a demand in a form the installer does not know is dropped"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: the hold turned off and on forgets that it asked"
+
   Scenario: The pin is one pin
     Given the image install.sh asks with and the image compose.yaml runs
     Then they are one digest, of 2.6.0 or later

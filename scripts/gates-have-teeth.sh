@@ -419,11 +419,11 @@ run_case "slo-signal-is-wired: a comment naming the switch is not a fault" pass 
 # agent with no word, so these are the mutants of a T3 change, each planted where it would be silent.
 run_case "tool-hold-is-seeded: the block is never written" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "\ntool_hold_policy_apply\nslo_policy_apply\n", "\nslo_policy_apply\n")')" \
+	"$(py 'edit("install.sh", "\ntool_hold_policy_apply\ntool_hold_preview_say\n", "\ntool_hold_preview_say\n")')" \
 	"never calls tool_hold_policy_apply"
 run_case "tool-hold-is-seeded: the floor narrows to agent ids with a scheme" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "    \x27  target: \"*\"\x27 \\\n    \x27  when_no_grant: hold\x27", "    \x27  target: \"agent://*\"\x27 \\\n    \x27  when_no_grant: hold\x27")')" \
+	"$(py 'edit("install.sh", "    \x27  target: \"*\"\x27\n  if tool_hold_preview_wanted", "    \x27  target: \"agent://*\"\x27\n  if tool_hold_preview_wanted")')" \
 	"walks past it"
 run_case "tool-hold-is-seeded: the floor is written as a word wardryx refuses" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -557,6 +557,42 @@ run_case "tool-hold-is-seeded: the question runs another image" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.11.0@sha256:5d15ceb8", "TOOL_HOLD_WARDRYX_IMAGE=\"ghcr.io/taipanbox/wardryx:v2.11.0@sha256:0001d23b")')" \
 	"not the one compose.yaml pins"
+run_case "tool-hold-is-seeded: a new box's floor does not ask for the preview" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "  if tool_hold_preview_wanted; then printf \x27%s\\n\x27 \x27  require_preview: true\x27; fi\n", "")')" \
+	"writes a floor with no require_preview"
+run_case "tool-hold-is-seeded: a new box with previews off asks for one all the same" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "tool_hold_previews_on() { [ -n \"$(tool_hold_env_get WARDRYX_PREVIEW_RECIPIENT)\" ]; }", "tool_hold_previews_on() { :; }")')" \
+	"with previews off asks for one"
+run_case "tool-hold-is-seeded: a policy file that was there is rewritten to ask for the preview" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "2>/dev/null; then tool_hold_floor_asks; return; fi", "2>/dev/null; then tool_hold_previews_on; return; fi")')" \
+	"a policy file that was there is rewritten"
+run_case "tool-hold-is-seeded: a demand in a form the installer does not know is dropped" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "      else unclear = 1\n", "")')" \
+	"loses the demand on the next run, without a word"
+run_case "tool-hold-is-seeded: the hold turned off and on forgets that it asked" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\n  tool_hold_preview_keep\n", "\n")')" \
+	"turned off and on again no longer asks"
+run_case "tool-hold-is-seeded: a run that changed the file says it did not" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "[ \"$TOOL_HOLD_POLICY_CHANGED\" != 0 ] || kept=", "kept=")')" \
+	"was not changed"
+run_case "tool-hold-is-seeded: a box from an earlier release is not told what to add" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\ntool_hold_preview_say\n", "\n")')" \
+	"is not told in one line what to add"
+run_case "tool-hold-is-seeded: a first run cut short forgets that the box is new" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "typed_set_env TOOL_HOLD_PREVIEW 1", ":")')" \
+	"a floor with no require_preview"
+run_case "tool-hold-is-seeded: the preview key is made after the policy file" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\npreview_key_apply\nif [ ! -f policy.yaml ]; then\n", "\nif [ ! -f policy.yaml ]; then\n") or edit("install.sh", "\napprover_jwks_apply\n", "\napprover_jwks_apply\npreview_key_apply\n")')" \
+	"does not make the preview key before it writes a new policy.yaml"
 run_case "tool-hold-is-seeded: the pin goes below 2.6.0" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("compose.yaml", "wardryx:v2.11.0@", "wardryx:v2.5.1@")')" \
@@ -688,7 +724,7 @@ run_case "bus-has-a-writer: a written volume is not mounted by init-volumes" fai
 # Mounted but given to the wrong owner: the same symptom with a subtler cause.
 run_case "bus-has-a-writer: a volume is owned by somebody else" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 65532:65532 /vol/scopyx", "chown 10001:10001 /vol/scopyx")')" \
+	"$(py 'edit("compose.yaml", "own 65532:65532 /vol/scopyx", "chown 10001:10001 /vol/scopyx")')" \
 	"neither the uid nor the gid matches"
 
 # A read-only mount is not a write, and must not be asked for an owner.
@@ -1801,7 +1837,7 @@ run_case "chain-verifier: its stream is given to another uid" fail \
 
 run_case "chain-verifier: its state volume has no owner" fail \
 	'./scripts/chain-verifier-is-contained.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10002:10002 /vol/conform; chmod 0775 /vol/conform\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10002:10002 /vol/conform; chmod 0775 /vol/conform\n", "")')" \
 	"does not chown /vol/conform"
 
 run_case "chain-verifier: another plane is told to write its stream" fail \
@@ -2222,7 +2258,7 @@ run_case "preview-key-is-wired: wardryx gets a recipient by default" fail \
 
 run_case "preview-key-is-wired: the key is made after the stack is up" fail \
 	'./scripts/preview-key-is-wired.sh' \
-	"$(py 'edit("install.sh", "approver_jwks_apply\npreview_key_apply\n", "approver_jwks_apply\n") or edit("install.sh", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npreview_key_apply\n")')" \
+	"$(py 'edit("install.sh", "\npreview_key_apply\nif [ ! -f policy.yaml ]; then\n", "\nif [ ! -f policy.yaml ]; then\n") or edit("install.sh", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npreview_key_apply\n")')" \
 	"before the up that starts the stack"
 
 run_case "preview-key-is-wired: a recipient outside base64url is accepted" fail \
@@ -3589,7 +3625,7 @@ run_case "finops: its stream cannot be read by the chain verifier" fail \
 
 run_case "finops: its data volume has no owner" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
 	"does not chown /vol/costcrew"
 
 run_case "finops: the one-shot stops waiting for init-volumes" fail \
@@ -3640,7 +3676,7 @@ json.dump(d, open(p, "w"), indent=2)')" \
 # The bus gates see the add-on's preparer as a preparer, and still judge it.
 run_case "bus-has-a-writer: the add-on's data volume is prepared by nobody" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
 	"no chown line there names /vol/costcrew"
 
 run_case "bus-has-a-writer: the add-on's stream is given to no one it runs as" fail \
@@ -3652,7 +3688,7 @@ run_case "bus-has-a-writer: the add-on's stream is given to no one it runs as" f
 # re-owned by init-volumes, and the wg container's socket group is the console's gid.
 run_case "bus-has-a-writer: the console's state volume is not re-owned" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10001:10001 /vol/consolestate\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10001:10001 /vol/consolestate\n", "")')" \
 	"no chown line there names /vol/consolestate"
 
 run_case "bus-has-a-writer: the wg socket's group is not the console's" fail \
@@ -5990,7 +6026,7 @@ run_case "keyryx-alerts: a link planted at the findings file is not removed" fai
 
 run_case "keyryx-alerts: the findings file is given away with a chown that follows links" fail \
 	'./scripts/keyryx-alerts-reach-readers.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson", "chown -R 20100:10001 /vol/keyryxalerts/keyryx.ndjson")')" \
+	"$(py 'edit("compose.yaml", "chown -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson", "chown 20100:10001 /vol/keyryxalerts/keyryx.ndjson")')" \
 	"without chown -h"
 
 run_case "keyryx-alerts: heraldyx is handed the findings directory, not the file" fail \
@@ -6627,23 +6663,78 @@ run_case "profiles-off-are-removed: a comment beside the profile table is not a 
 
 run_case "volumes-are-reowned: the gateway's traces are re-owned without -R, so its old journal stays uid 10001" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20010:10001 /vol/traces", "chown 20010:10001 /vol/traces")')" \
+	"$(py 'edit("compose.yaml", "own 20010:10001 /vol/traces gateway-openai gateway-bedrock;", "chown -h 20010:10001 /vol/traces;")')" \
 	"tokenfuse-gateway (uid 20010) writes traces"
 
 run_case "volumes-are-reowned: typryx's ledger volume is never re-owned" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20005:10001 /vol/typryx; chmod 0775 /vol/typryx\n", "        chmod 0775 /vol/typryx\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20005:10001 /vol/typryx; chmod 0775 /vol/typryx\n", "        chmod 0775 /vol/typryx\n")')" \
 	"typryx (uid 20005) writes typryxdata"
 
 run_case "volumes-are-reowned: a comment in init-volumes is not a fault" pass \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n", "        # a comment about the cloud volume is not a fault\n        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n", "        # a comment about the cloud volume is not a fault\n        own 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n")')" \
 	""
 
 run_case "volumes-are-reowned: a recursive chown may follow a link" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20013:10001 /vol/cloud", "chown -R 20013:10001 /vol/cloud")')" \
+	"$(py 'edit("compose.yaml", "own 20013:10001 /vol/cloud", "chown -R 20013:10001 /vol/cloud")')" \
 	"has no -h"
+
+run_case "volumes-are-reowned: a volume is walked by path again" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "own 20013:10001 /vol/cloud", "chown -R -h 20013:10001 /vol/cloud")')" \
+	"goes by path"
+
+run_case "volumes-are-reowned: an ordinary re-install walks every volume" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "then return 0; fi\n          ( at=", "then :; fi\n          ( at=")')" \
+	"an ordinary re-install walks a volume"
+
+run_case "volumes-are-reowned: only the top of a volume decides whether it is walked" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if other=\"$$(find \"$$d\" \"$$@\")\"", "if other=\"$$(find \"$$d\" -prune \"$$@\")\"")')" \
+	"one old file deep inside"
+
+run_case "volumes-are-reowned: a folder is entered and nobody asks where it is" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if [ \"$$PWD\" != \"$$1\" ]; then echo", "if false; then echo")')" \
+	"a folder of another volume was given away"
+
+run_case "volumes-are-reowned: a name in the walk is given away through a link" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit_all("compose.yaml", "chown -h \"$$o\" \"./$$e\"", "chown \"$$o\" \"./$$e\"")')" \
+	"a changed uid with a link in the tree"
+
+run_case "volumes-are-reowned: the top of a volume is given away before what is in it, and it alone is looked at" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "          for e in * .[!.]* ..?*; do", "          chown -h \"$$o\" .\n          for e in * .[!.]* ..?*; do") or edit("compose.yaml", "if other=\"$$(find \"$$d\" \"$$@\")\" &&", "if other=\"$$(find \"$$d\" -prune \"$$@\")\" &&")')" \
+	"after a run cut at chown"
+
+run_case "volumes-are-reowned: a folder that went away stops the one-shot" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "fi || { if [ -e \"./$$e\" ] || [ -L \"./$$e\" ]; then exit 1; fi; }", "fi || exit 1")')" \
+	"a folder that went away during the walk"
+
+run_case "volumes-are-reowned: hidden names are left to the old owner" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "for e in * .[!.]* ..?*; do", "for e in *; do")')" \
+	"after a first start"
+
+run_case "volumes-are-reowned: the gateway is given the other doors' folders" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "/vol/traces gateway-openai gateway-bedrock;", "/vol/traces;")')" \
+	"an ordinary re-install walks a volume"
+
+run_case "volumes-are-reowned: the archive's modes are set in a folder wardryx can write" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "          chown 0:10001 /vol/events/wardryx-policy-archive\n", "")')" \
+	"chmod follows a link"
+
+run_case "volumes-are-reowned: the add-on's one-shot has another own" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", " \"$$names\" )\n        }\n        mkdir -p /vol/costcrew\n", " )\n        }\n        mkdir -p /vol/costcrew\n")')" \
+	"carries another own"
 
 run_case "volumes-are-reowned: a planted folder link is left for the chown" fail \
 	'./scripts/volumes-are-reowned.sh' \
@@ -6652,8 +6743,8 @@ run_case "volumes-are-reowned: a planted folder link is left for the chown" fail
 
 run_case "volumes-are-reowned: a door's folder is opened by its path again" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "( cd /vol/traces/gateway-bedrock && pwd -P | grep -x \x27.*/traces/gateway-bedrock\x27 >/dev/null && chmod 0775 . )", "chmod 0775 /vol/traces/gateway-bedrock")')" \
-	"follows a link planted at /vol/traces/gateway-bedrock"
+	"$(py 'edit("compose.yaml", "( cd /vol/focus/gateway-bedrock && pwd -P | grep -x \x27.*/focus/gateway-bedrock\x27 >/dev/null && chmod 0755 . )", "chmod 0755 /vol/focus/gateway-bedrock")')" \
+	"follows a link planted at /vol/focus/gateway-bedrock"
 
 run_case "volumes-are-reowned: the folder entered is not compared with its name" fail \
 	'./scripts/volumes-are-reowned.sh' \
@@ -6673,7 +6764,7 @@ run_case "volumes-are-reowned: a link among the checkpoints is not removed" fail
 # A failed chown stops the one-shot (check F of volumes-are-reowned.sh, CLAUDE.md invariant 72).
 run_case "volumes-are-reowned: init-volumes goes on past a failed chown" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R -h 20101 /vol/keyryx && chmod 0700 /vol/keyryx\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        own 20101 /vol/keyryx && chmod 0700 /vol/keyryx\n")')" \
 	"init-volumes goes on past a failed chown (call"
 
 run_case "volumes-are-reowned: costcrew-init goes on past a failed chown" fail \
@@ -6683,7 +6774,7 @@ run_case "volumes-are-reowned: costcrew-init goes on past a failed chown" fail \
 
 run_case "volumes-are-reowned: a chown and its chmod on two lines still stop the body (must pass)" pass \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R -h 20101 /vol/keyryx\n        chmod 0700 /vol/keyryx\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        own 20101 /vol/keyryx\n        chmod 0700 /vol/keyryx\n")')" \
 	""
 
 run_case "record-plane-is-on-by-default: an unset WITH_RECORD turns the record plane off again" fail \
@@ -6949,32 +7040,32 @@ run_case "console-proofs: the archive directory is open to other" fail \
 
 run_case "console-proofs: the archive directory is owned by another plane" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R -h 10002:10001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "own 20001:10001 /vol/events/wardryx-policy-archive;", "own 10002:10001 /vol/events/wardryx-policy-archive;")')" \
 	"want wardryx's uid"
 
 run_case "console-proofs: the archive directory is in a group the console is not in" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R -h 20001:20001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "own 20001:10001 /vol/events/wardryx-policy-archive;", "own 20001:20001 /vol/events/wardryx-policy-archive;")')" \
 	"not a group the console runs in"
 
 run_case "console-proofs: the archive is given away without a recursive chown" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown 20001:10001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "own 20001:10001 /vol/events/wardryx-policy-archive;", "chown 20001:10001 /vol/events/wardryx-policy-archive;")')" \
 	"a version in the archive is owned by"
 
 run_case "console-proofs: versions an earlier wardryx wrote stay 0600" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "        find /vol/events/wardryx-policy-archive -type f -exec chmod 0640 {} +\n", "")')" \
+	"$(py 'edit("compose.yaml", "          find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} +\n", "")')" \
 	"does not make a version an earlier wardryx wrote readable"
 
 run_case "console-proofs: versions are made readable by everyone" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "-type f -exec chmod 0640 {} +", "-type f -exec chmod 0644 {} +")')" \
+	"$(py 'edit("compose.yaml", "-type f ! -perm 0640 -exec chmod 0640 {} +", "-type f ! -perm 0640 -exec chmod 0644 {} +")')" \
 	"want 0640"
 
 run_case "console-proofs: versions are made writable by the group" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "-type f -exec chmod 0640 {} +", "-type f -exec chmod 0660 {} +")')" \
+	"$(py 'edit("compose.yaml", "-type f ! -perm 0640 -exec chmod 0640 {} +", "-type f ! -perm 0640 -exec chmod 0660 {} +")')" \
 	"want 0640"
 
 run_case "console-proofs: wardryx names no archive, so there is nothing to read" fail \

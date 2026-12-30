@@ -183,7 +183,8 @@ From wardryx 2.7.0 the person deciding a held tool call sees its arguments, buil
 from the bytes the approval is bound to, with secrets and personal data hidden by fixed rules.
 wardryx seals that preview to the console's preview key, keeps only the ciphertext until the hold
 is decided or 24 hours pass, and records whether the person opened it. A person may deny without
-opening it; a grant without it is recorded as unseen.
+opening it; a grant without it is refused on a box installed with 1.25.0 or later (CLAUDE.md
+invariant 102), and recorded as unseen where the policy does not ask for the preview.
 
 The installer makes the preview key once with the pinned console image (`genaryx-web
 preview-key`, ML-KEM-768 with X25519), before the stack starts: `preview/preview.key`, mode 0400,

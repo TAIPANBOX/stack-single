@@ -247,7 +247,7 @@ TOKENFUSE_CLOUD_IMAGE TOKENFUSE_DELEGATION_AUDIENCE TOKENFUSE_DELEGATION_ISSUER 
 TOKENFUSE_DELEGATION_JWKS_URL TOKENFUSE_DELEGATION_ORIGINS TOKENFUSE_DELEGATION_REVOCATIONS
 TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS TOKENFUSE_DELEGATION_URL TOKENFUSE_DLP_PII TOKENFUSE_FIREWALL
 TOKENFUSE_IMAGE TOKENFUSE_MCP_AGENT_TOKENS_STATIC_KEYS TOKENFUSE_MCP_KEYS TOKENFUSE_MCP_SECRETS
-TOKENFUSE_MCP_SECRET_SCOPES TOOL_HOLD TRAILRYX_IMAGE TRAILRYX_KEYRYX_KID TYPED_MODE TYPED_RISK_ASK_TIMEOUT_MS
+TOKENFUSE_MCP_SECRET_SCOPES TOOL_HOLD TOOL_HOLD_PREVIEW TRAILRYX_IMAGE TRAILRYX_KEYRYX_KID TYPED_MODE TYPED_RISK_ASK_TIMEOUT_MS
 TYPED_RISK_SIGNAL TYPED_RISK_WARDRYX_MODE TYPED_RISK_WARDRYX_URL TYPRYX_BACKEND TYPRYX_IMAGE TYPRYX_JEV_KEY_FILE
 TYPRYX_KEYS TYPRYX_OPENAI_KEY_FILE TYPRYX_OPENAI_MAX_COMPLETION_TOKENS TYPRYX_OPENAI_MODEL
 TYPRYX_OPENAI_REASONING_EFFORT TYPRYX_OPENAI_TOP_LOGPROBS TYPRYX_OPENAI_URL TYPRYX_TIMEOUT_MS
@@ -2581,6 +2581,7 @@ TOOL_HOLD_ON=1
 TOOL_HOLD_SAID=""
 NET="${NET:-agent-stack_core}"
 TOOL_HOLD_POLICY_CHANGED=0
+TOOL_HOLD_PREVIEW_READ=""
 tool_hold_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
@@ -2634,6 +2635,60 @@ tool_hold_sources() { # [static]: the identity sources of a grant, comma and spa
     *) printf 'agent-token, none' ;;
   esac
 }
+# Whether the floor asks for the preview (CLAUDE.md invariant 102): a held call is then granted only by a
+# person who opened its arguments, or when it has none. A block already in the file answers for itself, so a
+# run neither adds the line to it nor takes it out. With no block the answer is .env's: TOOL_HOLD_PREVIEW=1 is
+# written when this box's policy.yaml is first made, so a first run cut short still ends with the line. Never
+# with previews off: nobody could open one, and no held call could be granted.
+# A person may write that line in any form YAML has, and a run writes the block anew, so a form this does not
+# know must not read as "not asked": the demand would be gone without a word. So only a line that plainly says
+# false says no. Anything else that names the key, in any rule of the block, asks, and so does a block with an
+# escape or a merge in it, which can hide the key.
+tool_hold_floor_reads() { # yes, unclear (asks, in a form not read for sure), or nothing
+  awk '/^# tool-hold: end/ { on = 0 }
+    on { sub(/\r$/, "") }
+    on && !/^[ \t]*#/ && (/require_preview/ || /\\/ || /<</) {
+      if ($0 ~ /^(- |  )[ ]*["\047]?require_preview["\047]?[ \t]*:[ \t]+(false|False|FALSE)[ \t]*([ \t]#.*)?$/) next
+      if ($0 ~ /^(- |  )[ ]*["\047]?require_preview["\047]?[ \t]*:[ \t]+(true|True|TRUE)[ \t]*([ \t]#.*)?$/) yes = 1
+      else unclear = 1
+    }
+    /^# tool-hold: begin/ { on = 1 }
+    END { if (unclear) print "unclear"; else if (yes) print "yes" }' "$STACK_DIR/policy.yaml"
+}
+tool_hold_floor_asks() { # a file that cannot be read asks too
+  local said
+  said="$(tool_hold_floor_reads)" || return 0
+  [ -n "$said" ]
+}
+tool_hold_previews_on() { [ -n "$(tool_hold_env_get WARDRYX_PREVIEW_RECIPIENT)" ]; }
+tool_hold_preview_wanted() {
+  if grep -q '^# tool-hold: begin' "$STACK_DIR/policy.yaml" 2>/dev/null; then tool_hold_floor_asks; return; fi
+  [ "$(tool_hold_env_get TOOL_HOLD_PREVIEW)" = 1 ] && tool_hold_previews_on
+}
+tool_hold_preview_new() { # policy.yaml is about to be made for the first time
+  if tool_hold_previews_on; then typed_set_env TOOL_HOLD_PREVIEW 1; fi
+}
+tool_hold_preview_keep() { # .env follows the block, so the hold turned off and on again asks for what it asked for
+  grep -q '^# tool-hold: begin' "$STACK_DIR/policy.yaml" 2>/dev/null || return 0
+  TOOL_HOLD_PREVIEW_READ="$(tool_hold_floor_reads)" || TOOL_HOLD_PREVIEW_READ=unclear
+  if [ -n "$TOOL_HOLD_PREVIEW_READ" ]; then typed_set_env TOOL_HOLD_PREVIEW 1
+  elif [ -n "$(tool_hold_env_get TOOL_HOLD_PREVIEW)" ]; then typed_set_env TOOL_HOLD_PREVIEW 0; fi
+}
+tool_hold_preview_say() { # one line, when the floor and this box's previews do not go together
+  local kept=""
+  [ "$TOOL_HOLD_ON" = 1 ] || return 0
+  [ "$TOOL_HOLD_POLICY_CHANGED" != 0 ] || kept="The file is yours and was not changed: "
+  if [ "$TOOL_HOLD_PREVIEW_READ" = unclear ]; then
+    note "tool hold: policy.yaml had require_preview in a form this installer does not read for sure, so it was taken as asked for and stands there now as '  require_preview: true'. Write it that way, or '  require_preview: false' to not ask."
+  fi
+  if tool_hold_floor_asks; then
+    tool_hold_previews_on || note "tool hold: policy.yaml asks for the argument preview and previews are off here, so no held call with arguments can be granted. ${kept}to go on without it, take out '  require_preview: true' under '- name: tool-hold', then docker compose restart wardryx."
+  elif tool_hold_previews_on; then
+    note "tool hold: a held call can be granted without its arguments opened. ${kept}to require it, add '  require_preview: true' after '  target: \"*\"' under '- name: tool-hold' in $STACK_DIR/policy.yaml, then docker compose restart wardryx."
+  else
+    note "tool hold: argument previews are off here, so the floor does not ask for one (require_preview is left out)."
+  fi
+}
 # grant-install-check is reached with the broker's own static key, so it names client-key: a
 # grant that asked for an agent token here would deny the installer's own check. grant-drills is
 # every tool, and the drills come with a static key through either door, so it names client-key too:
@@ -2642,7 +2697,9 @@ tool_hold_block() {
   printf '%s\n' \
     '# tool-hold: begin (managed by install.sh; TOOL_HOLD, invariant 70)' \
     '- name: tool-hold' \
-    '  target: "*"' \
+    '  target: "*"'
+  if tool_hold_preview_wanted; then printf '%s\n' '  require_preview: true'; fi
+  printf '%s\n' \
     '  when_no_grant: hold' \
     '- name: grant-drills' \
     '  target: agent://mockryx.local/*' \
@@ -2740,6 +2797,7 @@ tool_hold_policy_apply() { # reads TOOL_HOLD_ON; sets TOOL_HOLD_POLICY_CHANGED
   tool_hold_markers_ok "$file" || die "policy.yaml has a '# tool-hold:' marker with no partner, so the block cannot be told from your own lines. Correct the file and run again."
   # A block that already says the right thing stays where it is. Taken out and put back, it
   # would land below the error-budget block, and each run would restart wardryx for nothing.
+  tool_hold_preview_keep
   if [ "$TOOL_HOLD_ON" = 1 ] && [ "$(sed -n '/^# tool-hold: begin/,/^# tool-hold: end/p' "$file")" = "$(tool_hold_block)" ]; then return 0; fi
   tool_hold_render "$file" "$tmp" "$TOOL_HOLD_ON" || die "could not read policy.yaml to manage the tool hold"
   if cmp -s "$file" "$tmp"; then
@@ -2756,7 +2814,7 @@ tool_hold_policy_apply() { # reads TOOL_HOLD_ON; sets TOOL_HOLD_POLICY_CHANGED
     rm -f "$tmp"
     [ "$rc" != 1 ] || policy_file_refused
     policy_file_restore
-    die "the wardryx this box runs does not load the tool hold, so policy.yaml is as it was before this run. It said: ${TOOL_HOLD_WHY:-nothing}. Run a wardryx of 2.6.0 or later, or set TOOL_HOLD=0."
+    die "the wardryx this box runs does not load the tool hold, so policy.yaml is as it was before this run. It said: ${TOOL_HOLD_WHY:-nothing}. Run a wardryx of 2.7.0 or later, or set TOOL_HOLD=0."
   fi
   { chmod 0644 "$tmp" && mv -f "$tmp" "$file"; } || die "could not write policy.yaml with the tool hold"
   TOOL_HOLD_POLICY_CHANGED=1
@@ -10358,7 +10416,11 @@ typed_risk_policy_apply() { # reads TYPED_RISK_ON; sets TYPED_RISK_POLICY_CHANGE
 }
 # typed-risk-policy: end
 
+# The preview key comes first: whether a held call can be shown decides what a new policy.yaml asks for
+# (CLAUDE.md invariant 102). The images are checked by now, so the console may be run to make the key.
+preview_key_apply
 if [ ! -f policy.yaml ]; then
+  tool_hold_preview_new
   cat > policy.yaml <<'EOF'
 # Seeded scoped to fire-drill identities only, so a fresh box denies something
 # real without touching a live fleet. Replace with your own.
@@ -10390,6 +10452,7 @@ typed_risk_policy_apply
 # Between the two: the budget block is taken out and put back last, so it stays last and the
 # tool hold, which leaves itself alone when it says the right thing, does not move.
 tool_hold_policy_apply
+tool_hold_preview_say
 slo_policy_apply
 policy_file_check
 
@@ -10747,7 +10810,6 @@ fi
 # The routes out this box's own choices need (invariant 38), written before `up`
 # reads the files. A refusal here is before any container starts.
 approver_jwks_apply
-preview_key_apply
 egress_override .
 # wardryx reads policy.yaml at start. A run that changed it restarts wardryx
 # after `up`, but only when wardryx was already running: a fresh start reads the

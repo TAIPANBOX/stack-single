@@ -19,6 +19,7 @@
 #      byte for byte with the risk and budget blocks beside it, TOOL_HOLD=0 taking out all of
 #      it, the operator's lines byte for byte, the web grant only under egress, a broken
 #      marker refused, and a wardryx that cannot load the file leaving it alone;
+#      B9 is the floor's require_preview (invariant 102): on a new box, never on a file that was there;
 #   C. the stop, on a stub docker fed replay reports: who is asked, what is printed, what is
 #      never printed to paste, and that a stopped run changes no byte and writes no line;
 #   D. the parsers, on a chunked response and a hostile string;
@@ -70,8 +71,8 @@ PIN="$(sed -nE 's/^ +image: \$\{WARDRYX_IMAGE:-(.*)\}$/\1/p' compose.yaml)"
 [ -n "$PIN" ] || fail "A: compose.yaml pins no wardryx image, so the pin was not measured"
 VER="$(sed -nE 's/.*wardryx:v([0-9]+\.[0-9]+)\.[0-9]+@sha256:.*/\1/p' <<<"$PIN")"
 case "$VER" in
-	2.[6-9] | 2.[1-9][0-9] | [3-9].*) ;;
-	*) fail "A: compose.yaml pins wardryx ${VER:-?}, older than 2.6.0, which refuses when_no_grant at load" ;;
+	2.[7-9] | 2.[1-9][0-9] | [3-9].*) ;;
+	*) fail "A: compose.yaml pins wardryx ${VER:-?}, older than 2.6.0, which refuses when_no_grant at load, or than 2.7.0, which refuses require_preview" ;;
 esac
 OWN="$(sed -nE 's/^TOOL_HOLD_WARDRYX_IMAGE="(.*)"$/\1/p' <<<"$BLOCK")"
 [ "$OWN" = "$PIN" ] || fail "A: the image install.sh names to ask with is not the one compose.yaml pins"
@@ -327,6 +328,147 @@ grep -qF 'when_no_grant not found' <<<"$out" || fail "B8: the refusal does not s
 grep -q 'tool-hold\.' <<<"$(ls "$d")" && fail "B8: a temporary file was left beside policy.yaml"
 grep -q ' check /etc /etc/wardryx/policy.yaml' "$d/state/log" || fail "B8: the image was not asked"
 
+# B9. the floor asks for the preview on a new box, and a file that is there is never changed for it (CLAUDE.md
+# invariant 102). What runs is install.sh's own passage, from the preview key to the last block, so the order
+# and the question "is this box new" are the installer's and not this gate's.
+MAKE="$(sed -n '/^preview_key_apply$/,/^slo_policy_apply$/p' install.sh)"
+if ! grep -q '^  cat > policy.yaml' <<<"$MAKE" || ! grep -q '^tool_hold_policy_apply$' <<<"$MAKE"; then
+	fail "B9: install.sh does not make the preview key before it writes a new policy.yaml, so the floor cannot know whether a call can be shown"
+	exit 1
+fi
+printf '%s\n' "$MAKE" >"$scratch/make.sh"
+make_policy() { # DIR PREVIEWS(1|0): the installer's passage on this box
+	harness "$1" 'preview_key_apply() { if [ "$PREVIEWS" = 1 ]; then typed_set_env WARDRYX_PREVIEW_RECIPIENT hpke:647a:STUB; fi; }
+		TYPED_RISK_ON=0; slo_resolve; tool_hold_resolve; . "$MAKE"; printf "changed=%s\n" "$TOOL_HOLD_POLICY_CHANGED"' PREVIEWS="$2" MAKE="$scratch/make.sh"
+}
+floor_of() { block_of "$1" | awk '/^- / { on = ($0 == "- name: tool-hold") } on'; }
+asks() { grep -qx '  require_preview: true' <<<"$(floor_of "$1")"; }
+newbox() { # a box with an .env and no policy.yaml
+	local d
+	d="$(box)"
+	rm -f "$d/policy.yaml"
+	printf '%s' "$d"
+}
+d="$(newbox)"
+out="$(make_policy "$d" 1)"
+[ "$(rc_of "$out")" = 0 ] || fail "B9: a new box was refused: $out"
+asks "$d" || fail "B9: a new box whose console can show a call writes a floor with no require_preview, so a call whose arguments nobody opened can be granted"
+grep -qx '  when_no_grant: hold' <<<"$(floor_of "$d")" || fail "B9: the floor of a new box does not hold"
+[ "$(grep -c 'require_preview' "$d/policy.yaml")" = 1 ] || fail "B9: require_preview is not on the floor alone"
+grep -q 'require_preview' <<<"$out" && fail "B9: a new box that asks for the preview is told to do something about it"
+sum="$(cksum <"$d/policy.yaml")"
+out="$(make_policy "$d" 1)"
+[ "$sum" = "$(cksum <"$d/policy.yaml")" ] && grep -q '^changed=0$' <<<"$out" || fail "B9: a second run changes the floor of a new box"
+# Previews go off later on that box: its file stays, and the run says that no such call can be granted.
+sed -i.bak '/^WARDRYX_PREVIEW_RECIPIENT=/d' "$d/.env"
+out="$(make_policy "$d" 0)"
+[ "$sum" = "$(cksum <"$d/policy.yaml")" ] || fail "B9: a run with previews off rewrites the policy file of a box that asks for them"
+[ "$(grep -c 'previews are off here, so no held call' <<<"$out")" = 1 ] || fail "B9: a box that asks for a preview nobody can open is not told so"
+
+d="$(newbox)"
+out="$(make_policy "$d" 0)"
+[ "$(rc_of "$out")" = 0 ] || fail "B9: a new box with previews off was refused: $out"
+grep -q 'require_preview' "$d/policy.yaml" && fail "B9: a new box with previews off asks for one, so no held call could ever be granted there"
+[ "$(grep -c 'require_preview' <<<"$out")" = 1 ] || fail "B9: a new box with previews off does not say in one line that require_preview is left out"
+
+# A box from an earlier release: the block as 1.24.0 wrote it, and the operator's own lines.
+d="$(newbox)"
+make_policy "$d" 0 >/dev/null
+{ printf -- '- name: mine\n  target: agent://acme.example/*\n  deny_tool: [rm]\n'; cat "$d/policy.yaml"; } >"$d/p" && mv "$d/p" "$d/policy.yaml"
+sum="$(cksum <"$d/policy.yaml")"
+out="$(make_policy "$d" 1)"
+[ "$sum" = "$(cksum <"$d/policy.yaml")" ] || fail "B9: a policy file that was there is rewritten to ask for the preview"
+grep -q '^changed=0$' <<<"$out" || fail "B9: a file that was left alone restarts wardryx"
+[ "$(grep -c "add '  require_preview: true' after" <<<"$out")" = 1 ] || fail "B9: a box with a floor that does not ask for the preview is not told in one line what to add"
+# The operator does what the line says.
+awk '/^- / { on = ($0 == "- name: tool-hold") } { print } on && /^  target: "\*"$/ { print "  require_preview: true" }' "$d/policy.yaml" >"$d/p" && mv "$d/p" "$d/policy.yaml"
+sum="$(cksum <"$d/policy.yaml")"
+out="$(make_policy "$d" 1)"
+[ "$sum" = "$(cksum <"$d/policy.yaml")" ] || fail "B9: the line the operator added is taken out or moved by the next run"
+grep -q 'require_preview' <<<"$out" && fail "B9: a box that added the line is still told to add it"
+
+# The same demand in every form a person may write it. The run writes the block anew, so a form it does not know
+# must stay a demand and never go in silence. `plain` forms say nothing; the rest say how to write it.
+asking() { # KIND(plain|unclear) WHAT PYTHON-EXPRESSION over the block text b
+	local d out
+	d="$(newbox)"
+	make_policy "$d" 1 >/dev/null
+	python3 - "$d/policy.yaml" "$3" <<'PY'
+import re, sys
+t = open(sys.argv[1], newline="").read()
+i = t.index("# tool-hold: begin"); j = t.index("# tool-hold: end")
+b = t[i:j]
+L = "  require_preview: true\n"
+assert b.count(L) == 1
+n = eval(sys.argv[2])
+assert n != b
+open(sys.argv[1], "w", newline="").write(t[:i] + n + t[j:])
+PY
+	sed -i.bak '/^TOOL_HOLD_PREVIEW=/d' "$d/.env"
+	out="$(make_policy "$d" 1)"
+	forms=$((forms + 1))
+	[ "$(rc_of "$out")" = 0 ] || fail "B9: a floor that asks with $2 is refused: $out"
+	asks "$d" || fail "B9: a floor that asks for the preview with $2 loses the demand on the next run, without a word"
+	if [ "$1" = unclear ]; then
+		[ "$(grep -c 'does not read for sure' <<<"$out")" = 1 ] || fail "B9: a floor that asks with $2 is not told in one line how to write it"
+	else
+		grep -q 'does not read for sure' <<<"$out" && fail "B9: a floor that asks with $2 is called unreadable"
+	fi
+	grep -q 'was not changed' <<<"$out" && ! grep -q '^changed=0$' <<<"$out" && fail "B9: a run that changed policy.yaml says it was not changed ($2)"
+	run "$d" TOOL_HOLD=0 >/dev/null
+	grep -q 'require_preview' "$d/policy.yaml" && fail "B9: TOOL_HOLD=0 leaves require_preview ($2)"
+	run "$d" TOOL_HOLD=1 >/dev/null
+	asks "$d" || fail "B9: the hold turned off and on again no longer asks for the preview ($2)"
+	return 0
+}
+forms=0
+asking plain 'True' 'b.replace(L, "  require_preview: True\n")'
+asking plain 'TRUE' 'b.replace(L, "  require_preview: TRUE\n")'
+asking plain 'a space before the colon' 'b.replace(L, "  require_preview : true\n")'
+asking plain 'a comment after it' 'b.replace(L, "  require_preview: true   # ours\n")'
+asking plain 'a quoted key' 'b.replace(L, "  \"require_preview\": true\n")'
+asking plain 'a key in single quotes' 'b.replace(L, "  \x27require_preview\x27: true\n")'
+asking plain 'CR LF line ends' 'b.replace("\n", "\r\n")'
+asking plain 'the line after the hold' 'b.replace(L, "").replace("  when_no_grant: hold\n", "  when_no_grant: hold\n" + L)'
+asking plain 'the name last' 'b.replace("- name: tool-hold\n  target: \"*\"\n" + L + "  when_no_grant: hold\n", "- target: \"*\"\n  when_no_grant: hold\n" + L + "  name: tool-hold\n")'
+asking plain 'it as the first key' 'b.replace("- name: tool-hold\n  target: \"*\"\n" + L, "- require_preview: true\n  name: tool-hold\n  target: \"*\"\n")'
+asking plain 'the name in single quotes' 'b.replace("name: tool-hold\n", "name: \x27tool-hold\x27\n")'
+asking unclear 'a quoted value' 'b.replace(L, "  require_preview: \"true\"\n")'
+asking unclear 'yes' 'b.replace(L, "  require_preview: yes\n")'
+asking unclear 'the value on the next line' 'b.replace(L, "  require_preview:\n    true\n")'
+asking unclear 'a tag' 'b.replace(L, "  require_preview: !!bool true\n")'
+asking unclear 'a rule on one line' 'b.replace("- name: tool-hold\n  target: \"*\"\n" + L + "  when_no_grant: hold\n", "- {name: tool-hold, target: \"*\", require_preview: true, when_no_grant: hold}\n")'
+asking unclear 'an escape in the key' 'b.replace(L, "  \"require\\x5fpreview\": true\n")'
+asking unclear 'a merge' 'b.replace(L, "  <<: *ours\n")'
+[ "$forms" = 18 ] || fail "B9: $forms forms of the demand were tried, not 18"
+# A plain false is an answer, and so is a comment: the floor does not ask, and the run says what to add.
+for no in '  require_preview: false' '  require_preview: False  # not here' '  # require_preview: true'; do
+	d="$(newbox)"
+	make_policy "$d" 1 >/dev/null
+	NO="$no" awk '$0 == "  require_preview: true" { print ENVIRON["NO"]; next } { print }' "$d/policy.yaml" >"$d/p" && mv "$d/p" "$d/policy.yaml"
+	out="$(make_policy "$d" 1)"
+	asks "$d" && fail "B9: a floor that says '$no' is made to ask for the preview"
+	grep -q "add '  require_preview: true' after" <<<"$out" || fail "B9: a floor that says '$no' is not told what to add"
+	run "$d" TOOL_HOLD=0 >/dev/null
+	run "$d" TOOL_HOLD=1 >/dev/null
+	asks "$d" && fail "B9: a floor that said '$no' asks again after the hold was turned off and on"
+done
+
+# A policy file with no block (a box from before the hold) gets the hold as before, and the line to add.
+d="$(box)"
+out="$(make_policy "$d" 1)"
+grep -q 'require_preview' "$d/policy.yaml" && fail "B9: a policy file that was there gets require_preview with the hold"
+grep -q "add '  require_preview: true' after" <<<"$out" || fail "B9: a box that gets the hold now is not told what to add"
+grep -q 'was not changed' <<<"$out" && fail "B9: a run that wrote the hold into policy.yaml says the file was not changed"
+
+# A first run cut short after it wrote the file and before the block: the next one ends where it would have.
+d="$(newbox)"
+harness "$d" 'preview_key_apply() { typed_set_env WARDRYX_PREVIEW_RECIPIENT hpke:647a:STUB; }; policy_file_keep() { exit 9; }
+	TYPED_RISK_ON=0; . "$MAKE"' MAKE="$scratch/make.sh" >/dev/null || true
+[ -f "$d/policy.yaml" ] && ! grep -q 'tool-hold' "$d/policy.yaml" || fail "B9: the run was not cut between the file and the block, so what the next one does was not measured"
+make_policy "$d" 1 >/dev/null
+asks "$d" || fail "B9: a first run that was cut short leaves a box whose floor never asks for the preview"
+
 # ---- C. the stop -----------------------------------------------------------------------
 report() { # FILE TOTAL UNEXAMINED then rows as agent|tool|calls|last
 	local f="$1" total="$2" unex="$3" first=1 agent tool calls last r
@@ -562,10 +704,12 @@ docker run --rm -v "${live}_events:/v" "$BUSYBOX" chown 20001:10001 /v >/dev/nul
 
 e="$scratch/e"
 mkdir -p "$e/state"
-printf "WARDRYX_ADMIN=%s\nRECORD_TRUST_DOMAIN='acme.example'\n" "$ADMIN" >"$e/.env"
+# The box is a new one with previews on, so the image is asked about the floor with require_preview on it.
+printf "WARDRYX_ADMIN=%s\nRECORD_TRUST_DOMAIN='acme.example'\nTOOL_HOLD_PREVIEW='1'\nWARDRYX_PREVIEW_RECIPIENT='hpke:647a:x'\n" "$ADMIN" >"$e/.env"
 cp "$scratch/starter.yaml" "$e/policy.yaml"
 out="$(harness "$e" 'tool_hold_resolve; tool_hold_policy_apply' WITH_EGRESS=1 STUB_IMAGE="$PIN" NET="${live}_core" PATH="$scratch/shim:$PATH")"
 [ "$(rc_of "$out")" = 0 ] || fail "E: the image this box runs does not load the block: $out"
+asks "$e" || fail "E: the block the image was asked about has no require_preview, so whether it loads was not measured"
 chmod 0644 "$e/policy.yaml"
 docker run -d --name "$live-wardryx-1" --network "${live}_core" --network-alias wardryx --user 20001:10001 \
 	-e WARDRYX_KEYS="$ADMIN:default:admin,$PEP:default:pep" -e WARDRYX_APPROVAL_SECRET=holdgate-approval-secret-0000000000000000 \

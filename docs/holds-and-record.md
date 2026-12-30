@@ -43,6 +43,15 @@ Run it as root, like `status`: it reads the admin key from `.env` and sends it o
 
 A grant asks for an agent token, so a holder of a static key cannot borrow a granted name: the broker reports the static key, and the call is refused. An agent that really calls with a static key takes `--static-key`, and then its id is the caller's word. On a box with `WITH_AGENT_TOKENS=0` a grant asks for nothing, and the command says so. A grant also lists `none`, the source scopyx sends when it asks about the same agent's fetch.
 
+**On a new box a held call is granted only by a person who opened its arguments.** The rule that holds carries `require_preview: true`: the console shows the arguments, and wardryx refuses a grant from anybody who did not open them (`403 preview_required`). It covers every held tool call of the box. A call with no arguments is granted as before. One whose arguments cannot be shown, over 12 KiB for one, can be refused, or its tool given with `agent-allow`. On a box with a console that cannot show arguments the line is left out, and the run says so. A `policy.yaml` that was there before is not changed for it: the run prints what to add, under `- name: tool-hold`:
+
+```yaml
+  target: "*"
+  require_preview: true
+```
+
+then `docker compose restart wardryx`. To go without it, write `require_preview: false` there. In the managed block the installer keeps the demand in whatever form it was written and says so when it had to guess (CLAUDE.md invariant 102).
+
 **What a new box comes with.** One block in `policy.yaml` between two marker lines the installer alone writes. Every other line of the file stays yours.
 
 | Rule | What it is for |

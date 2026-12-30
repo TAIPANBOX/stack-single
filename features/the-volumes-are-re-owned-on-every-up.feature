@@ -1,15 +1,16 @@
 # @decided 2026-10-19 (paraphrased, the 1.4.0 wave, CLAUDE.md invariant 49): every volume a non-root service
-# mounts read-write is given to its uid, recursively, on every up. Each scenario is bound by name to a case
+# mounts read-write belongs to its uid, every file in it, after every up. @decided 2026-12-29 (paraphrased): root
+# walks a volume only when something in it has another owner, and by folder. Each scenario is bound by name to a case
 # in scripts/gates-have-teeth.sh.
 Feature: an upgraded box's files are given back to the uid that writes them
 
   On forge, the gateway's retained-reservation journal was still owned by uid 10001 after the upgrade, and
   the gateway (uid 20010) stopped. A top-level chown does not reach a file an earlier release wrote.
 
-  Scenario: the gateway's traces are re-owned recursively
+  Scenario: the gateway's traces are re-owned with every file in them
     Given the gateway writes its traces volume read-write as uid 20010
     When init-volumes runs on an upgraded box
-    Then volumes-are-reowned.sh fails if the traces volume is re-owned without a recursive chown
+    Then volumes-are-reowned.sh fails if the traces volume is re-owned by its top alone
     # -> gates-have-teeth.sh "volumes-are-reowned: the gateway's traces are re-owned without -R, so its old journal stays uid 10001"
 
   Scenario: typryx's ledger volume is re-owned
@@ -49,3 +50,42 @@ Feature: an upgraded box's files are given back to the uid that writes them
     When init-volumes sets the folder's mode
     Then it finds itself in another directory than the one it named, and ends with a non-zero status
     # -> gates-have-teeth.sh "volumes-are-reowned: the folder entered is not compared with its name"
+
+  Scenario: an ordinary re-install walks nothing
+    Given every file of every volume belongs to its service
+    When init-volumes runs again
+    Then it reads who owns what and gives nothing away
+    # -> gates-have-teeth.sh "volumes-are-reowned: an ordinary re-install walks every volume"
+    # -> gates-have-teeth.sh "volumes-are-reowned: the gateway is given the other doors' folders"
+
+  Scenario: one old file under a right top is still found
+    Given a box from a release that gave its service the top of the volume alone
+    Then the file inside is given to the service
+    # -> gates-have-teeth.sh "volumes-are-reowned: only the top of a volume decides whether it is walked"
+    # -> gates-have-teeth.sh "volumes-are-reowned: hidden names are left to the old owner"
+
+  Scenario: a run cut in the middle of the walk is finished by the next
+    Given the one-shot was killed at any of its chowns
+    When it runs again
+    Then every file belongs to its service
+    # -> gates-have-teeth.sh "volumes-are-reowned: the top of a volume is given away before what is in it, and it alone is looked at"
+
+  Scenario: a folder swapped for a link during the walk gives away nothing of another volume
+    Given the service that owns a volume runs while its uid changes
+    When it puts a link to another volume where root is about to step
+    Then the one-shot stops and names the folder, and the other volume keeps its owners
+    # -> gates-have-teeth.sh "volumes-are-reowned: a folder is entered and nobody asks where it is"
+    # -> gates-have-teeth.sh "volumes-are-reowned: a volume is walked by path again"
+    # -> gates-have-teeth.sh "volumes-are-reowned: a name in the walk is given away through a link"
+    # -> gates-have-teeth.sh "volumes-are-reowned: the add-on's one-shot has another own"
+
+  Scenario: a folder the running service removes does not stop an upgrade
+    When a folder goes away while the walk is on its way to it
+    Then the walk goes on
+    # -> gates-have-teeth.sh "volumes-are-reowned: a folder that went away stops the one-shot"
+
+  Scenario: an old version in the policy archive is made readable with nobody else's hand in the folder
+    Given a version an earlier wardryx wrote 0600
+    When init-volumes sets its mode
+    Then the folder is root's for that moment and wardryx's again after it
+    # -> gates-have-teeth.sh "volumes-are-reowned: the archive's modes are set in a folder wardryx can write"
