@@ -6477,7 +6477,7 @@ routines_apply() { # writes this run's baseline, and the sweep's trust domain on
   elif [ -n "${ROUTINE_VERDRYX_BASELINE+given}" ]; then slo_env_drop ROUTINE_VERDRYX_BASELINE; fi
   td="$(slo_env_get RECORD_TRUST_DOMAIN)"
   [ -n "$td" ] || td="${RECORD_TRUST_DOMAIN:-local}"
-  low="$(printf '%s' "$td" | tr 'A-Z' 'a-z')"
+  low="$(printf '%s' "$td" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
   case "$low" in
     *[!a-z0-9.-]*)
       note "RECORD_TRUST_DOMAIN is not a name an agent id can carry, so the identity sweep names its findings under agent://local"
