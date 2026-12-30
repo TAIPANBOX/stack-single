@@ -4364,7 +4364,7 @@ secrets_values() { # NAME
     VOUCHRYX_REVOKE_KEYS) all="$(tool_hold_env_get VOUCHRYX_REVOKE_KEYS)"; printf '%s\n' "${all%%,*}" ;;
     TOKENFUSE_MCP_KEYS|DRILLS_BROKER_KEY)
       all=stack-single
-      [ "$1" = TOKENFUSE_MCP_KEYS ] || all=drills-broker
+      [ "$1" = TOKENFUSE_MCP_KEYS ] || all="drills-broker"
       IFS=, read -r -a items <<<"$(tool_hold_env_get TOKENFUSE_MCP_KEYS)"
       for item in ${items[@]+"${items[@]}"}; do case "$item" in *":$all") printf '%s\n' "${item%":$all"}" ;; esac; done ;;
     RECORD_SEAL_KEY|APPROVER_KEY) ;; # a file and no line of .env
@@ -4552,7 +4552,7 @@ secrets_begin() { # OP NAMES KIDS HEAD WHY: sets SECRETS_LAST
 }
 secrets_dir() { # DIR: root's own, 0700, and never one that somebody put a link in the place of
   if [ -L "$1" ] || { [ -e "$1" ] && [ ! -d "$1" ]; }; then secrets_stop "$1 is a link or no directory, and secrets are not written through one. Remove it."; fi
-  { mkdir -p -m 0700 "$1" && chown 0:0 "$1" && chmod 0700 "$1"; } || secrets_stop "could not make $1. Is the disk full?"
+  { { [ -d "$1" ] || mkdir -m 0700 "$1"; } && chown 0:0 "$1" && chmod 0700 "$1"; } || secrets_stop "could not make $1. Is the disk full?"
 }
 
 # ---- what runs ----
@@ -4611,17 +4611,17 @@ secrets_image() { # SERVICE
   docker inspect -f '{{.Config.Image}}' "${cid%%$'\n'*}" 2>/dev/null
 }
 # compose takes a variable of the shell before a line of .env, and this shell has read .env.
-secrets_env_again() {
+secrets_env_private() {
   local name
-  for name in $(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$STACK_DIR/.env"); do
+  while IFS= read -r name; do
     # shellcheck disable=SC2163  # the name in the variable is the one meant
     export -n "$name"
-  done
+  done <<<"$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$STACK_DIR/.env")"
+}
+secrets_env_again() {
+  secrets_env_private
   env_load "$STACK_DIR/.env" || secrets_stop "$STACK_DIR/.env was not read: $ENV_FAULTS."
-  for name in $(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$STACK_DIR/.env"); do
-    # shellcheck disable=SC2163
-    export -n "$name"
-  done
+  secrets_env_private
   gateway_probe_resolve
 }
 secrets_up() { # SERVICE...: made again by compose where .env says something else than the container
@@ -4651,7 +4651,7 @@ secrets_pending() { # sets SECRETS_HELD, their ids
     case "$line" in *'"pending":true'*) ;; *) continue ;; esac
     # Counted whether or not its id can be shown: this text goes to root's terminal.
     id="$(tool_hold_field approval_id "$line")"
-    [[ "$id" =~ ^[A-Za-z0-9._:-]{1,80}$ ]] || id=one-with-an-unreadable-id
+    [[ "$id" =~ ^[A-Za-z0-9._:-]{1,80}$ ]] || id="one-with-an-unreadable-id"
     SECRETS_HELD="${SECRETS_HELD:+$SECRETS_HELD }$id"
   done <<<"$TOOL_HOLD_BODY"
 }
@@ -4698,8 +4698,8 @@ secrets_prepare() { # ID
         ( umask 077; openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$new/approver.pem" ) >/dev/null 2>&1 || secrets_stop "openssl did not make the console's new approver key."
         { chown 10001:10001 "$new/approver.pem" && chmod 0600 "$new/approver.pem"; } || secrets_stop "the approver key could not be given to the console."
         img="$(secrets_image console)" && [ -n "$img" ] || secrets_stop "the console has no container here or Docker did not say, and it is the console that prints the public half of its approver key."
-        got="$(docker run --rm --network none --user 10001:10001 -v "$new/approver.pem:/run/approver.pem:ro" --entrypoint /usr/local/bin/genaryx-web "$img" approver-jwks --key-file /run/approver.pem 2>/dev/null)" \
-          && grep -q '"kid"' <<<"$got" || secrets_stop "the console did not print the public half of its new approver key."
+        got="$(docker run --rm --network none --user 10001:10001 -v "$new/approver.pem:/run/approver.pem:ro" --entrypoint /usr/local/bin/genaryx-web "$img" approver-jwks --key-file /run/approver.pem 2>/dev/null)" || got=""
+        grep -q '"kid"' <<<"$got" || secrets_stop "the console did not print the public half of its new approver key."
         { printf '%s\n' "$got" >"$new/approver-jwks.json" && chmod 0644 "$new/approver-jwks.json"; } || secrets_stop "$new cannot be written. Is the disk full?"
         ;;
       PREVIEW_KEY)
@@ -4712,7 +4712,7 @@ secrets_prepare() { # ID
           || secrets_stop "the console did not make a new preview pair."
         ( umask 077; head -c 8192 "$new/mint/preview.key" >"$new/preview.key" ) || secrets_stop "$new cannot be written. Is the disk full?"
         rm -rf "$new/mint"
-        [ "$(wc -l <"$new/preview.key" | tr -d ' ')" = 1 ] && grep -qE '^hpke-private:647a:[A-Za-z0-9_-]+$' "$new/preview.key" || secrets_stop "what the console wrote is no preview key."
+        { [ "$(wc -l <"$new/preview.key" | tr -d ' ')" = 1 ] && grep -qE '^hpke-private:647a:[A-Za-z0-9_-]+$' "$new/preview.key"; } || secrets_stop "what the console wrote is no preview key."
         { chown 10001:10001 "$new/preview.key" && chmod 0400 "$new/preview.key" && printf '%s\n' "$got" >"$new/recipient" && chmod 0644 "$new/recipient"; } || secrets_stop "$new cannot be written. Is the disk full?"
         # The public half is a line of .env, so it moves with the rest of them.
         v="$(tool_hold_env_get WARDRYX_PREVIEW_RECIPIENT)"
@@ -4927,7 +4927,7 @@ secrets_check() { # ID
 secrets_tidy() { # the old values are of no use to anybody once every plane refuses them; the old key files stay
   local id stamp
   for id in "${!SECRETS_I_OP[@]}"; do
-    [ "${SECRETS_I_OP[id]}" = rotate ] && secrets_marked good "$id" || continue
+    if [ "${SECRETS_I_OP[id]}" != rotate ] || ! secrets_marked good "$id"; then continue; fi
     stamp="${SECRETS_I_STAMP[id]}"
     if [ -L "$STACK_DIR/secrets.retired-$stamp" ] || [ ! -d "$STACK_DIR/secrets.retired-$stamp" ]; then continue; fi
     rm -rf "$STACK_DIR/secrets.retired-$stamp/values" "$STACK_DIR/secrets.retired-$stamp/new" "$STACK_DIR/secrets.retired-$stamp/old/values"
@@ -5051,12 +5051,13 @@ rekey_revoke() { # ID: a revocation in the stream the witness watches, for each 
   local dir kid last="" said=0 left=0
   dir="$(rekey_dir "$1")"
   if [ -e "$dir/before/keys.json" ] && keys_table; then
-    for kid in $(awk -F'|' '$3 != "revoked" && $3 != "expired" { print $2 }' <<<"$KEYS_TABLE"); do
+    while IFS= read -r kid <&7; do
+      [ -n "$kid" ] || continue
       # Made since by the revocation of the one before it: it signs nothing, and goes aside with the rest.
       grep -qF "\"$kid\"" "$dir/before/keys.json" || continue
       case "$kid" in mldsa65:*) continue ;; esac # keyryx's command line takes no kid with a colon; a statement needs both halves
       if keys_admin revoke "$kid"; then said=$((said + 1)) last="$kid"; else left=$((left + 1)); fi
-    done
+    done 7<<<"$(awk -F'|' '$3 != "revoked" && $3 != "expired" { print $2 }' <<<"$KEYS_TABLE")"
     note "custody revoked $said key(s) in its own stream"
     [ "$left" = 0 ] || note "custody did not confirm $left more. They go aside with its state, and no plane will take them"
     if [ -n "$last" ] && [ -n "$(keys_container keyryx-witness)" ]; then

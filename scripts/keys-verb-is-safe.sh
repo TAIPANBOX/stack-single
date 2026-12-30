@@ -1355,7 +1355,7 @@ def _():
         return fail("an install does not say which of the operator's files in its tree it leaves behind")
     names = files.group(1).split()
     # Every name git ignores is the operator's, and named here, or is what the box itself writes.
-    own = {".install-history", ".keys-history", ".keys-history.kept", ".keys-lock", ".local-images", "src", "identity", "identity.check.*", "guest-door/callback", ".DS_Store"}
+    own = {".secrets-history*", "keyryx.retired-*", "secrets.retired-*", ".install-history", ".keys-history", ".keys-history.kept", ".keys-lock", ".local-images", "src", "identity", "identity.check.*", "guest-door/callback", ".DS_Store"}
     lost = [i for i in (l.strip().rstrip("/") for l in open(".gitignore")) if i and not i.startswith("#") and i not in own and i not in names]
     if lost or "compose.override.yaml" not in names:
         fail(f"an install leaves {lost or 'compose.override.yaml'} behind and never says so")

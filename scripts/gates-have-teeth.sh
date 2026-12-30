@@ -5625,7 +5625,7 @@ run_case "no-provider-key-outside-the-gateway: the installer stops writing the k
 
 run_case "no-provider-key-outside-the-gateway: the key file is readable by everyone" fail \
 	'./scripts/no-provider-key-outside-the-gateway.sh' \
-	"$(py 'edit("install.sh", "chmod 0400 \"$tmp\"", "chmod 0444 \"$tmp\"")')" \
+	"$(py 'within("install.sh", "upstream_put", "chmod 0400 \"$tmp\"", "chmod 0444 \"$tmp\"")')" \
 	"does not set mode 0400 on the key file"
 
 run_case "no-provider-key-outside-the-gateway: the gateway's key file goes back to uid 10001" fail \
@@ -8916,7 +8916,7 @@ run_case "secrets-verb: an install goes on over an open rotation" fail \
 run_case "secrets-verb: one end is changed and the other is not" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "secrets_swapped", "*) out=\"$out$before${SECRETS_NEW[i]}\" ;;", "*) out=\"$out$before${SECRETS_NEW[i]}\"; break ;;")')" \
-	"holds an old value again"
+	"still holds the old CLOUDS in"
 
 run_case "secrets-verb: a value is changed inside a longer word" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
@@ -8941,7 +8941,7 @@ run_case "secrets-verb: the database keeps its old password" fail \
 run_case "secrets-verb: a plane that runs with an old value is not looked for" fail \
 	'SECRETS_ONLY="rotate the class" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'within("install.sh", "secrets_holders", "if secrets_holds \"$env\" \"$old\"; then", "if false; then")')" \
-	"STILL TAKES the old value"
+	"wardryx did not come back"
 
 run_case "secrets-verb: a plane Docker does not show is a clean one" fail \
 	'SECRETS_ONLY="Docker does not say" ./scripts/secrets-verb-is-safe.sh' \
