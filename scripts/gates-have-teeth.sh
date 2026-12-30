@@ -419,7 +419,7 @@ run_case "slo-signal-is-wired: a comment naming the switch is not a fault" pass 
 # agent with no word, so these are the mutants of a T3 change, each planted where it would be silent.
 run_case "tool-hold-is-seeded: the block is never written" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "\ntool_hold_policy_apply\nslo_policy_apply\n", "\nslo_policy_apply\n")')" \
+	"$(py 'edit("install.sh", "\ntool_hold_policy_apply\ntool_hold_preview_say\n", "\ntool_hold_preview_say\n")')" \
 	"never calls tool_hold_policy_apply"
 run_case "tool-hold-is-seeded: the floor narrows to agent ids with a scheme" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
@@ -7055,17 +7055,17 @@ run_case "console-proofs: the archive is given away without a recursive chown" f
 
 run_case "console-proofs: versions an earlier wardryx wrote stay 0600" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "        find /vol/events/wardryx-policy-archive -type f -exec chmod 0640 {} +\n", "")')" \
+	"$(py 'edit("compose.yaml", "          find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} +\n", "")')" \
 	"does not make a version an earlier wardryx wrote readable"
 
 run_case "console-proofs: versions are made readable by everyone" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "-type f -exec chmod 0640 {} +", "-type f -exec chmod 0644 {} +")')" \
+	"$(py 'edit("compose.yaml", "-type f ! -perm 0640 -exec chmod 0640 {} +", "-type f ! -perm 0640 -exec chmod 0644 {} +")')" \
 	"want 0640"
 
 run_case "console-proofs: versions are made writable by the group" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "-type f -exec chmod 0640 {} +", "-type f -exec chmod 0660 {} +")')" \
+	"$(py 'edit("compose.yaml", "-type f ! -perm 0640 -exec chmod 0640 {} +", "-type f ! -perm 0640 -exec chmod 0660 {} +")')" \
 	"want 0640"
 
 run_case "console-proofs: wardryx names no archive, so there is nothing to read" fail \
