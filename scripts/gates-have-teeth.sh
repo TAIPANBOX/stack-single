@@ -8895,8 +8895,8 @@ run_case "secrets-verb: a stopped plane keeps the old value" fail \
 
 run_case "secrets-verb: a stopped plane that cannot be made again is passed over" fail \
 	'SECRETS_ONLY="a stopped plane" ./scripts/secrets-verb-is-safe.sh' \
-	"$(py 'within("install.sh", "secrets_asleep", "|| secrets_stop \"$svc is stopped and holds", "|| true \"$svc is stopped and holds")')" \
-	"is stopped and still holds an old value"
+	"$(py 'within("install.sh", "secrets_asleep", "|| secrets_stop \"$svc is stopped and holds", "|| true \"$svc is stopped and holds"); within("install.sh", "secrets_carry", "[ -z \"$SECRETS_ASLEEP\" ] || secrets_stop", "true || secrets_stop")')" \
+	"a stopped plane that cannot be made again: ended 0"
 
 run_case "secrets-verb: a stopped plane is started" fail \
 	'SECRETS_ONLY="a stopped plane" ./scripts/secrets-verb-is-safe.sh' \

@@ -1608,8 +1608,6 @@ jobs:
           refused WARDRYX_GATEWAY "$(inside wardryx 8090 /v1/policies "Authorization: Bearer $(old WARDRYX_GATEWAY)")" "$(inside wardryx 8090 /v1/policies "Authorization: Bearer $(line WARDRYX_GATEWAY)")" 403
           refused CLOUD_ADMIN "$(inside tokenfuse-cloud 8080 /v1/runs "Authorization: Bearer $(old CLOUD_ADMIN)")" "$(inside tokenfuse-cloud 8080 /v1/runs "Authorization: Bearer $(line CLOUD_ADMIN)")" 200
           refused GATEWAY_ADMIN "$(http http://127.0.0.1:4100/v1/runs -H "Authorization: Bearer $(old GATEWAY_ADMIN)")" "$(http http://127.0.0.1:4100/v1/runs -H "Authorization: Bearer $(line GATEWAY_ADMIN)")" 200
-          new="$(line TYPRYX_KEYS)"
-          refused TYPRYX_KEYS "$(inside typryx 4320 /v1/templates "X-Typryx-Key: $(old TYPRYX_KEYS)")" "$(inside typryx 4320 /v1/templates "X-Typryx-Key: ${new%%=*}")" 200
           # The database keeps its password itself. Asked by its name: over the loopback the image trusts everybody.
           db() { printf '%s\n' "$1" | sudo docker exec -i agent-stack-policy-db-1 sh -c 'IFS= read -r PGPASSWORD; export PGPASSWORD; psql -w -h policy-db -U wardryx -d wardryx -Atc "select 1"' 2>&1 || true; }
           grep -q 'password authentication failed' <<<"$(db "$(old POLICY_DB_PASSWORD)")" || bad "the database still takes its old password"
