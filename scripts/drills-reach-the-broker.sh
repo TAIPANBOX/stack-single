@@ -17,6 +17,10 @@
 #      digest as 65532:10001, is on `core` alone, mounts drills/broker.key read only at the path
 #      MOCKRYX_MCP_BROKER_KEY_FILE names, names the broker by its service name, carries no gateway client key, and
 #      runs /scenarios/mcp, the broker drills, and nothing else.
+#   A1. A CALL THAT NAMES NO SERVER. mockryx sends no X-Fuse-Mcp-Upstream and has no way to. The broker has a default
+#      server, TOKENFUSE_MCP_UPSTREAM, and it is the typed plane at the very URL TOKENFUSE_MCP_UPSTREAMS gives it:
+#      from tokenfuse 1.39.0 a broker with several names and no default refuses such a call (-32005). The labels of a
+#      server go by its URL, so a default written another way would carry none.
 #   A2. THIS BOX'S TOOL-HOLD DRILL. mockryx's own asks its second call for a result, which needs an MCP server that
 #      answers `search_notes`, and this box has none, so it would be red on every box. The service mounts
 #      drill-scenarios/mcp-ungranted-tool-held.yaml over it: a name of its own, the same first step (an id under
@@ -77,6 +81,14 @@ if grep -qE 'MOCKRYX_CLIENT_KEY|MOCKRYX_MCP_BROKER_KEY:|GATEWAY_DRILLS_KEY|TOKEN
 fi
 grep -qE '^    command: \["run", "--gateway", "http://tokenfuse-gateway:4100", "/scenarios/mcp"\]$' <<<"$DRILL" \
   || fail "mockryx-drill does not run the broker drills (/scenarios/mcp) against this box"
+
+# ---- A1. a call that names no server ------------------------------------------------
+BROKER="$(service_block tokenfuse-mcp-broker)"
+default="$(sed -nE 's/^      TOKENFUSE_MCP_UPSTREAM: +([^ ]+)$/\1/p' <<<"$BROKER")"
+named="$(sed -nE 's/^      TOKENFUSE_MCP_UPSTREAMS: +(.*,)?typryx=([^, ]+).*/\2/p' <<<"$BROKER")"
+[ -n "$named" ] || fail "the broker names no typryx in TOKENFUSE_MCP_UPSTREAMS, so its default server measured nothing"
+[ -n "$default" ] || fail "the broker has no default server (TOKENFUSE_MCP_UPSTREAM), so from tokenfuse 1.39.0 every drill is refused -32005 before a guardrail sees it"
+[ "$default" = "$named" ] || fail "the broker's default server is $default, not the typed plane as TOKENFUSE_MCP_UPSTREAMS names it ($named)"
 
 # ---- A2. this box's own tool-hold drill, mounted over the image's -----------------------
 grep -qE '^      - \./drill-scenarios/mcp-ungranted-tool-held\.yaml:/scenarios/mcp/mcp-ungranted-tool-held\.yaml:ro$' <<<"$DRILL" \

@@ -7549,6 +7549,16 @@ run_case "routines-run-by-default: a comment is reworded (must pass)" pass \
 	"$RBD" \
 	"$(py 'edit("install.sh", "# Two routines of the box that need", "# Two of the routines here that need")')"
 
+run_case "drills-broker: a call that names no server has nowhere to go" fail \
+	'./scripts/drills-reach-the-broker.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_MCP_UPSTREAM: http://typryx:4320/mcp\n", "")')" \
+	"the broker has no default server"
+
+run_case "drills-broker: the default server is the web" fail \
+	'./scripts/drills-reach-the-broker.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_MCP_UPSTREAM: http://typryx:4320/mcp\n", "      TOKENFUSE_MCP_UPSTREAM: http://scopyx:4300/\n")')" \
+	"not the typed plane"
+
 # invariant 105: a held call, approved by a person who saw it, passes once.
 HCO='./scripts/a-held-call-passes-once.sh'
 

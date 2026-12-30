@@ -767,7 +767,7 @@ x-fuse-run-id: <the run this fetch belongs to>
 }}
 ```
 
-- `X-Fuse-Mcp-Upstream: scopyx` picks the upstream; without it the broker would use its default.
+- `X-Fuse-Mcp-Upstream: scopyx` picks the upstream. Always send it for the web: since 1.25.0 a call that names none goes to the typed plane (`typryx`), and before that it went to scopyx.
 - `x-fuse-run-id` is required for scopyx: taint belongs to a run, and the broker refuses a call to a
   classified upstream that names none, before anything is forwarded. Use the id of the run whose
   model calls go through the gateway, so the label lands on the run that is judged.

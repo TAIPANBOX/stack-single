@@ -1158,10 +1158,12 @@ services:
     environment:
       TOKENFUSE_MCP_ADDR: 0.0.0.0:4200
       # A request names its upstream with `X-Fuse-Mcp-Upstream`. One that names
-      # none goes to the first name in alphabetical order, `scopyx`, whether or
-      # not this box runs it: name one. `scopyx` is whichever of scopyx and scopyx-browser
+      # none goes to TOKENFUSE_MCP_UPSTREAM, the typed plane: a caller that wants
+      # the web says `scopyx`. The default is typryx's own URL as named below, so
+      # what the broker holds against that server holds either way. `scopyx` is whichever of scopyx and scopyx-browser
       # the box runs (they bind the same name; never both). On a box with only
       # one of the planes, the other upstream is simply never called.
+      TOKENFUSE_MCP_UPSTREAM: http://typryx:4320/mcp
       TOKENFUSE_MCP_UPSTREAMS: typryx=http://typryx:4320/mcp,scopyx=http://scopyx:4300
       # What the output of an upstream carries (tokenfuse v1.21.0, invariant 143):
       # scopyx's answers are the web. Set together with BROKER_TAINT_GATEWAY by
