@@ -140,6 +140,11 @@
 # of disk and a long wait, most of it Rust.
 set -euo pipefail
 
+# What this run makes is read by containers that run as other users, so their modes never come from the caller's
+# shell: under `umask 077` a re-key left custody's socket directories closed and every call was refused. A secret
+# is written under its own `umask 077` and given its mode where it is made.
+umask 022
+
 # The image definitions come from stack-k8s as a whole, because some of them
 # need files beside the Dockerfile (see the fetch below). Only BUILD_FROM_SOURCE
 # reads them: every image the stack runs is pulled, pinned by digest and
@@ -4302,6 +4307,8 @@ record_seal_key_prepare() { # POLICY: fills the record-seal consumer's digest in
 keyryx_prepare() { # [DIR]: where, when it is not custody's own place
   local kdir="${1:-$STACK_DIR/keyryx}" policy_before=""
   mkdir -p "$kdir/sock" || die "could not create $kdir/sock"
+  # Set, not inherited: custody (uid 20101) goes through it, and a box made under a closed umask is healed here.
+  chmod 0755 "$kdir/sock" || die "could not set the mode of $kdir/sock"
   [ ! -f "$kdir/policy.json" ] || policy_before="$(cat "$kdir/policy.json")"
   chmod 0700 "$kdir" || die "could not set the mode of $kdir"
   keyryx_root_key "$kdir/root.key" 20101
@@ -6313,6 +6320,7 @@ typed_apply() {
       fi
       ;;
   esac
+  [ ! -d "$STACK_DIR/typed" ] || chmod 0755 "$STACK_DIR/typed" || die "could not set the mode of $STACK_DIR/typed"
   # The training log, apart from the mode: it is the operator's own record and
   # survives a change of mode. The path is inside the typryxdata volume, beside
   # the ledger (compose.yaml sets TYPRYX_LEDGER_DIR there) that holds the human
@@ -9284,6 +9292,10 @@ if [ -n "$HERE" ]; then
 else
   die "no tree beside this script, and no verified tree was fetched for it. Nothing was changed."
 fi
+# Mounted into containers from the tree, and `cp -a` keeps what a checkout made under a closed umask gave them.
+for f in drill-scenarios policy.yaml; do
+  [ ! -e "$STACK_DIR/$f" ] || chmod -R a+rX "$STACK_DIR/$f" || die "could not make $STACK_DIR/$f readable"
+done
 cd "$STACK_DIR"
 
 # ---- 1a. the guests' two proxies (CLAUDE.md invariant 77) ----------------------
@@ -10658,6 +10670,7 @@ policy_file_check
 # keeps the secret; turning closing off is removing CLOSURE_SECRET and
 # CLOSURE_SECRET_FILE from .env. Invariant 26.
 mkdir -p closure || die "could not create ./closure"
+chmod 0755 closure || die "could not set the mode of ./closure"
 if [ "${WITH_CLOSURE:-}" = "1" ]; then
   add_env_default CLOSURE_SECRET "$(gen 48)"
   add_env_default CLOSURE_SECRET_FILE /run/closure/secret
@@ -10736,6 +10749,8 @@ if [ ! -f environments/single.json ]; then
 EOF
   note "wrote environments/single.json"
 fi
+# The console's container reads them as its own user.
+{ chmod 0755 environments && chmod a+r environments/*.json; } || die "could not set the modes under ./environments"
 # Unconditionally, like environments/ above, whether or not WITH_DELEGATION is
 # set: the gateway's own compose block always bind-mounts this directory (so
 # TOKENFUSE_DELEGATION_JWKS names a path that exists once delegation is
@@ -11334,7 +11349,8 @@ if compose_has console; then
   else
     say "your first device"
     # stdout is the config and stderr is the QR plus the notes, so the redirect
-    # saves the file and the QR still reaches the terminal.
+    # saves the file. The QR is the device's private key: it reaches a terminal,
+    # never a journal, a CI log or a remote command's record (SHOW_QR=1 shows it anyway).
     #
     # umask in a subshell, not chmod afterwards. This file carries the device's
     # private key from the moment the first byte lands, and a chmod after the
@@ -11347,12 +11363,23 @@ if compose_has console; then
          "${COMPOSE[@]}" exec -T console /usr/local/bin/genaryx-web issue-device --no-color \
            >"$CONF_OUT.tmp" 2>"$device_tmp/said" ); then
       mv "$CONF_OUT.tmp" "$CONF_OUT"
-      cat "$device_tmp/said" >&2
+      if [ -t 2 ] || [ "${SHOW_QR:-0}" = 1 ]; then
+        cat "$device_tmp/said" >&2
+        note "saved to $CONF_OUT (mode 0600)"
+      else
+        note "saved to $CONF_OUT (mode 0600). It holds the device's private key, and this is not a terminal,"
+        note "so neither it nor its QR code is printed. On a terminal: sudo cat $CONF_OUT"
+        note "and for a QR code: sudo apt-get install -y --no-remove qrencode && sudo qrencode -t ansiutf8 -r $CONF_OUT"
+      fi
       rm -rf "$device_tmp"; device_tmp=""
-      note "saved to $CONF_OUT (mode 0600)"
     else
       rm -f "$CONF_OUT.tmp"
-      sed 's/^/   /' "$device_tmp/said" >&2
+      if [ -t 2 ] || [ "${SHOW_QR:-0}" = 1 ]; then
+        sed 's/^/   /' "$device_tmp/said" >&2
+      else
+        # The reason, without the lines a key or its QR code would be on.
+        { grep -vE '█|▀|▄|PrivateKey' "$device_tmp/said" || true; } | sed 's/^/   /' >&2
+      fi
       rm -rf "$device_tmp"; device_tmp=""
       # Not `die`: the rest of the install is sound, and an operator can run
       # this by hand once they want the first device. Printing the exact
@@ -11579,7 +11606,8 @@ $CONSOLE_ACCESS_NOTE
   for your first session is:
 
       1. import $STACK_DIR/$CONSOLE_DOMAIN.conf (or scan the QR this run
-         printed above) into your WireGuard client, and connect
+         printed above, if it ran on a terminal) into your WireGuard client,
+         and connect
       2. open https://$CONSOLE_DOMAIN, trusting this box's own CA first if
          no CLOUDFLARE_API_TOKEN was set (see above)
       3. sign in with the password above

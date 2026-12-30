@@ -21,8 +21,9 @@ through the console once you have one.
 
 The sequence for your first session:
 
-1. import the `.conf` file `install.sh` printed the path to (or scan the QR
-   it printed on that run) into your WireGuard client, and connect
+1. import the `.conf` file `install.sh` printed the path to into your WireGuard
+   client, and connect. The file holds the device's private key, so a QR of it is
+   printed only when the installer runs on a terminal (or with `SHOW_QR=1`)
 2. open `https://<your CONSOLE_DOMAIN>`, trusting this box's own CA first if
    you did not set `CLOUDFLARE_API_TOKEN` (see the next section)
 3. sign in with the password in the file the closing report names (`sudo cat` it,

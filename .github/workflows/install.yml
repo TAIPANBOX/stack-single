@@ -33,7 +33,8 @@ env:
 jobs:
   install:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Measured: 26 to 28 minutes on main; 30 cut the job.
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:

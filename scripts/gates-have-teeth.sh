@@ -3106,13 +3106,28 @@ run_case "root-temp-files: a name beside a file mktemp made" fail \
 
 run_case "root-temp-files: the first device's step leaves its directory" fail \
 	'./scripts/root-temp-files-are-private.sh' \
-	"$(py 'edit("install.sh", "      cat \"$device_tmp/said\" >&2\n      rm -rf \"$device_tmp\"; device_tmp=\"\"\n", "      cat \"$device_tmp/said\" >&2\n")')" \
+	"$(py 'edit("install.sh", "      fi\n      rm -rf \"$device_tmp\"; device_tmp=\"\"\n    else\n", "      fi\n    else\n")')" \
 	"leaves a file behind"
 
 run_case "root-temp-files: a failed first device says nothing" fail \
 	'./scripts/root-temp-files-are-private.sh' \
-	"$(py 'edit("install.sh", "      sed \x27s/^/   /\x27 \"$device_tmp/said\" >&2\n", "")')" \
+	"$(py 'edit("install.sh", "        sed \x27s/^/   /\x27 \"$device_tmp/said\" >&2\n      else\n", "        :\n      else\n"); edit("install.sh", "\"$device_tmp/said\" || true; } | sed", "/dev/null || true; } | sed")')" \
 	"does not show what the console said"
+
+run_case "root-temp-files: the first device's key is printed where no terminal is" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "      if [ -t 2 ] || [ \"${SHOW_QR:-0}\" = 1 ]; then\n        cat ", "      if true; then\n        cat ")')" \
+	"private key is printed"
+
+run_case "root-temp-files: a failed first device prints the key into a log" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit("install.sh", "grep -vE \x27█|▀|▄|PrivateKey\x27", "grep -vE \x27nothing-is-this\x27")')" \
+	"prints a key where stderr is no terminal"
+
+run_case "root-temp-files: SHOW_QR=1 shows nothing" fail \
+	'./scripts/root-temp-files-are-private.sh' \
+	"$(py 'edit_all("install.sh", "[ \"${SHOW_QR:-0}\" = 1 ]", "[ \"${SHOW_QR:-0}\" = never ]")')" \
+	"SHOW_QR=1 does not show"
 
 run_case "root-temp-files: another private directory is not a fault" pass \
 	'./scripts/root-temp-files-are-private.sh' \
@@ -9424,6 +9439,16 @@ run_case "secrets-verb: an older custody's ML-DSA refusals are not named" fail \
 	'SECRETS_ONLY="older custody" ./scripts/secrets-verb-is-safe.sh' \
 	"$(py 'edit("install.sh", "case \"$kid:$KEYS_SAID\" in mldsa65:*", "case \"$kid:$KEYS_SAID\" in nothing:*")')" \
 	"it does not say which keys custody would not revoke"
+
+run_case "secrets-verb: a first install takes its modes from the caller's shell" fail \
+	'SECRETS_ONLY="modes are not" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "\numask 022\n", "\n:\n")')" \
+	"does not set \`umask 022\`"
+
+run_case "secrets-verb: a re-key under umask 077 closes custody's socket directories" fail \
+	'SECRETS_ONLY="modes are not" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "\numask 022\n", "\n:\n"); edit("install.sh", "chmod 0755 \"$kdir/sock\" || die", "true || die")')" \
+	"leaves keyryx/sock 0700"
 
 run_case "secrets-verb: an entry the operator added is not named" fail \
 	'SECRETS_ONLY="^list" ./scripts/secrets-verb-is-safe.sh' \

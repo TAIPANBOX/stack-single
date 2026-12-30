@@ -18,6 +18,9 @@
 #      saved 0600, what the console said is shown, a failure shows why, a link planted at the name an earlier
 #      release used is not written through, and nothing of the step is left in the temporary directory, also
 #      when the run is cut short. A device whose endpoint is loopback is not issued.
+#   D. What the console said holds the device's private key, as a QR. It is shown on a terminal, or with
+#      SHOW_QR=1. Where stderr is no terminal (a journal, a CI log, SSM) neither it nor the key is printed, only
+#      the file and how to show it.
 #
 # AND IT REFUSES TO REPORT OK ON NOTHING: no mktemp in install.sh, or no first-device block, fails.
 set -uo pipefail
@@ -67,10 +70,29 @@ else
 #!/usr/bin/env bash
 # issue-device: the config on stdout, the QR on stderr.
 echo 'qr of sekret' >&2
+echo '████ QRBLOCK' >&2
+echo 'PrivateKey = SEKRETKEY' >&2
 [ -z "${ISSUE_FAILS:-}" ] || exit 1
 if [ -n "${CUT_SHORT:-}" ]; then kill -TERM "$RUN_PID"; exit 1; fi
 echo '[Interface]'
 STUB
+  cat >"$work/on-terminal.py" <<'PY'
+import os, pty, subprocess, sys
+m, s = pty.openpty()
+p = subprocess.Popen(sys.argv[1:], stderr=s, stdout=s)
+os.close(s)
+out = b""
+while True:
+    try:
+        d = os.read(m, 4096)
+    except OSError:
+        break
+    if not d:
+        break
+    out += d
+sys.stdout.write(out.decode("utf-8", "replace"))
+sys.exit(p.wait())
+PY
   chmod +x "$work/compose"
   {
     # shellcheck disable=SC2016
@@ -91,11 +113,21 @@ STUB
   [ "$(cat "$work/victim")" = untouched ] || fail "the first-device step wrote through a link planted at the name it was going to use"
   [ "$(cat "$work/stack/console.test.conf" 2>/dev/null)" = '[Interface]' ] || fail "the first device's config is not saved: $out"
   [ "$(mode_of "$work/stack/console.test.conf")" = 600 ] || fail "the first device's config is not 0600"
-  grep -q 'qr of sekret' <<<"$out" || fail "what the console printed beside the config is not shown: $out"
+  kept() { ! grep -qE 'qr of sekret|QRBLOCK|SEKRETKEY' <<<"$1"; }
+  kept "$out" || fail "stderr is no terminal and the first device's private key is printed: $out"
+  if ! grep -q "$work/stack/console.test.conf" <<<"$out" || ! grep -q 'qrencode' <<<"$out"; then fail "with no terminal, the file and how to show it are not named: $out"; fi
+  rm -f "$work/stack/console.test.conf"
+  out="$(cd "$work" && WORK="$work" python3 "$work/on-terminal.py" bash "$work/run.sh")" || fail "the first-device step does not finish on a terminal: $out"
+  grep -q 'qr of sekret' <<<"$out" || fail "what the console printed beside the config is not shown on a terminal: $out"
+  rm -f "$work/stack/console.test.conf"
+  out="$(cd "$work" && WORK="$work" SHOW_QR=1 bash "$work/run.sh" 2>&1)" || fail "the first-device step does not finish with SHOW_QR=1: $out"
+  grep -q 'qr of sekret' <<<"$out" || fail "SHOW_QR=1 does not show what the console printed: $out"
   left() { [ -z "$(find "$work/tmp" -mindepth 1)" ] || fail "the first-device step leaves a file behind $1: $(find "$work/tmp" -mindepth 1)"; }
   left "when it succeeds"
   rm -f "$work/stack/console.test.conf"
   out="$(cd "$work" && WORK="$work" ISSUE_FAILS=1 bash "$work/run.sh" 2>&1)" || fail "a console that cannot issue a device stops the install: $out"
+  kept_key() { ! grep -qE 'QRBLOCK|SEKRETKEY' <<<"$1"; }
+  kept_key "$out" || fail "a failed first device prints a key where stderr is no terminal: $out"
   if ! grep -q 'qr of sekret' <<<"$out" || ! grep -q 'could not issue' <<<"$out"; then fail "a failed first device does not show what the console said: $out"; fi
   [ ! -e "$work/stack/console.test.conf" ] || fail "a failed first device leaves a config"
   [ ! -e "$work/stack/console.test.conf.tmp" ] || fail "a failed first device leaves half a config"

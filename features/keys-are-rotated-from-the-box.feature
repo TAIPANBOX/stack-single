@@ -157,3 +157,10 @@ Feature: A key is rotated or revoked from the box with one command
     # -> gates-have-teeth.sh "keys-verb: an older custody's refusal names no way out"
     # -> gates-have-teeth.sh "keys-verb: keyryx is pinned back to v0.2.3"
     # -> gates-have-teeth.sh "secrets-verb: an older custody's ML-DSA refusals are not named"
+
+  Scenario: a closed shell umask closes nothing a container reads
+    Given the shell that runs the installer has umask 077
+    When the box is re-keyed
+    Then every file and directory has the mode and owner it has under umask 022
+    # -> gates-have-teeth.sh "secrets-verb: a first install takes its modes from the caller's shell"
+    # -> gates-have-teeth.sh "secrets-verb: a re-key under umask 077 closes custody's socket directories"
