@@ -387,11 +387,79 @@ out="$(make_policy "$d" 1)"
 [ "$sum" = "$(cksum <"$d/policy.yaml")" ] || fail "B9: the line the operator added is taken out or moved by the next run"
 grep -q 'require_preview' <<<"$out" && fail "B9: a box that added the line is still told to add it"
 
+# The same demand in every form a person may write it. The run writes the block anew, so a form it does not know
+# must stay a demand and never go in silence. `plain` forms say nothing; the rest say how to write it.
+asking() { # KIND(plain|unclear) WHAT PYTHON-EXPRESSION over the block text b
+	local d out
+	d="$(newbox)"
+	make_policy "$d" 1 >/dev/null
+	python3 - "$d/policy.yaml" "$3" <<'PY'
+import re, sys
+t = open(sys.argv[1], newline="").read()
+i = t.index("# tool-hold: begin"); j = t.index("# tool-hold: end")
+b = t[i:j]
+L = "  require_preview: true\n"
+assert b.count(L) == 1
+n = eval(sys.argv[2])
+assert n != b
+open(sys.argv[1], "w", newline="").write(t[:i] + n + t[j:])
+PY
+	sed -i.bak '/^TOOL_HOLD_PREVIEW=/d' "$d/.env"
+	out="$(make_policy "$d" 1)"
+	forms=$((forms + 1))
+	[ "$(rc_of "$out")" = 0 ] || fail "B9: a floor that asks with $2 is refused: $out"
+	asks "$d" || fail "B9: a floor that asks for the preview with $2 loses the demand on the next run, without a word"
+	if [ "$1" = unclear ]; then
+		[ "$(grep -c 'does not read for sure' <<<"$out")" = 1 ] || fail "B9: a floor that asks with $2 is not told in one line how to write it"
+	else
+		grep -q 'does not read for sure' <<<"$out" && fail "B9: a floor that asks with $2 is called unreadable"
+	fi
+	grep -q 'was not changed' <<<"$out" && ! grep -q '^changed=0$' <<<"$out" && fail "B9: a run that changed policy.yaml says it was not changed ($2)"
+	run "$d" TOOL_HOLD=0 >/dev/null
+	grep -q 'require_preview' "$d/policy.yaml" && fail "B9: TOOL_HOLD=0 leaves require_preview ($2)"
+	run "$d" TOOL_HOLD=1 >/dev/null
+	asks "$d" || fail "B9: the hold turned off and on again no longer asks for the preview ($2)"
+	return 0
+}
+forms=0
+asking plain 'True' 'b.replace(L, "  require_preview: True\n")'
+asking plain 'TRUE' 'b.replace(L, "  require_preview: TRUE\n")'
+asking plain 'a space before the colon' 'b.replace(L, "  require_preview : true\n")'
+asking plain 'a comment after it' 'b.replace(L, "  require_preview: true   # ours\n")'
+asking plain 'a quoted key' 'b.replace(L, "  \"require_preview\": true\n")'
+asking plain 'a key in single quotes' 'b.replace(L, "  \x27require_preview\x27: true\n")'
+asking plain 'CR LF line ends' 'b.replace("\n", "\r\n")'
+asking plain 'the line after the hold' 'b.replace(L, "").replace("  when_no_grant: hold\n", "  when_no_grant: hold\n" + L)'
+asking plain 'the name last' 'b.replace("- name: tool-hold\n  target: \"*\"\n" + L + "  when_no_grant: hold\n", "- target: \"*\"\n  when_no_grant: hold\n" + L + "  name: tool-hold\n")'
+asking plain 'it as the first key' 'b.replace("- name: tool-hold\n  target: \"*\"\n" + L, "- require_preview: true\n  name: tool-hold\n  target: \"*\"\n")'
+asking plain 'the name in single quotes' 'b.replace("name: tool-hold\n", "name: \x27tool-hold\x27\n")'
+asking unclear 'a quoted value' 'b.replace(L, "  require_preview: \"true\"\n")'
+asking unclear 'yes' 'b.replace(L, "  require_preview: yes\n")'
+asking unclear 'the value on the next line' 'b.replace(L, "  require_preview:\n    true\n")'
+asking unclear 'a tag' 'b.replace(L, "  require_preview: !!bool true\n")'
+asking unclear 'a rule on one line' 'b.replace("- name: tool-hold\n  target: \"*\"\n" + L + "  when_no_grant: hold\n", "- {name: tool-hold, target: \"*\", require_preview: true, when_no_grant: hold}\n")'
+asking unclear 'an escape in the key' 'b.replace(L, "  \"require\\x5fpreview\": true\n")'
+asking unclear 'a merge' 'b.replace(L, "  <<: *ours\n")'
+[ "$forms" = 18 ] || fail "B9: $forms forms of the demand were tried, not 18"
+# A plain false is an answer, and so is a comment: the floor does not ask, and the run says what to add.
+for no in '  require_preview: false' '  require_preview: False  # not here' '  # require_preview: true'; do
+	d="$(newbox)"
+	make_policy "$d" 1 >/dev/null
+	NO="$no" awk '$0 == "  require_preview: true" { print ENVIRON["NO"]; next } { print }' "$d/policy.yaml" >"$d/p" && mv "$d/p" "$d/policy.yaml"
+	out="$(make_policy "$d" 1)"
+	asks "$d" && fail "B9: a floor that says '$no' is made to ask for the preview"
+	grep -q "add '  require_preview: true' after" <<<"$out" || fail "B9: a floor that says '$no' is not told what to add"
+	run "$d" TOOL_HOLD=0 >/dev/null
+	run "$d" TOOL_HOLD=1 >/dev/null
+	asks "$d" && fail "B9: a floor that said '$no' asks again after the hold was turned off and on"
+done
+
 # A policy file with no block (a box from before the hold) gets the hold as before, and the line to add.
 d="$(box)"
 out="$(make_policy "$d" 1)"
 grep -q 'require_preview' "$d/policy.yaml" && fail "B9: a policy file that was there gets require_preview with the hold"
 grep -q "add '  require_preview: true' after" <<<"$out" || fail "B9: a box that gets the hold now is not told what to add"
+grep -q 'was not changed' <<<"$out" && fail "B9: a run that wrote the hold into policy.yaml says the file was not changed"
 
 # A first run cut short after it wrote the file and before the block: the next one ends where it would have.
 d="$(newbox)"

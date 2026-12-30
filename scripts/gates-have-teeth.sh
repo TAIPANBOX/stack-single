@@ -569,6 +569,18 @@ run_case "tool-hold-is-seeded: a policy file that was there is rewritten to ask 
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "2>/dev/null; then tool_hold_floor_asks; return; fi", "2>/dev/null; then tool_hold_previews_on; return; fi")')" \
 	"a policy file that was there is rewritten"
+run_case "tool-hold-is-seeded: a demand in a form the installer does not know is dropped" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "      else unclear = 1\n", "")')" \
+	"loses the demand on the next run, without a word"
+run_case "tool-hold-is-seeded: the hold turned off and on forgets that it asked" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\n  tool_hold_preview_keep\n", "\n")')" \
+	"turned off and on again no longer asks"
+run_case "tool-hold-is-seeded: a run that changed the file says it did not" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "[ \"$TOOL_HOLD_POLICY_CHANGED\" != 0 ] || kept=", "kept=")')" \
+	"was not changed"
 run_case "tool-hold-is-seeded: a box from an earlier release is not told what to add" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "\ntool_hold_preview_say\n", "\n")')" \
@@ -712,7 +724,7 @@ run_case "bus-has-a-writer: a written volume is not mounted by init-volumes" fai
 # Mounted but given to the wrong owner: the same symptom with a subtler cause.
 run_case "bus-has-a-writer: a volume is owned by somebody else" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 65532:65532 /vol/scopyx", "chown 10001:10001 /vol/scopyx")')" \
+	"$(py 'edit("compose.yaml", "own 65532:65532 /vol/scopyx", "chown 10001:10001 /vol/scopyx")')" \
 	"neither the uid nor the gid matches"
 
 # A read-only mount is not a write, and must not be asked for an owner.
@@ -1825,7 +1837,7 @@ run_case "chain-verifier: its stream is given to another uid" fail \
 
 run_case "chain-verifier: its state volume has no owner" fail \
 	'./scripts/chain-verifier-is-contained.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10002:10002 /vol/conform; chmod 0775 /vol/conform\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10002:10002 /vol/conform; chmod 0775 /vol/conform\n", "")')" \
 	"does not chown /vol/conform"
 
 run_case "chain-verifier: another plane is told to write its stream" fail \
@@ -3613,7 +3625,7 @@ run_case "finops: its stream cannot be read by the chain verifier" fail \
 
 run_case "finops: its data volume has no owner" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
 	"does not chown /vol/costcrew"
 
 run_case "finops: the one-shot stops waiting for init-volumes" fail \
@@ -3664,7 +3676,7 @@ json.dump(d, open(p, "w"), indent=2)')" \
 # The bus gates see the add-on's preparer as a preparer, and still judge it.
 run_case "bus-has-a-writer: the add-on's data volume is prepared by nobody" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew\n", "")')" \
 	"no chown line there names /vol/costcrew"
 
 run_case "bus-has-a-writer: the add-on's stream is given to no one it runs as" fail \
@@ -3676,7 +3688,7 @@ run_case "bus-has-a-writer: the add-on's stream is given to no one it runs as" f
 # re-owned by init-volumes, and the wg container's socket group is the console's gid.
 run_case "bus-has-a-writer: the console's state volume is not re-owned" fail \
 	'./scripts/bus-has-a-writer.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 10001:10001 /vol/consolestate\n", "")')" \
+	"$(py 'edit("compose.yaml", "        own 10001:10001 /vol/consolestate\n", "")')" \
 	"no chown line there names /vol/consolestate"
 
 run_case "bus-has-a-writer: the wg socket's group is not the console's" fail \
@@ -6014,7 +6026,7 @@ run_case "keyryx-alerts: a link planted at the findings file is not removed" fai
 
 run_case "keyryx-alerts: the findings file is given away with a chown that follows links" fail \
 	'./scripts/keyryx-alerts-reach-readers.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson", "chown -R 20100:10001 /vol/keyryxalerts/keyryx.ndjson")')" \
+	"$(py 'edit("compose.yaml", "chown -h 20100:10001 /vol/keyryxalerts/keyryx.ndjson", "chown 20100:10001 /vol/keyryxalerts/keyryx.ndjson")')" \
 	"without chown -h"
 
 run_case "keyryx-alerts: heraldyx is handed the findings directory, not the file" fail \
@@ -6651,22 +6663,22 @@ run_case "profiles-off-are-removed: a comment beside the profile table is not a 
 
 run_case "volumes-are-reowned: the gateway's traces are re-owned without -R, so its old journal stays uid 10001" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20010:10001 /vol/traces", "chown 20010:10001 /vol/traces")')" \
+	"$(py 'edit("compose.yaml", "own 20010:10001 /vol/traces", "chown 20010:10001 /vol/traces")')" \
 	"tokenfuse-gateway (uid 20010) writes traces"
 
 run_case "volumes-are-reowned: typryx's ledger volume is never re-owned" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20005:10001 /vol/typryx; chmod 0775 /vol/typryx\n", "        chmod 0775 /vol/typryx\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20005:10001 /vol/typryx; chmod 0775 /vol/typryx\n", "        chmod 0775 /vol/typryx\n")')" \
 	"typryx (uid 20005) writes typryxdata"
 
 run_case "volumes-are-reowned: a comment in init-volumes is not a fault" pass \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n", "        # a comment about the cloud volume is not a fault\n        chown -R -h 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n", "        # a comment about the cloud volume is not a fault\n        own 20013:10001 /vol/cloud; chmod 0775 /vol/cloud\n")')" \
 	""
 
 run_case "volumes-are-reowned: a recursive chown may follow a link" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "chown -R -h 20013:10001 /vol/cloud", "chown -R 20013:10001 /vol/cloud")')" \
+	"$(py 'edit("compose.yaml", "own 20013:10001 /vol/cloud", "chown -R 20013:10001 /vol/cloud")')" \
 	"has no -h"
 
 run_case "volumes-are-reowned: a planted folder link is left for the chown" fail \
@@ -6697,7 +6709,7 @@ run_case "volumes-are-reowned: a link among the checkpoints is not removed" fail
 # A failed chown stops the one-shot (check F of volumes-are-reowned.sh, CLAUDE.md invariant 72).
 run_case "volumes-are-reowned: init-volumes goes on past a failed chown" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R -h 20101 /vol/keyryx && chmod 0700 /vol/keyryx\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        own 20101 /vol/keyryx && chmod 0700 /vol/keyryx\n")')" \
 	"init-volumes goes on past a failed chown (call"
 
 run_case "volumes-are-reowned: costcrew-init goes on past a failed chown" fail \
@@ -6707,7 +6719,7 @@ run_case "volumes-are-reowned: costcrew-init goes on past a failed chown" fail \
 
 run_case "volumes-are-reowned: a chown and its chmod on two lines still stop the body (must pass)" pass \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        chown -R -h 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        chown -R -h 20101 /vol/keyryx\n        chmod 0700 /vol/keyryx\n")')" \
+	"$(py 'edit("compose.yaml", "        own 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        own 20101 /vol/keyryx\n        chmod 0700 /vol/keyryx\n")')" \
 	""
 
 run_case "record-plane-is-on-by-default: an unset WITH_RECORD turns the record plane off again" fail \
@@ -6973,17 +6985,17 @@ run_case "console-proofs: the archive directory is open to other" fail \
 
 run_case "console-proofs: the archive directory is owned by another plane" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R -h 10002:10001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "own 20001:10001 /vol/events/wardryx-policy-archive;", "own 10002:10001 /vol/events/wardryx-policy-archive;")')" \
 	"want wardryx's uid"
 
 run_case "console-proofs: the archive directory is in a group the console is not in" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown -R -h 20001:20001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "own 20001:10001 /vol/events/wardryx-policy-archive;", "own 20001:20001 /vol/events/wardryx-policy-archive;")')" \
 	"not a group the console runs in"
 
 run_case "console-proofs: the archive is given away without a recursive chown" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "chown -R -h 20001:10001 /vol/events/wardryx-policy-archive;", "chown 20001:10001 /vol/events/wardryx-policy-archive;")')" \
+	"$(py 'edit("compose.yaml", "own 20001:10001 /vol/events/wardryx-policy-archive;", "chown 20001:10001 /vol/events/wardryx-policy-archive;")')" \
 	"a version in the archive is owned by"
 
 run_case "console-proofs: versions an earlier wardryx wrote stay 0600" fail \

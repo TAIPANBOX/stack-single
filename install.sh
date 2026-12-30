@@ -2581,6 +2581,7 @@ TOOL_HOLD_ON=1
 TOOL_HOLD_SAID=""
 NET="${NET:-agent-stack_core}"
 TOOL_HOLD_POLICY_CHANGED=0
+TOOL_HOLD_PREVIEW_READ=""
 tool_hold_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
@@ -2639,9 +2640,25 @@ tool_hold_sources() { # [static]: the identity sources of a grant, comma and spa
 # run neither adds the line to it nor takes it out. With no block the answer is .env's: TOOL_HOLD_PREVIEW=1 is
 # written when this box's policy.yaml is first made, so a first run cut short still ends with the line. Never
 # with previews off: nobody could open one, and no held call could be granted.
-tool_hold_floor_asks() { # does the floor in policy.yaml ask for the preview
-  awk '/^# tool-hold: begin/ { on = 1 } /^# tool-hold: end/ { on = 0 } /^- / { floor = ($0 ~ /^- name: *"?tool-hold"? *$/) }
-    on && floor && /^  require_preview: *true *(#.*)?$/ { yes = 1 } END { exit !yes }' "$STACK_DIR/policy.yaml" 2>/dev/null
+# A person may write that line in any form YAML has, and a run writes the block anew, so a form this does not
+# know must not read as "not asked": the demand would be gone without a word. So only a line that plainly says
+# false says no. Anything else that names the key, in any rule of the block, asks, and so does a block with an
+# escape or a merge in it, which can hide the key.
+tool_hold_floor_reads() { # yes, unclear (asks, in a form not read for sure), or nothing
+  awk '/^# tool-hold: end/ { on = 0 }
+    on { sub(/\r$/, "") }
+    on && !/^[ \t]*#/ && (/require_preview/ || /\\/ || /<</) {
+      if ($0 ~ /^(- |  )[ ]*["\047]?require_preview["\047]?[ \t]*:[ \t]+(false|False|FALSE)[ \t]*([ \t]#.*)?$/) next
+      if ($0 ~ /^(- |  )[ ]*["\047]?require_preview["\047]?[ \t]*:[ \t]+(true|True|TRUE)[ \t]*([ \t]#.*)?$/) yes = 1
+      else unclear = 1
+    }
+    /^# tool-hold: begin/ { on = 1 }
+    END { if (unclear) print "unclear"; else if (yes) print "yes" }' "$STACK_DIR/policy.yaml"
+}
+tool_hold_floor_asks() { # a file that cannot be read asks too
+  local said
+  said="$(tool_hold_floor_reads)" || return 0
+  [ -n "$said" ]
 }
 tool_hold_previews_on() { [ -n "$(tool_hold_env_get WARDRYX_PREVIEW_RECIPIENT)" ]; }
 tool_hold_preview_wanted() {
@@ -2651,12 +2668,23 @@ tool_hold_preview_wanted() {
 tool_hold_preview_new() { # policy.yaml is about to be made for the first time
   if tool_hold_previews_on; then typed_set_env TOOL_HOLD_PREVIEW 1; fi
 }
+tool_hold_preview_keep() { # .env follows the block, so the hold turned off and on again asks for what it asked for
+  grep -q '^# tool-hold: begin' "$STACK_DIR/policy.yaml" 2>/dev/null || return 0
+  TOOL_HOLD_PREVIEW_READ="$(tool_hold_floor_reads)" || TOOL_HOLD_PREVIEW_READ=unclear
+  if [ -n "$TOOL_HOLD_PREVIEW_READ" ]; then typed_set_env TOOL_HOLD_PREVIEW 1
+  elif [ -n "$(tool_hold_env_get TOOL_HOLD_PREVIEW)" ]; then typed_set_env TOOL_HOLD_PREVIEW 0; fi
+}
 tool_hold_preview_say() { # one line, when the floor and this box's previews do not go together
+  local kept=""
   [ "$TOOL_HOLD_ON" = 1 ] || return 0
+  [ "$TOOL_HOLD_POLICY_CHANGED" != 0 ] || kept="The file is yours and was not changed: "
+  if [ "$TOOL_HOLD_PREVIEW_READ" = unclear ]; then
+    note "tool hold: policy.yaml had require_preview in a form this installer does not read for sure, so it was taken as asked for and stands there now as '  require_preview: true'. Write it that way, or '  require_preview: false' to not ask."
+  fi
   if tool_hold_floor_asks; then
-    tool_hold_previews_on || note "tool hold: policy.yaml asks for the argument preview and previews are off here, so no held call with arguments can be granted. The file is yours and was not changed: take out '  require_preview: true' under '- name: tool-hold', then docker compose restart wardryx."
+    tool_hold_previews_on || note "tool hold: policy.yaml asks for the argument preview and previews are off here, so no held call with arguments can be granted. ${kept}to go on without it, take out '  require_preview: true' under '- name: tool-hold', then docker compose restart wardryx."
   elif tool_hold_previews_on; then
-    note "tool hold: a held call can be granted without its arguments opened. The file is yours and was not changed: to require it, add '  require_preview: true' after '  target: \"*\"' under '- name: tool-hold' in $STACK_DIR/policy.yaml, then docker compose restart wardryx."
+    note "tool hold: a held call can be granted without its arguments opened. ${kept}to require it, add '  require_preview: true' after '  target: \"*\"' under '- name: tool-hold' in $STACK_DIR/policy.yaml, then docker compose restart wardryx."
   else
     note "tool hold: argument previews are off here, so the floor does not ask for one (require_preview is left out)."
   fi
@@ -2769,6 +2797,7 @@ tool_hold_policy_apply() { # reads TOOL_HOLD_ON; sets TOOL_HOLD_POLICY_CHANGED
   tool_hold_markers_ok "$file" || die "policy.yaml has a '# tool-hold:' marker with no partner, so the block cannot be told from your own lines. Correct the file and run again."
   # A block that already says the right thing stays where it is. Taken out and put back, it
   # would land below the error-budget block, and each run would restart wardryx for nothing.
+  tool_hold_preview_keep
   if [ "$TOOL_HOLD_ON" = 1 ] && [ "$(sed -n '/^# tool-hold: begin/,/^# tool-hold: end/p' "$file")" = "$(tool_hold_block)" ]; then return 0; fi
   tool_hold_render "$file" "$tmp" "$TOOL_HOLD_ON" || die "could not read policy.yaml to manage the tool hold"
   if cmp -s "$file" "$tmp"; then
