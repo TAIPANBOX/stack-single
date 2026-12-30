@@ -142,3 +142,10 @@ Feature: A key is rotated or revoked from the box with one command
     # -> gates-have-teeth.sh "keys-verb: there is no compose.yaml (measured nothing)"
     # -> gates-have-teeth.sh "keys-verb: the witness is never handed its pin"
     # -> gates-have-teeth.sh "keys-verb: a reworded comment is not a fault"
+
+  Scenario: the ML-DSA-65 half of the root is revoked by its kid
+    Given custody runs keyryx 0.2.4, whose command line takes a kid that begins with mldsa65:
+    When a person revokes that half, or rekeys the box after a compromise
+    Then custody is asked for it by its kid, and the pins move as they do for the other half
+    # -> gates-have-teeth.sh "keys-verb: an ML-DSA half is refused again"
+    # -> gates-have-teeth.sh "secrets-verb: rekey passes over the ML-DSA halves"

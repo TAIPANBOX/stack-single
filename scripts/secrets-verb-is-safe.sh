@@ -234,7 +234,7 @@ if a[0] == "compose":
         if a[5] == "revoke":
             st = custody()
             k = next(k for k in st["keys"] if k["kid"] == a[6])
-            if ":" in a[6]:
+            if ":" in a[6].removeprefix("mldsa65:"):  # keyryx 0.2.4
                 err('keyryx admin: "x" is not a key name or a kid\n')
             was, k["state"], k["revoked"] = k["state"], "revoked", now
             announce("key_revoked", a[6])
@@ -1017,7 +1017,7 @@ def _():
         fail("rekey: the secrets outside the box are not listed at the end")
     ev = open(f"{b.dir}/vols/events/keyryx-custody.ndjson").read()
     for k in b.kids:
-        if ":" not in k and f'"key_revoked","data":{{"kid":"{k}"' not in ev:
+        if f'"key_revoked","data":{{"kid":"{k}"' not in ev:
             fail(f"rekey: {k} was not revoked in the stream the witness watches")
     if "covers the revocations" not in out:
         fail("rekey: the witness was not waited for before it was stopped")

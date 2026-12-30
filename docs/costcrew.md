@@ -14,7 +14,7 @@ cd /opt/agent-stack
 docker compose --profile finops up -d costcrew
 ```
 
-That pulls one image, `ghcr.io/taipanbox/costcrew:v0.14.0`, and starts it beside
+That pulls one image, `ghcr.io/taipanbox/costcrew:v0.15.0`, and starts it beside
 a small one-shot that prepares its volume. It is the FinOps console: cloud and
 AI spend, a crew of agents that triages it, and a person who reviews what the
 crew wrote.
@@ -107,9 +107,9 @@ then turn cadence on there. Each step is yours. A box given its own client keys 
 carries the crew's key there as a `<secret>:costcrew` line, and the installer puts that id on
 the gateway's static list.
 
-**Moving to a newer console.** The pin is `ghcr.io/taipanbox/costcrew:v0.14.0`.
+**Moving to a newer console.** The pin is `ghcr.io/taipanbox/costcrew:v0.15.0`.
 On a box that already ran an earlier pin, the same `up -d costcrew` picks it
-up. v0.14.0 adds a page for each run with its cost by component: the model's share comes from the gateway's export, and the cloud share once a cloud bill connector has `agent_tag` and `component_map` set and its files are imported again. It also reads a FOCUS 1.5 file, which `focus-export` here does not write, so nothing changes in what the box hands it. From v0.13.0 cost per outcome counts successful runs instead of tagged calls, so it reads differently on the same data, and the store gains a few columns at start. From v0.8.0 every analyst's id is `agent://<host>/costcrew/<name>`. This launcher
+up. From v0.15.0 each measure says meets, misses or no verdict, with the reason, wherever it shows: "below" reads "misses" and "no numeric target" reads "no verdict", with the figures as they were. v0.14.0 adds a page for each run with its cost by component: the model's share comes from the gateway's export, and the cloud share once a cloud bill connector has `agent_tag` and `component_map` set and its files are imported again. It also reads a FOCUS 1.5 file, which `focus-export` here does not write, so nothing changes in what the box hands it. From v0.13.0 cost per outcome counts successful runs instead of tagged calls, so it reads differently on the same data, and the store gains a few columns at start. From v0.8.0 every analyst's id is `agent://<host>/costcrew/<name>`. This launcher
 binds no analyst id to a gateway key, an identity map or a policy, so nothing here
 needs rebinding. From v0.9.0 the stack events file is mode 0640, readable by its
 group, which the launcher's own layout already gives it. From v0.5.0, the release adds two nullable columns to `drivers` at start (rows

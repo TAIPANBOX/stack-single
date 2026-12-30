@@ -2392,7 +2392,7 @@ browser_profile_status() {
 #
 # STACK_VERSION is what the journal records: the newest docs/releases/vX.Y.Z.md, the same
 # number as x-stack-version in compose.yaml (scripts/version-is-one-number.sh).
-STACK_VERSION="1.26.0"
+STACK_VERSION="1.27.0"
 # Raised only when an older tree has become unsafe to run on a box that ran this one, and
 # only with a line in that release's notes that starts `security:` or `irreversible:` and
 # names `rollback index N` (scripts/rollback-floor.sh).
@@ -4072,10 +4072,6 @@ keys_revoke() { # KID WHY
   [[ "$kid" =~ ^$KEYS_KID$ ]] || die "keys revoke takes a kid, as ./install.sh keys list shows it. Nothing was changed."
   name="$(keys_of "$kid" 1)"
   [ -n "$name" ] || die "custody holds no key with this kid; ./install.sh keys list shows what it holds. Nothing was changed."
-  case "$kid" in mldsa65:*)
-    # keyryx's own command line does not take a kid with a colon in it.
-    die "keyryx's command line does not take the kid of an ML-DSA-65 half. A statement needs both halves of the root, so revoking the ES384 half takes the pair out of use, and a rotation then replaces this one: ./install.sh keys revoke $(keys_in keyryx.delegation-root.es384 active 2) --why '...', then ./install.sh keys rotate keyryx.delegation-root --why '...'. Nothing was changed." ;;
-  esac
   case "$name" in keyryx.delegation-root.*) name=keyryx.delegation-root ;; esac
   [[ "$name" =~ ^($KEYS_NAMES|vouchryx)$ ]] || die "this box does not know who uses the key $name, so it cannot say who must be told. Nothing was changed."
   KEYS_BY_HAND="
@@ -5222,7 +5218,6 @@ rekey_revoke() { # ID: a revocation in the stream the witness watches, for each 
       [ -n "$kid" ] || continue
       # Made since by the revocation of the one before it: it signs nothing, and goes aside with the rest.
       grep -qF "\"$kid\"" "$dir/before/keys.json" || continue
-      case "$kid" in mldsa65:*) continue ;; esac # keyryx's command line takes no kid with a colon; a statement needs both halves
       if keys_admin revoke "$kid"; then said=$((said + 1)) last="$kid"; else left=$((left + 1)); fi
     done 7<<<"$(awk -F'|' '$3 != "revoked" && $3 != "expired" { print $2 }' <<<"$KEYS_TABLE")"
     note "custody revoked $said key(s) in its own stream"

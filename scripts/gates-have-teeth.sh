@@ -3623,7 +3623,7 @@ run_case "finops: its root filesystem becomes writable" fail \
 
 run_case "finops: its image is unpinned" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}", "ghcr.io/taipanbox/costcrew:latest}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.15.0@sha256:97083ee11c8d095dcad14aaf23ec17d6011dd416a3bc718f8a760568ebb76f2e}", "ghcr.io/taipanbox/costcrew:latest}")')" \
 	"is not the pinned"
 
 run_case "finops: it is published on every address" fail \
@@ -3674,7 +3674,7 @@ run_case "finops: the console stops waiting for its one-shot" fail \
 
 run_case "finops: no console left to judge" fail \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}", "${COSTCREW_IMAGE:-registry.invalid/costcrew}")')" \
+	"$(py 'edit("compose.yaml", "${COSTCREW_IMAGE:-ghcr.io/taipanbox/costcrew:v0.15.0@sha256:97083ee11c8d095dcad14aaf23ec17d6011dd416a3bc718f8a760568ebb76f2e}", "${COSTCREW_IMAGE:-registry.invalid/costcrew}")')" \
 	"measured NOTHING about the FinOps console"
 
 # The rendering half: text a parser accepts and compose does not.
@@ -3764,7 +3764,7 @@ run_case "finops: the owner default changes" pass \
 
 run_case "finops: the pinned tag moves" pass \
 	'./scripts/finops-is-opt-in.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.14.0@sha256:9f27aa76432ae30e85029e36b70632b66a3ee8f027cdb17a0dcda7c9d77c6bbc}", "ghcr.io/taipanbox/costcrew:v0.6.1}")')"
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.15.0@sha256:97083ee11c8d095dcad14aaf23ec17d6011dd416a3bc718f8a760568ebb76f2e}", "ghcr.io/taipanbox/costcrew:v0.6.1}")')"
 
 run_case "finops: the loopback port moves" pass \
 	'./scripts/finops-is-opt-in.sh' \
@@ -5115,14 +5115,14 @@ json.dump(d, open("hardening-exceptions.json", "w"))')" \
 
 run_case "containers-carry-the-baseline: keyryx is pinned back to v0.1.3" fail \
 	'./scripts/containers-carry-the-baseline.sh' \
-	"$(py 'edit("compose.yaml", "keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f", "keyryx:v0.1.3@sha256:26d5d49cd4a67eb463f35895de96e628e2304183775bf031170e190c579c0147")')" \
+	"$(py 'edit("compose.yaml", "keyryx:v0.2.4@sha256:8137b5db69e2fe2a4c97c23c60518896a300c7d393d3790d03d7d6a914289f55", "keyryx:v0.1.3@sha256:26d5d49cd4a67eb463f35895de96e628e2304183775bf031170e190c579c0147")')" \
 	"keyryx is pinned at v0.1.3, below v0.1.4"
 
 run_case "containers-carry-the-baseline: keyryx is pinned by no digest (measured nothing)" fail \
 	'./scripts/containers-carry-the-baseline.sh' \
 	"$(py 'import re
 s = open("compose.yaml").read()
-s, n = re.subn(r"keyryx:v0\.2\.3@sha256:[0-9a-f]{64}", "keyryx:v0.2.3", s)
+s, n = re.subn(r"keyryx:v0\.2\.4@sha256:[0-9a-f]{64}", "keyryx:v0.2.4", s)
 assert n == 2
 open("compose.yaml", "w").write(s)')" \
 	"the custody under the three was measured against NOTHING"
@@ -7565,7 +7565,7 @@ run_case "costcrew-reads-spend: an idle door gets a file written for it" fail \
 
 run_case "costcrew-reads-spend: the console is pinned below the empty-folder fix" fail \
 	"$CRS" \
-	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.14.0@", "ghcr.io/taipanbox/costcrew:v0.10.2@")')" \
+	"$(py 'edit_all("compose.yaml", "ghcr.io/taipanbox/costcrew:v0.15.0@", "ghcr.io/taipanbox/costcrew:v0.10.2@")')" \
 	"older than v0.11.0"
 
 run_case "costcrew-reads-spend: install.sh stops checking the export" fail \
@@ -7705,6 +7705,16 @@ run_case "broker-memory: the broker is gone (measured nothing)" fail \
 	'./scripts/broker-fits-its-memory.sh' \
 	"$(py 'edit("compose.yaml", "\n  tokenfuse-mcp-broker:\n", "\n  tokenfuse-mcp-door:\n")')" \
 	"measured NOTHING"
+
+run_case "broker-memory: the broker reads a request before its caller is known" fail \
+	'./scripts/broker-fits-its-memory.sh' \
+	"$(py 'import re
+s = open("compose.yaml").read()
+i = s.index("\n  tokenfuse-mcp-broker:\n")
+s2, n = re.subn(r"tokenfuse:v[0-9]+\.[0-9]+\.[0-9]+@", "tokenfuse:v1.40.0@", s[i:], count=1)
+assert n == 1
+open("compose.yaml", "w").write(s[:i] + s2)')" \
+	"is tokenfuse v1.40.0"
 
 run_case "broker-memory: fewer calls (must pass)" pass \
 	'./scripts/broker-fits-its-memory.sh' \
@@ -8129,7 +8139,7 @@ run_case "keyryx-custody: install.sh writes an admin key" fail \
 
 run_case "keyryx-custody: keyryx is pinned back to v0.1.5" fail \
 	"$KCA" \
-	"$(py 'edit_all("compose.yaml", "keyryx:v0.2.3@sha256:4ff15aaa56d2b76d5433749a976cf299a15e9798c04c16b032787c697c29164f", "keyryx:v0.1.5@sha256:967dd49907d48edea9cb0af926ec9beae39de31909ced8149eff1546200d99e7")')" \
+	"$(py 'edit_all("compose.yaml", "keyryx:v0.2.4@sha256:8137b5db69e2fe2a4c97c23c60518896a300c7d393d3790d03d7d6a914289f55", "keyryx:v0.1.5@sha256:967dd49907d48edea9cb0af926ec9beae39de31909ced8149eff1546200d99e7")')" \
 	"keyryx 0.2.0 is the first"
 
 run_case "keyryx-custody: heraldyx is pinned below 0.10.0" fail \
@@ -9385,6 +9395,16 @@ run_case "minted-secret: a service mounts keys nobody gave a class" fail \
 	./scripts/every-minted-secret-has-a-rotation-class.sh \
 	"$(py 'edit("install.sh", "TYPRYX_OPENAI_KEY_FILE|typed\n", "TYPRYX_OPENAI_KEY_FILE|\n")')" \
 	"mounts ./typed into a service"
+
+run_case "keys-verb: an ML-DSA half is refused again" fail \
+	'KEYS_ONLY="ML-DSA half" ./scripts/keys-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "  case \"$name\" in keyryx.delegation-root.*) name=", "  case \"$kid\" in mldsa65:*) die \"not taken. Nothing was changed.\" ;; esac\n  case \"$name\" in keyryx.delegation-root.*) name=")')" \
+	"revoke the ML-DSA half: ended"
+
+run_case "secrets-verb: rekey passes over the ML-DSA halves" fail \
+	'SECRETS_ONLY="^rekey$" ./scripts/secrets-verb-is-safe.sh' \
+	"$(py 'edit("install.sh", "      if keys_admin revoke \"$kid\"; then said=", "      case \"$kid\" in mldsa65:*) continue ;; esac\n      if keys_admin revoke \"$kid\"; then said=")')" \
+	"was not revoked in the stream the witness watches"
 
 run_case "secrets-verb: an entry the operator added is not named" fail \
 	'SECRETS_ONLY="^list" ./scripts/secrets-verb-is-safe.sh' \

@@ -16,7 +16,7 @@
 #        revoke    a working key, a retired one, one of vouchryx's, one half of the root
 #        refused   hostile names and kids, no reason, an older box: nothing is changed, and what was typed is
 #                  not repeated
-#        custody   answers no over a change it made, a half or an announcement it owes, as keyryx v0.2.3 does: what
+#        custody   answers no over a change it made, a half or an announcement it owes, as keyryx v0.2.4 does: what
 #                  is owed is counted by the announcements in its outbox, not by the keys it made
 #        stops     the witness down, a plane that does not come back, a policy.yaml wardryx refuses, a full
 #                  disk, a second run: no `good`, the box is whole, and `resume` finishes
@@ -187,7 +187,7 @@ def refuse(op, code):
     words = {404: "404 Not Found", 409: "409 Conflict", 500: "500 Internal Server Error", 503: "503 Service Unavailable"}
     err("keyryx admin: custody refused the %s: %s; the reason is in custody's log\n" % (op, words[code]))
 
-# keyryx v0.2.3, internal/api/api.go: rotate, rotateRoot and revoke.
+# keyryx v0.2.4, internal/api/api.go: rotate, rotateRoot and revoke.
 def admin(op, arg):
     S["asked"].append([op, arg])
     if S["plant"]:  # somebody puts a key of their own beside the ones this change makes
@@ -853,6 +853,28 @@ def _():
     if not re.search(r"KEYRYX_WITNESS_DELEGATION_ROOT_PIN\s+differ", b.run("keys", "list")[1]):
         fail("list: a witness pin that is only the pair that signs is not shown to differ")
 
+@part("revoke the ML-DSA half of the root")
+def _():
+    # keyryx 0.2.4 takes the kid of an ML-DSA-65 key, the colon in it too.
+    b = Box()
+    es, ml = b.active("keyryx.delegation-root").split(",")
+    rc, out = revoke(b, ml)
+    if rc != 0 or ["revoke", ml] not in b.get()["asked"] or "keys rotate keyryx.delegation-root" not in out:
+        return fail(f"revoke the ML-DSA half: ended {rc}, custody was asked {b.get()['asked']}: {tail(out)}")
+    if ml in b.active("keyryx.delegation-root") or es not in b.active("keyryx.delegation-root"):
+        fail("revoke the ML-DSA half: it still signs, or the other half was moved")
+    b.settled("revoke the ML-DSA half", "keyryx.delegation-root")
+    # One somebody planted is taken away the same way.
+    b = Box()
+    s = b.get()
+    kid = "mldsa65:" + "P" * 43
+    s["keys"].append(dict(name="keyryx.delegation-root.ml-dsa-65", alg="ML-DSA-65", kid=kid, mode="held", state="retired", created=1, retired=2))
+    b.put(s)
+    rc, out = revoke(b, kid)
+    if rc != 0:
+        return fail(f"revoke a planted ML-DSA half: ended {rc}: {tail(out)}")
+    b.settled("revoke a planted ML-DSA half", "keyryx.delegation-root")
+
 @part("refused before anything changes")
 def _():
     b = Box()
@@ -861,7 +883,7 @@ def _():
     cases = [["rotate", x, *why] for x in evil] + [["revoke", x, *why] for x in evil + [kid + "/revoke", kid[:-1], "trailryx-root"]]
     cases += [["rotate", "trailryx-root"], ["revoke", kid], ["rotate", "trailryx-root", "--why"], ["rotate", "trailryx-root", "--because", "x"], ["rotate"], [], ["forget"], ["resume", "x"], ["list", "x"]]
     cases += [["rotate", "trailryx-root", "--why", w] for w in ("", "  ", 'a "quote"', "two\nlines", "y" * 301, "back\\slash")]
-    cases += [["rotate", "vouchryx", *why], ["revoke", "Z" * 43, *why], ["revoke", b.active("keyryx.delegation-root").split(",")[1], *why]]
+    cases += [["rotate", "vouchryx", *why], ["revoke", "Z" * 43, *why]]
     was = b.look()
     for c in cases:
         rc, out = b.run("keys", *c)
