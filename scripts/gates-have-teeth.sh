@@ -625,11 +625,11 @@ run_case "policy-is-read-before-the-swap: nothing asks" fail \
 	"does not ask exactly once"
 run_case "policy-is-read-before-the-swap: the question comes before the last block" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\npolicy_file_check\nslo_policy_apply\n")')" \
+	"$(py 'edit("install.sh", "\nslo_policy_apply\ntool_hold_schemeless_say\npolicy_file_check\n", "\npolicy_file_check\nslo_policy_apply\n")')" \
 	"writes policy.yaml after the question"
 run_case "policy-is-read-before-the-swap: the question comes after the swap" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\npolicy_file_check\n", "\nslo_policy_apply\n"); edit("install.sh", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npolicy_file_check\n")')" \
+	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\npolicy_file_check\n", "\ntool_hold_schemeless_say\n"); edit("install.sh", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npolicy_file_check\n")')" \
 	"before policy.yaml is read"
 run_case "policy-is-read-before-the-swap: a refusal is a note" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
