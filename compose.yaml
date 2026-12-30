@@ -78,6 +78,7 @@ services:
     # uid is the whole of its job; with only the three capabilities that takes, each measured by
     # taking it out: CHOWN for chown, DAC_OVERRIDE to enter and create in a directory another uid
     # owns (keyryx's is 0700), FOWNER to chmod what another uid owns.
+    # PIDSNOTE
     pids_limit: 32
     mem_limit: 64m
     cap_add:
@@ -99,30 +100,65 @@ services:
         # a first start, a changed uid, an upgrade from a release that owned the top alone, or a run killed half
         # way, starts the walk, and the walk starts again from the top each time.
         # The walk goes by folder and not by path: it enters one folder, asks the kernel where that is (cd -P sets
-        # PWD from it) and changes only names in it, never through a link. A folder cannot be moved to another
-        # volume, so one swapped for a link is caught at its door, and this stops with nothing of another volume
-        # changed. The service that writes there may be running: compose starts this before it replaces it.
-        own_walk() ( # PATH [NAMES]: PATH is where the folder we stand in has to be
-          if [ "$$PWD" != "$$1" ]; then echo "$$1 is not the folder that was there a moment ago (it leads to $$PWD), so nothing in it was given away. Run this again; if it says the same, look at who writes in that volume" >&2; exit 1; fi
+        # PWD from it) and changes only names in it, never through a link; on the way back up it asks again. A
+        # folder cannot be moved to another volume, so one swapped for a link or carried away is caught, and this
+        # stops with nothing of another volume changed. One shell does it all, so depth costs no process.
+        # While the names in a folder are judged and given, the folder is root's and nobody else can write it, so what
+        # was judged is what is given: a second name for a file (a hard link) would be somebody else's file, and it
+        # stops this. Then the folder goes to its service, and the walk goes on below it.
+        # The service that writes there may be running: compose starts this before it replaces it. What it makes
+        # behind the walk has the old owner, so it is looked at again, and walked up to three times.
+        own_walk() { # PATH [NAMES]: PATH is where the folder we stand in has to be
+          local here names e n
+          here="$$1"; names="$${2:-}"
+          [ "$$PWD" = "$$here" ] || own_lost "$$here"
+          own_names
           for e in * .[!.]* ..?*; do
-            case " $${2:-} " in *" $$e "*) continue ;; esac
+            for n in $$names; do [ "$$n" != "$$e" ] || continue 2; done
             if [ -d "./$$e" ] && [ ! -L "./$$e" ]; then
-              ( cd -P "./$$e" && own_walk "$$1/$$e" )
-            elif [ -e "./$$e" ] || [ -L "./$$e" ]; then
-              chown -h "$$o" "./$$e"
-            fi || { if [ -e "./$$e" ] || [ -L "./$$e" ]; then exit 1; fi; }
+              if cd -P "./$$e" 2>/dev/null; then
+                own_walk "$$here/$$e"
+                cd -P .. && [ "$$PWD" = "$$here" ] || own_lost "$$here"
+              else again=3; fi
+            fi
           done
-          chown -h "$$o" .
-        )
+        }
+        own_names() { # the names in this folder that are no folders, then the folder
+          local e open twice
+          open="$$(find . -maxdepth 0 -perm -0020 -exec echo g ";")$$(find . -maxdepth 0 -perm -0002 -exec echo o ";")"
+          twice=""; set --
+          if chown -h 0 . && chmod go-w .; then
+            if twice="$$(find . -maxdepth 1 ! -type d -links +1 -print -quit)" && [ -z "$$twice" ]; then
+              for e in * .[!.]* ..?*; do
+                if [ -d "./$$e" ] && [ ! -L "./$$e" ]; then continue; fi
+                if [ -e "./$$e" ] || [ -L "./$$e" ]; then set -- "$$@" "./$$e"; fi
+                if [ "$$#" -ge 100 ]; then chown -h "$$o" "$$@" || again=3; set --; fi
+              done
+              [ "$$#" = 0 ] || chown -h "$$o" "$$@" || again=3
+            else again=3; fi
+          else again=3; fi
+          chown -h "$$o" . || again=3
+          case "$$open" in "") ;; g) chmod g+w . ;; o) chmod o+w . ;; *) chmod go+w . ;; esac || again=3
+          if [ -n "$$twice" ]; then echo "$$PWD/$${twice#./} is a second name for a file, which can be another service's, so it was not given away and nothing was started. Remove that name from its volume and run this again" >&2; exit 1; fi
+        }
+        own_lost() { echo "$$1 is not the folder that was there a moment ago (it leads to $$PWD), so nothing in it was given away. Run this again; if it says the same, look at who writes in that volume" >&2; exit 1; }
         own() {
           o="$$1"; d="$$2"; shift 2; names="$$*"; set --
           for n in $$names; do set -- "$$@" -path "$$d/$$n" -prune -o; done
           case "$$o" in
-            *:*) set -- "$$@" "(" ! -user "$${o%%:*}" -o ! -group "$${o#*:}" ")" -print ;;
-            *) set -- "$$@" ! -user "$$o" -print ;;
+            *:*) set -- "$$@" "(" ! -user "$${o%%:*}" -o ! -group "$${o#*:}" ")" -print -quit ;;
+            *) set -- "$$@" ! -user "$$o" -print -quit ;;
           esac
-          if other="$$(find "$$d" "$$@")" && [ -z "$$other" ]; then return 0; fi
-          ( at="$$(cd -P "$${d%/*}" && pwd -P)/$${d##*/}" && cd -P "$$d" && own_walk "$$at" "$$names" )
+          walks=0; rc=0
+          while ! other="$$(find "$$d" "$$@")" || [ -n "$$other" ]; do
+            if [ "$$walks" = 3 ]; then
+              if [ "$$rc" != 0 ] || [ -z "$$other" ]; then echo "$${other:-$$d} could not be given to $$o in three walks, so nothing was started" >&2; exit 1; fi
+              echo "$$other was made by another user behind each of three walks, so a service with the old user is still writing there. Run this again when it has been replaced" >&2; return 0
+            fi
+            walks=$$((walks + 1)); rc=0
+            ( again=0; at="$$(cd -P "$${d%/*}" && pwd -P)/$${d##*/}"; cd -P "$$d" || exit 1; own_walk "$$at" "$$names"; exit "$$again" ) || rc=$$?
+            [ "$$rc" = 0 ] || [ "$$rc" = 3 ] || exit "$$rc"
+          done
         }
         mkdir -p /vol/events /vol/traces /vol/cloud /vol/heraldyx /vol/records /vol/scopyx /vol/focus /vol/typryx /vol/vouchryx /vol/peerrev /vol/conform /vol/keyryx /vol/keyryxw /vol/keyryxattest /vol/keyryxalerts /vol/checkpoints /vol/consolestate
         # Invariant 41. The bus directory is root:10001 0750: nothing but this
@@ -219,6 +255,27 @@ services:
         ( cd /vol/focus/gateway && pwd -P | grep -x '.*/focus/gateway' >/dev/null && chmod 0755 . ) || { echo "/vol/focus/gateway is not the folder made there; nothing was opened" >&2; exit 1; }
         ( cd /vol/focus/gateway-openai && pwd -P | grep -x '.*/focus/gateway-openai' >/dev/null && chmod 0755 . ) || { echo "/vol/focus/gateway-openai is not the folder made there; nothing was opened" >&2; exit 1; }
         ( cd /vol/focus/gateway-bedrock && pwd -P | grep -x '.*/focus/gateway-bedrock' >/dev/null && chmod 0755 . ) || { echo "/vol/focus/gateway-bedrock is not the folder made there; nothing was opened" >&2; exit 1; }
+        # wardryx's policy archive is a directory in the bus (WARDRYX_POLICY_ARCHIVE),
+        # made here so that wardryx, which cannot create in the bus, owns it.
+        mkdir -p /vol/events/wardryx-policy-archive
+        # The console's proofs replay decisions against this archive (CLAUDE.md invariant 56), so the
+        # console, which runs in the bus group, has to be able to READ it. From v2.5.1 wardryx writes
+        # a new version 0640, its directory 0750, and gives a file the group wardryx runs in (10001
+        # here); a version an earlier wardryx wrote is 0600 and stays so, and the console would read
+        # it as "not archived". Made readable to the group on every up and to nobody else, with no
+        # group write bit: the console reads it and cannot change it.
+        # The folder is root's and closed to its group from before the first look at it, on every up: wardryx is in that
+        # group and could have set the mode as the owner. Then nobody else can add, rename or swap a name in it, not
+        # even through a folder it opened before; chmod follows a link, and a hard link would give another plane's
+        # stream to wardryx. The archive is flat, and it is in the bus, so a second name for a file goes, the file
+        # keeps its own name, and the streams get their owners below, after this.
+        # The line after gives wardryx the files and the folder last, also after a run killed in between.
+        chown 0:10001 /vol/events/wardryx-policy-archive
+        chmod 0750 /vol/events/wardryx-policy-archive
+        find /vol/events/wardryx-policy-archive -maxdepth 1 ! -type d -links +1 -exec rm -f {} ";"
+        find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} + || true
+        if [ -n "$$(find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -print -quit)" ]; then echo "a version in /vol/events/wardryx-policy-archive could not be made readable to the console, so nothing was started" >&2; exit 1; fi
+        own 20001:10001 /vol/events/wardryx-policy-archive; chmod 0750 /vol/events/wardryx-policy-archive
         # idryx is told to load the gateway's log at startup and exits if the
         # file is absent, which on a box that has served no traffic yet it
         # always is. An empty file is a valid empty log, and pre-creating it is
@@ -302,23 +359,6 @@ services:
         # without it and writes only a file it owns, so it is made here for custody's uid.
         [ -e /vol/events/keyryx-custody.ndjson ] || : > /vol/events/keyryx-custody.ndjson
         chown 20101:10001 /vol/events/keyryx-custody.ndjson; chmod 0640 /vol/events/keyryx-custody.ndjson
-        # wardryx's policy archive is a directory in the bus (WARDRYX_POLICY_ARCHIVE),
-        # made here so that wardryx, which cannot create in the bus, owns it.
-        mkdir -p /vol/events/wardryx-policy-archive; own 20001:10001 /vol/events/wardryx-policy-archive; chmod 0750 /vol/events/wardryx-policy-archive
-        # The console's proofs replay decisions against this archive (CLAUDE.md invariant 56), so the
-        # console, which runs in the bus group, has to be able to READ it. From v2.5.1 wardryx writes
-        # a new version 0640, its directory 0750, and gives a file the group wardryx runs in (10001
-        # here); a version an earlier wardryx wrote is 0600 and stays so, and the console would read
-        # it as "not archived". Made readable to the group on every up and to nobody else, with no
-        # group write bit: the console reads it and cannot change it.
-        # chmod follows a link, and wardryx could put one in a file's place, so the folder is root's while the
-        # modes are set: nobody else can add, rename or swap a name in it then. Only when a version needs it.
-        # The archive is flat. A run killed in between leaves the folder root's, and the next one gives it back.
-        if [ -n "$$(find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640)" ]; then
-          chown 0:10001 /vol/events/wardryx-policy-archive
-          find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} +
-          chown 20001:10001 /vol/events/wardryx-policy-archive
-        fi
         # Keyryx's two state directories, each owned by the one process that uses it.
         own 20101 /vol/keyryx; chmod 0700 /vol/keyryx
         own 20100 /vol/keyryxw; chmod 0700 /vol/keyryxw
@@ -2785,27 +2825,57 @@ services:
       - |
         # The same two functions as init-volumes, letter for letter (volumes-are-reowned.sh compares them): the
         # add-on's one-shot has the bus mounted beside the console's own volume.
-        own_walk() ( # PATH [NAMES]: PATH is where the folder we stand in has to be
-          if [ "$$PWD" != "$$1" ]; then echo "$$1 is not the folder that was there a moment ago (it leads to $$PWD), so nothing in it was given away. Run this again; if it says the same, look at who writes in that volume" >&2; exit 1; fi
+        own_walk() { # PATH [NAMES]: PATH is where the folder we stand in has to be
+          local here names e n
+          here="$$1"; names="$${2:-}"
+          [ "$$PWD" = "$$here" ] || own_lost "$$here"
+          own_names
           for e in * .[!.]* ..?*; do
-            case " $${2:-} " in *" $$e "*) continue ;; esac
+            for n in $$names; do [ "$$n" != "$$e" ] || continue 2; done
             if [ -d "./$$e" ] && [ ! -L "./$$e" ]; then
-              ( cd -P "./$$e" && own_walk "$$1/$$e" )
-            elif [ -e "./$$e" ] || [ -L "./$$e" ]; then
-              chown -h "$$o" "./$$e"
-            fi || { if [ -e "./$$e" ] || [ -L "./$$e" ]; then exit 1; fi; }
+              if cd -P "./$$e" 2>/dev/null; then
+                own_walk "$$here/$$e"
+                cd -P .. && [ "$$PWD" = "$$here" ] || own_lost "$$here"
+              else again=3; fi
+            fi
           done
-          chown -h "$$o" .
-        )
+        }
+        own_names() { # the names in this folder that are no folders, then the folder
+          local e open twice
+          open="$$(find . -maxdepth 0 -perm -0020 -exec echo g ";")$$(find . -maxdepth 0 -perm -0002 -exec echo o ";")"
+          twice=""; set --
+          if chown -h 0 . && chmod go-w .; then
+            if twice="$$(find . -maxdepth 1 ! -type d -links +1 -print -quit)" && [ -z "$$twice" ]; then
+              for e in * .[!.]* ..?*; do
+                if [ -d "./$$e" ] && [ ! -L "./$$e" ]; then continue; fi
+                if [ -e "./$$e" ] || [ -L "./$$e" ]; then set -- "$$@" "./$$e"; fi
+                if [ "$$#" -ge 100 ]; then chown -h "$$o" "$$@" || again=3; set --; fi
+              done
+              [ "$$#" = 0 ] || chown -h "$$o" "$$@" || again=3
+            else again=3; fi
+          else again=3; fi
+          chown -h "$$o" . || again=3
+          case "$$open" in "") ;; g) chmod g+w . ;; o) chmod o+w . ;; *) chmod go+w . ;; esac || again=3
+          if [ -n "$$twice" ]; then echo "$$PWD/$${twice#./} is a second name for a file, which can be another service's, so it was not given away and nothing was started. Remove that name from its volume and run this again" >&2; exit 1; fi
+        }
+        own_lost() { echo "$$1 is not the folder that was there a moment ago (it leads to $$PWD), so nothing in it was given away. Run this again; if it says the same, look at who writes in that volume" >&2; exit 1; }
         own() {
           o="$$1"; d="$$2"; shift 2; names="$$*"; set --
           for n in $$names; do set -- "$$@" -path "$$d/$$n" -prune -o; done
           case "$$o" in
-            *:*) set -- "$$@" "(" ! -user "$${o%%:*}" -o ! -group "$${o#*:}" ")" -print ;;
-            *) set -- "$$@" ! -user "$$o" -print ;;
+            *:*) set -- "$$@" "(" ! -user "$${o%%:*}" -o ! -group "$${o#*:}" ")" -print -quit ;;
+            *) set -- "$$@" ! -user "$$o" -print -quit ;;
           esac
-          if other="$$(find "$$d" "$$@")" && [ -z "$$other" ]; then return 0; fi
-          ( at="$$(cd -P "$${d%/*}" && pwd -P)/$${d##*/}" && cd -P "$$d" && own_walk "$$at" "$$names" )
+          walks=0; rc=0
+          while ! other="$$(find "$$d" "$$@")" || [ -n "$$other" ]; do
+            if [ "$$walks" = 3 ]; then
+              if [ "$$rc" != 0 ] || [ -z "$$other" ]; then echo "$${other:-$$d} could not be given to $$o in three walks, so nothing was started" >&2; exit 1; fi
+              echo "$$other was made by another user behind each of three walks, so a service with the old user is still writing there. Run this again when it has been replaced" >&2; return 0
+            fi
+            walks=$$((walks + 1)); rc=0
+            ( again=0; at="$$(cd -P "$${d%/*}" && pwd -P)/$${d##*/}"; cd -P "$$d" || exit 1; own_walk "$$at" "$$names"; exit "$$again" ) || rc=$$?
+            [ "$$rc" = 0 ] || [ "$$rc" = 3 ] || exit "$$rc"
+          done
         }
         mkdir -p /vol/costcrew
         own 10003:10003 /vol/costcrew; chmod 0750 /vol/costcrew

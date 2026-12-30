@@ -29,6 +29,13 @@ Feature: The console holds the preview key, and wardryx seals each held call's a
     # -> gates-have-teeth.sh "preview-key-is-wired: a pinned console that cannot make the key turns the preview off quietly"
     # -> gates-have-teeth.sh "preview-key-is-wired: an older console keeps the recipient"
 
+  Scenario: no console leaves a held call that nobody can grant
+    Given a box with a preview key, whose operator names a console that has no preview-key command
+    When the installer runs
+    Then the previews go off, or the run stops while the tool hold asks for them
+    # -> gates-have-teeth.sh "preview-key-is-wired: a kept pair is taken as previews on whatever console runs"
+    # -> gates-have-teeth.sh "preview-key-is-wired: a console that cannot show arguments leaves held calls nobody can grant"
+
   Scenario: the private key reaches the console alone
     Given the compose file
     When it is read

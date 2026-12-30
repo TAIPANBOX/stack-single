@@ -50,7 +50,7 @@ A grant asks for an agent token, so a holder of a static key cannot borrow a gra
   require_preview: true
 ```
 
-then `docker compose restart wardryx`. To go without it, write `require_preview: false` there. In the managed block the installer keeps the demand in whatever form it was written and says so when it had to guess (CLAUDE.md invariant 102).
+then `docker compose restart wardryx`. To go without it, leave the line out. A `require_preview: false` in the managed block is the same thing: the next run takes the line out, says so once, and does not ask again. In the managed block the installer keeps the demand in whatever form it was written and says so when it had to guess (CLAUDE.md invariant 102). An installer before 1.25.0 writes the block without the line: after a rollback the next run of 1.25.0 or later says once that the demand is gone and what to add. A `CONSOLE_IMAGE` that cannot show arguments stops the run while the block asks for them, because nobody could grant such a call.
 
 **What a new box comes with.** One block in `policy.yaml` between two marker lines the installer alone writes. Every other line of the file stays yours.
 
@@ -77,6 +77,7 @@ TOOL_HOLD=1 ./install.sh                # turns it on, and shows anything still 
 | Variable | Default | What it does |
 | --- | --- | --- |
 | `TOOL_HOLD` | `1` | `0` removes the block and its grants, and is kept in `.env`. `1` in the environment turns the hold on over whatever the question found: a line in `.env` never does that |
+| `TOOL_HOLD_PREVIEW` | not set | Written by the installer, not by you: `1`, the block asks for the argument preview; `0`, it was taken out, and no run asks for it again. The block in `policy.yaml` is what decides |
 
 **Going back.** `TOOL_HOLD=0 ./install.sh` first, and only then an older tree or image. A wardryx older than 2.6.0 refuses `when_no_grant` and `grant_tool` at load, and with the doors failing closed that refuses every call. The block goes with `TOOL_HOLD=0`; a `grant_tool` you wrote yourself outside the markers has to go by hand. Grants written through `agent-allow` can stay in the store: 2.5.1 reads past the key. The rollback index does not move for this: the wrong order stops loudly and refuses, and an older tree is safe once the block is out.
 

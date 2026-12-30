@@ -571,8 +571,16 @@ run_case "tool-hold-is-seeded: a policy file that was there is rewritten to ask 
 	"a policy file that was there is rewritten"
 run_case "tool-hold-is-seeded: a demand in a form the installer does not know is dropped" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
-	"$(py 'edit("install.sh", "      else unclear = 1\n", "")')" \
+	"$(py 'edit("install.sh", "        else print \"unclear \" $0\n", "")')" \
 	"loses the demand on the next run, without a word"
+run_case "tool-hold-is-seeded: a rule that lets an id with no scheme by is not named" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\n", "\n")')" \
+	"is not named in one line"
+run_case "tool-hold-is-seeded: half a block is written" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "  block=\"$(tool_hold_block)\" || return 1\n  case \"$block\" in \x27# tool-hold: begin\x27*$\x27\\n\x27\x27# tool-hold: end\x27) ;; *) return 1 ;; esac\n", "  block=\"$(tool_hold_block)\" || true\n")')" \
+	"a block that was cut half way"
 run_case "tool-hold-is-seeded: the hold turned off and on forgets that it asked" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "\n  tool_hold_preview_keep\n", "\n")')" \
@@ -589,6 +597,14 @@ run_case "tool-hold-is-seeded: a first run cut short forgets that the box is new
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "typed_set_env TOOL_HOLD_PREVIEW 1", ":")')" \
 	"a floor with no require_preview"
+run_case "tool-hold-is-seeded: a person who took the preview off is asked on every run" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "|| [ -z \"$(tool_hold_env_get TOOL_HOLD_PREVIEW)\" ] || return 0", "|| true")')" \
+	"is asked on every run to put it back"
+run_case "tool-hold-is-seeded: a demand that is gone goes by without a word" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "    [ \"$was\" != 1 ] || TOOL_HOLD_PREVIEW_DROPPED=1\n", "")')" \
+	"is not told what to add"
 run_case "tool-hold-is-seeded: the preview key is made after the policy file" fail \
 	'./scripts/tool-hold-is-seeded.sh' \
 	"$(py 'edit("install.sh", "\npreview_key_apply\nif [ ! -f policy.yaml ]; then\n", "\nif [ ! -f policy.yaml ]; then\n") or edit("install.sh", "\napprover_jwks_apply\n", "\napprover_jwks_apply\npreview_key_apply\n")')" \
@@ -613,15 +629,15 @@ run_case "tool-hold-is-seeded: no block measured nothing" fail \
 # invariant 95: the wardryx a run starts reads policy.yaml before any container is replaced
 run_case "policy-is-read-before-the-swap: nothing asks" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\nslo_policy_apply\n")')" \
+	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\npolicy_file_check\n", "\ntool_hold_schemeless_say\n")')" \
 	"does not ask exactly once"
 run_case "policy-is-read-before-the-swap: the question comes before the last block" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\npolicy_file_check\nslo_policy_apply\n")')" \
+	"$(py 'edit("install.sh", "\nslo_policy_apply\ntool_hold_schemeless_say\npolicy_file_check\n", "\npolicy_file_check\nslo_policy_apply\n")')" \
 	"writes policy.yaml after the question"
 run_case "policy-is-read-before-the-swap: the question comes after the swap" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
-	"$(py 'edit("install.sh", "\nslo_policy_apply\npolicy_file_check\n", "\nslo_policy_apply\n"); edit("install.sh", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npolicy_file_check\n")')" \
+	"$(py 'edit("install.sh", "\ntool_hold_schemeless_say\npolicy_file_check\n", "\ntool_hold_schemeless_say\n"); edit("install.sh", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\npolicy_file_check\n")')" \
 	"before policy.yaml is read"
 run_case "policy-is-read-before-the-swap: a refusal is a note" fail \
 	'./scripts/policy-is-read-before-the-swap.sh' \
@@ -2208,8 +2224,18 @@ run_case "preview-key-is-wired: a pinned console that cannot make the key turns 
 
 run_case "preview-key-is-wired: an older console keeps the recipient" fail \
 	'./scripts/preview-key-is-wired.sh' \
-	"$(py 'edit("install.sh", "        typed_forget_env WARDRYX_PREVIEW_RECIPIENT\n", "")')" \
+	"$(py 'edit("install.sh", "  typed_forget_env WARDRYX_PREVIEW_RECIPIENT\n", "")')" \
 	"keeps WARDRYX_PREVIEW_RECIPIENT"
+
+run_case "preview-key-is-wired: a kept pair is taken as previews on whatever console runs" fail \
+	'./scripts/preview-key-is-wired.sh' \
+	"$(py 'edit("install.sh", "    if [ -n \"$(typed_env_get CONSOLE_IMAGE)\" ] || [ -n \"${CONSOLE_IMAGE:-}\" ]; then", "    if false; then")')" \
+	"without asking the console that runs"
+
+run_case "preview-key-is-wired: a console that cannot show arguments leaves held calls nobody can grant" fail \
+	'./scripts/preview-key-is-wired.sh' \
+	"$(py 'edit("install.sh", "  if tool_hold_strands; then", "  if false; then")')" \
+	"held calls are left that nobody can grant"
 
 run_case "preview-key-is-wired: the recipient is not handed to wardryx" fail \
 	'./scripts/preview-key-is-wired.sh' \
@@ -6713,37 +6739,37 @@ run_case "volumes-are-reowned: a volume is walked by path again" fail \
 
 run_case "volumes-are-reowned: an ordinary re-install walks every volume" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "then return 0; fi\n          ( at=", "then :; fi\n          ( at=")')" \
+	"$(py 'edit("compose.yaml", "|| [ -n \"$$other\" ]; do", "|| [ -n \"$$other\" ] || [ \"$$walks\" = 0 ]; do")')" \
 	"an ordinary re-install walks a volume"
 
 run_case "volumes-are-reowned: only the top of a volume decides whether it is walked" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "if other=\"$$(find \"$$d\" \"$$@\")\"", "if other=\"$$(find \"$$d\" -prune \"$$@\")\"")')" \
+	"$(py 'edit("compose.yaml", "find \"$$d\" \"$$@\"", "find \"$$d\" -prune \"$$@\"")')" \
 	"one old file deep inside"
 
 run_case "volumes-are-reowned: a folder is entered and nobody asks where it is" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "if [ \"$$PWD\" != \"$$1\" ]; then echo", "if false; then echo")')" \
+	"$(py 'edit("compose.yaml", "[ \"$$PWD\" = \"$$here\" ] || own_lost \"$$here\"\n          own_names", ":\n          own_names")')" \
 	"a folder of another volume was given away"
 
 run_case "volumes-are-reowned: a name in the walk is given away through a link" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit_all("compose.yaml", "chown -h \"$$o\" \"./$$e\"", "chown \"$$o\" \"./$$e\"")')" \
+	"$(py 'edit_all("compose.yaml", "chown -h \"$$o\" \"$$@\"", "chown \"$$o\" \"$$@\"")')" \
 	"a changed uid with a link in the tree"
 
 run_case "volumes-are-reowned: the top of a volume is given away before what is in it, and it alone is looked at" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "          for e in * .[!.]* ..?*; do", "          chown -h \"$$o\" .\n          for e in * .[!.]* ..?*; do") or edit("compose.yaml", "if other=\"$$(find \"$$d\" \"$$@\")\" &&", "if other=\"$$(find \"$$d\" -prune \"$$@\")\" &&")')" \
+	"$(py 'edit("compose.yaml", "          own_names\n", "          chown -h \"$$o\" .\n          own_names\n") or edit("compose.yaml", "find \"$$d\" \"$$@\"", "find \"$$d\" -prune \"$$@\"")')" \
 	"after a run cut at chown"
 
 run_case "volumes-are-reowned: a folder that went away stops the one-shot" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "fi || { if [ -e \"./$$e\" ] || [ -L \"./$$e\" ]; then exit 1; fi; }", "fi || exit 1")')" \
+	"$(py 'edit("compose.yaml", "              else again=3; fi", "              else exit 1; fi")')" \
 	"a folder that went away during the walk"
 
 run_case "volumes-are-reowned: hidden names are left to the old owner" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "for e in * .[!.]* ..?*; do", "for e in *; do")')" \
+	"$(py 'edit_all("compose.yaml", "for e in * .[!.]* ..?*; do", "for e in *; do")')" \
 	"after a first start"
 
 run_case "volumes-are-reowned: the gateway is given the other doors' folders" fail \
@@ -6753,12 +6779,17 @@ run_case "volumes-are-reowned: the gateway is given the other doors' folders" fa
 
 run_case "volumes-are-reowned: the archive's modes are set in a folder wardryx can write" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "          chown 0:10001 /vol/events/wardryx-policy-archive\n", "")')" \
+	"$(py 'edit("compose.yaml", "        chown 0:10001 /vol/events/wardryx-policy-archive\n", "")')" \
 	"chmod follows a link"
+
+run_case "volumes-are-reowned: the archive's folder is taken and its group can still write it" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        chmod 0750 /vol/events/wardryx-policy-archive\n        find", "        find")')" \
+	"while its group can write the folder"
 
 run_case "volumes-are-reowned: the add-on's one-shot has another own" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", " \"$$names\" )\n        }\n        mkdir -p /vol/costcrew\n", " )\n        }\n        mkdir -p /vol/costcrew\n")')" \
+	"$(py 'edit("compose.yaml", "            [ \"$$rc\" = 0 ] || [ \"$$rc\" = 3 ] || exit \"$$rc\"\n          done\n        }\n        mkdir -p /vol/costcrew\n", "          done\n        }\n        mkdir -p /vol/costcrew\n")')" \
 	"carries another own"
 
 run_case "volumes-are-reowned: a planted folder link is left for the chown" fail \
@@ -6786,10 +6817,61 @@ run_case "volumes-are-reowned: a link among the checkpoints is not removed" fail
 	"$(py 'edit("compose.yaml", "        find /vol/checkpoints -maxdepth 1 -type l -print -exec rm -f {} +\n", "")')" \
 	"follows a link planted at /vol/checkpoints/"
 
+run_case "volumes-are-reowned: the walk gives up a volume without saying so when a chown is refused" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if [ \"$$rc\" != 0 ] || [ -z \"$$other\" ]; then echo", "if false; then echo")')" \
+	"init-volumes goes on past a failed chown (call"
+
+run_case "volumes-are-reowned: the way back up is not asked where it leads" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "cd -P .. && [ \"$$PWD\" = \"$$here\" ] || own_lost \"$$here\"", "cd -P ..")')" \
+	"a folder carried away during the walk"
+
+run_case "volumes-are-reowned: a file made behind the walk keeps its old owner" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if [ \"$$walks\" = 3 ]; then", "if [ \"$$walks\" = 1 ]; then")')" \
+	"after two files made behind the walk"
+
+run_case "volumes-are-reowned: a name made of two of the names left alone is left alone too" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "for n in $$names; do [ \"$$n\" != \"$$e\" ] || continue 2; done", "case \" $$names \" in *\" $$e \"*) continue ;; esac")')" \
+	"gateway-openai gateway-bedrock does not belong to"
+
+run_case "volumes-are-reowned: a second name in the archive gives a stream away" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        find /vol/events/wardryx-policy-archive -maxdepth 1 ! -type d -links +1 -exec rm -f {} \";\"\n", "")')" \
+	"a stream linked into the archive"
+
+run_case "volumes-are-reowned: a second name in the traces volume gives the gateway's journal away" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "&& [ -z \"$$twice\" ]; then", "&& twice=\"\"; then")')" \
+	"a second name made behind the look"
+
+run_case "volumes-are-reowned: the names in a folder are judged while others can write it" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "if chown -h 0 . && chmod go-w .; then", "if chown -h 0 .; then")')" \
+	"are judged while somebody else can write it"
+
+run_case "volumes-are-reowned: a folder loses its mode in the walk" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "*) chmod go+w . ;; esac", "*) : ;; esac")')" \
+	"does not have its mode after the walk"
+
+run_case "volumes-are-reowned: the archive is closed only when a look found something" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit("compose.yaml", "        chown 0:10001 /vol/events/wardryx-policy-archive\n        chmod 0750 /vol/events/wardryx-policy-archive\n", "        if [ -n \"$$(find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -print -quit)\" ]; then\n        chown 0:10001 /vol/events/wardryx-policy-archive\n        chmod 0750 /vol/events/wardryx-policy-archive\n        fi\n")')" \
+	"is looked at before root has taken and closed it"
+
+# This one needs the pinned busybox under the one-shot's own limits: a book of owners has no limit on processes.
+run_case "volumes-are-reowned: a deep tree runs the one-shot out of processes" fail \
+	'./scripts/volumes-are-reowned.sh' \
+	"$(py 'edit_all("compose.yaml", "                own_walk \"$$here/$$e\"\n                cd -P .. && [ \"$$PWD\" = \"$$here\" ] || own_lost \"$$here\"\n", "                ( own_walk \"$$here/$$e\" ) || exit 1\n                cd -P ..\n")')" \
+	"a tree 60 folders deep"
+
 # A failed chown stops the one-shot (check F of volumes-are-reowned.sh, CLAUDE.md invariant 72).
 run_case "volumes-are-reowned: init-volumes goes on past a failed chown" fail \
 	'./scripts/volumes-are-reowned.sh' \
-	"$(py 'edit("compose.yaml", "        own 20101 /vol/keyryx; chmod 0700 /vol/keyryx\n", "        own 20101 /vol/keyryx && chmod 0700 /vol/keyryx\n")')" \
+	"$(py 'edit("compose.yaml", "        chown 0:10001 /vol/checkpoints; chmod 0750 /vol/checkpoints\n", "        chown 0:10001 /vol/checkpoints && chmod 0750 /vol/checkpoints\n")')" \
 	"init-volumes goes on past a failed chown (call"
 
 run_case "volumes-are-reowned: costcrew-init goes on past a failed chown" fail \
@@ -7080,7 +7162,7 @@ run_case "console-proofs: the archive is given away without a recursive chown" f
 
 run_case "console-proofs: versions an earlier wardryx wrote stay 0600" fail \
 	"$CP" \
-	"$(py 'edit("compose.yaml", "          find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} +\n", "")')" \
+	"$(py 'edit("compose.yaml", "        find /vol/events/wardryx-policy-archive -maxdepth 1 -type f ! -perm 0640 -exec chmod 0640 {} + || true\n", "")')" \
 	"does not make a version an earlier wardryx wrote readable"
 
 run_case "console-proofs: versions are made readable by everyone" fail \

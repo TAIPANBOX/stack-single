@@ -161,6 +161,23 @@ Feature: A tool call nothing grants waits for a person
     # -> gates-have-teeth.sh "tool-hold-is-seeded: a demand in a form the installer does not know is dropped"
     # -> gates-have-teeth.sh "tool-hold-is-seeded: the hold turned off and on forgets that it asked"
 
+  Scenario: A person who takes the demand off is told once and not asked again
+    Given a floor that asks for the preview, and a person who writes false or takes the line out
+    When the installer runs again, and again
+    Then the first run says that the block no longer asks and the next ones say nothing
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a person who took the preview off is asked on every run"
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a demand that is gone goes by without a word"
+
+  Scenario: The block is written whole or not at all
+    When the installer fails half way through the block
+    Then policy.yaml stays as it was and the run stops
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: half a block is written"
+
+  Scenario: A rule of the operator's that lets an agent by is named
+    Given a rule on agent://*, which an id with no scheme passes by
+    Then one line names it and the file is not changed
+    # -> gates-have-teeth.sh "tool-hold-is-seeded: a rule that lets an id with no scheme by is not named"
+
   Scenario: The pin is one pin
     Given the image install.sh asks with and the image compose.yaml runs
     Then they are one digest, of 2.6.0 or later

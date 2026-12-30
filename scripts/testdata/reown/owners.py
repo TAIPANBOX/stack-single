@@ -55,6 +55,8 @@ elif cmd == "find":
             return
         if wrong(p):
             print(p)
+            if "-quit" in args:
+                sys.exit(0)
         if os.path.isdir(p) and not os.path.islink(p):
             for n in sorted(os.listdir(p)):
                 walk(os.path.join(p, n))

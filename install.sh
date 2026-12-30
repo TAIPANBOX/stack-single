@@ -2586,6 +2586,7 @@ TOOL_HOLD_SAID=""
 NET="${NET:-agent-stack_core}"
 TOOL_HOLD_POLICY_CHANGED=0
 TOOL_HOLD_PREVIEW_READ=""
+TOOL_HOLD_PREVIEW_DROPPED=0
 tool_hold_env_get() { # NAME: what .env holds for NAME, single quotes removed
   local v
   [ -f "$STACK_DIR/.env" ] || return 0
@@ -2645,26 +2646,36 @@ tool_hold_sources() { # [static]: the identity sources of a grant, comma and spa
 # written when this box's policy.yaml is first made, so a first run cut short still ends with the line. Never
 # with previews off: nobody could open one, and no held call could be granted.
 # A person may write that line in any form YAML has, and a run writes the block anew, so a form this does not
-# know must not read as "not asked": the demand would be gone without a word. So only a line that plainly says
-# false says no. Anything else that names the key, in any rule of the block, asks, and so does a block with an
-# escape or a merge in it, which can hide the key.
-tool_hold_floor_reads() { # yes, unclear (asks, in a form not read for sure), or nothing
-  awk '/^# tool-hold: end/ { on = 0 }
-    on { sub(/\r$/, "") }
-    on && !/^[ \t]*#/ && (/require_preview/ || /\\/ || /<</) {
-      if ($0 ~ /^(- |  )[ ]*["\047]?require_preview["\047]?[ \t]*:[ \t]+(false|False|FALSE)[ \t]*([ \t]#.*)?$/) next
-      if ($0 ~ /^(- |  )[ ]*["\047]?require_preview["\047]?[ \t]*:[ \t]+(true|True|TRUE)[ \t]*([ \t]#.*)?$/) yes = 1
-      else unclear = 1
-    }
-    /^# tool-hold: begin/ { on = 1 }
-    END { if (unclear) print "unclear"; else if (yes) print "yes" }' "$STACK_DIR/policy.yaml"
+# know must not read as "not asked": the demand would be gone without a word. So only the forms yaml.v3 takes for
+# false say no. Anything else that names the key, in any rule of the block, asks, and so does a block with an
+# escape or a merge in it, which can hide the key. The same reader as in stack-k8s's lib/tool-hold.sh.
+tool_hold_preview_said() { # stdin: a block. Each require_preview in it: yes, no, or "unclear" and its line
+  awk '{ gsub(/\r/, "") }
+    /^[ \t]*#/ { next }
+    /\\/ || /<</ || /#.*require_preview/ { print "unclear " $0; next }
+    { n = split($0, part, /require_preview/)
+      for (i = 2; i <= n; i++) {
+        v = part[i]; sub(/[ \t]#.*$/, "", v)
+        sub(/^["\047]?[ \t]*:[ \t]+/, "", v); sub(/[ \t]*([,}].*)?$/, "", v)
+        if (v ~ /^(true|True|TRUE|y|Y|yes|Yes|YES|on|On|ON)$/) print "yes"
+        else if (v ~ /^(false|False|FALSE|n|N|no|No|NO|off|Off|OFF)$/) print "no"
+        else print "unclear " $0
+      } }'
+}
+tool_hold_floor_reads() { # what the block in policy.yaml says of it, a line for each time it says it
+  local block
+  block="$(sed -n '/^# tool-hold: begin/,/^# tool-hold: end/p' "$STACK_DIR/policy.yaml")" || return 1
+  tool_hold_preview_said <<<"$block"
 }
 tool_hold_floor_asks() { # a file that cannot be read asks too
   local said
   said="$(tool_hold_floor_reads)" || return 0
-  [ -n "$said" ]
+  grep -q '^[yu]' <<<"$said"
 }
 tool_hold_previews_on() { [ -n "$(tool_hold_env_get WARDRYX_PREVIEW_RECIPIENT)" ]; }
+tool_hold_strands() { # with previews off, the block this run keeps leaves held calls that nobody can grant
+  [ "$TOOL_HOLD_ON" = 1 ] && grep -q '^# tool-hold: begin' "$STACK_DIR/policy.yaml" 2>/dev/null && tool_hold_floor_asks
+}
 tool_hold_preview_wanted() {
   if grep -q '^# tool-hold: begin' "$STACK_DIR/policy.yaml" 2>/dev/null; then tool_hold_floor_asks; return; fi
   [ "$(tool_hold_env_get TOOL_HOLD_PREVIEW)" = 1 ] && tool_hold_previews_on
@@ -2673,22 +2684,30 @@ tool_hold_preview_new() { # policy.yaml is about to be made for the first time
   if tool_hold_previews_on; then typed_set_env TOOL_HOLD_PREVIEW 1; fi
 }
 tool_hold_preview_keep() { # .env follows the block, so the hold turned off and on again asks for what it asked for
+  local was
+  was="$(tool_hold_env_get TOOL_HOLD_PREVIEW)"
+  TOOL_HOLD_PREVIEW_DROPPED=0
   grep -q '^# tool-hold: begin' "$STACK_DIR/policy.yaml" 2>/dev/null || return 0
-  TOOL_HOLD_PREVIEW_READ="$(tool_hold_floor_reads)" || TOOL_HOLD_PREVIEW_READ=unclear
-  if [ -n "$TOOL_HOLD_PREVIEW_READ" ]; then typed_set_env TOOL_HOLD_PREVIEW 1
-  elif [ -n "$(tool_hold_env_get TOOL_HOLD_PREVIEW)" ]; then typed_set_env TOOL_HOLD_PREVIEW 0; fi
+  TOOL_HOLD_PREVIEW_READ="$(tool_hold_floor_reads)" || TOOL_HOLD_PREVIEW_READ="unclear (policy.yaml could not be read)"
+  if grep -q '^[yu]' <<<"$TOOL_HOLD_PREVIEW_READ"; then typed_set_env TOOL_HOLD_PREVIEW 1
+  elif [ -n "$was" ] || grep -q '^no' <<<"$TOOL_HOLD_PREVIEW_READ"; then
+    # 0 is an answer: a person who wrote false, or took the line out, is not asked on every run.
+    [ "$was" != 1 ] || TOOL_HOLD_PREVIEW_DROPPED=1
+    typed_set_env TOOL_HOLD_PREVIEW 0
+  fi
 }
 tool_hold_preview_say() { # one line, when the floor and this box's previews do not go together
-  local kept=""
+  local kept="" unclear before="tool hold: "
   [ "$TOOL_HOLD_ON" = 1 ] || return 0
   [ "$TOOL_HOLD_POLICY_CHANGED" != 0 ] || kept="The file is yours and was not changed: "
-  if [ "$TOOL_HOLD_PREVIEW_READ" = unclear ]; then
-    note "tool hold: policy.yaml had require_preview in a form this installer does not read for sure, so it was taken as asked for and stands there now as '  require_preview: true'. Write it that way, or '  require_preview: false' to not ask."
-  fi
+  unclear="$(sed -n 's/^unclear //p' <<<"$TOOL_HOLD_PREVIEW_READ")"
+  [ -z "$unclear" ] || note "tool hold: what the block said of the argument preview is not plainly true or false, so it is taken as asked for and written as '  require_preview: true'. It said: ${unclear//$'\n'/ | }"
   if tool_hold_floor_asks; then
     tool_hold_previews_on || note "tool hold: policy.yaml asks for the argument preview and previews are off here, so no held call with arguments can be granted. ${kept}to go on without it, take out '  require_preview: true' under '- name: tool-hold', then docker compose restart wardryx."
   elif tool_hold_previews_on; then
-    note "tool hold: a held call can be granted without its arguments opened. ${kept}to require it, add '  require_preview: true' after '  target: \"*\"' under '- name: tool-hold' in $STACK_DIR/policy.yaml, then docker compose restart wardryx."
+    [ "$TOOL_HOLD_PREVIEW_DROPPED" = 0 ] || before="tool hold: the block asked for the argument preview before and no longer does. Now "
+    [ "$TOOL_HOLD_PREVIEW_DROPPED" = 1 ] || [ -z "$(tool_hold_env_get TOOL_HOLD_PREVIEW)" ] || return 0
+    note "${before}a held call can be granted without its arguments opened. ${kept}to require it, add '  require_preview: true' after '  target: \"*\"' under '- name: tool-hold' in $STACK_DIR/policy.yaml, then docker compose restart wardryx."
   else
     note "tool hold: argument previews are off here, so the floor does not ask for one (require_preview is left out)."
   fi
@@ -2728,10 +2747,14 @@ tool_hold_markers_ok() { # FILE: a begin with no end would take the operator's l
   [ "$(grep -c '^# tool-hold: begin' "$1")" = "$(grep -c '^# tool-hold: end' "$1")" ]
 }
 tool_hold_render() { # SOURCE DEST ON: SOURCE with the block taken out, and put back when ON is 1
+  local block
   awk '/^# tool-hold: begin/ { skip = 1; next } /^# tool-hold: end/ { skip = 0; next } !skip' "$1" >"$2" || return 1
   [ "$3" = 1 ] || return 0
   if [ -s "$2" ] && [ "$(tail -c 1 "$2" | od -An -c | tr -d ' ')" != '\n' ]; then printf '\n' >>"$2"; fi
-  tool_hold_block >>"$2"
+  # Whole or not at all: half a block can load, and be a floor that holds nothing.
+  block="$(tool_hold_block)" || return 1
+  case "$block" in '# tool-hold: begin'*$'\n''# tool-hold: end') ;; *) return 1 ;; esac
+  printf '%s\n' "$block" >>"$2"
 }
 # Whether the wardryx this run starts loads FILE: 0 it does, 1 it refuses, 2 docker could not ask it
 # (125 and up are docker's own exits, not wardryx's). POLICY_WHY is what was said, all of it: a YAML
@@ -2793,6 +2816,22 @@ tool_hold_reads() { # FILE
   policy_ask "$1" && return 0
   TOOL_HOLD_WHY="${POLICY_WHY%%$'\n'*}"
   return 1
+}
+policy_rules_schemeless() { # stdin: a policy file. The names of its rules on agent://*
+  # A rule's own keys only: hold_if_signal has a name of its own, further in.
+  awk 'function out() { if (hit) print (name == "" ? "a rule with no name" : name); hit = 0; name = "" }
+    /^[ \t]*#/ { next }
+    { line = $0; sub(/\r$/, "", line); sub(/[ \t]+#.*$/, "", line); gsub(/["\047]/, "", line) }
+    match(line, /^ *- +/) { if (at == "" || match(line, /[^ ]/) <= dash) { out(); dash = match(line, /[^ ]/); match(line, /^ *- +/); at = RLENGTH } }
+    { match(line, /^[ -]*/); if (RLENGTH != at) next; line = substr(line, at + 1) }
+    line ~ /^name[ \t]*:/ { name = line; sub(/^name[ \t]*:[ \t]*/, "", name) }
+    line ~ /^target[ \t]*:[ \t]*agent:\/\/\*[ \t]*$/ { hit = 1 }
+    END { out() }'
+}
+tool_hold_schemeless_say() { # one line: the file is the operator's, so a rule that lets an id past is named, not changed
+  local names
+  names="$(policy_rules_schemeless <"$STACK_DIR/policy.yaml" | paste -sd, - | sed 's/,/, /g')"
+  [ -z "$names" ] || note "policy.yaml: $names target agent://*, which an agent id with no agent:// scheme passes by. \"*\" is every agent. The rules are yours and were not changed."
 }
 tool_hold_policy_apply() { # reads TOOL_HOLD_ON; sets TOOL_HOLD_POLICY_CHANGED
   local file="$STACK_DIR/policy.yaml" tmp="$STACK_DIR/policy.yaml.tool-hold.$$"
@@ -10140,6 +10179,13 @@ console_revoke_key_prepare() {
 # console's group may pass through, kept across re-runs and never printed. The recipient is public and is
 # kept beside it in preview-public/, so a re-run sets the same one. A pair is never rewritten: a preview
 # sealed to the old key could not be opened.
+preview_key_off() { # CONSOLE_IMAGE names a console that cannot make a preview key or open a preview
+  if tool_hold_strands; then
+    die "CONSOLE_IMAGE names a console that cannot show a held call's arguments, and policy.yaml lets nobody grant a held call unless they were opened (require_preview), so a held call with arguments could only be refused. Nothing was started. Remove CONSOLE_IMAGE to use the pinned console, or take out '  require_preview: true' under '- name: tool-hold' in $STACK_DIR/policy.yaml, and run install.sh again."
+  fi
+  typed_forget_env WARDRYX_PREVIEW_RECIPIENT
+  note "argument preview: off. CONSOLE_IMAGE names a console that cannot make a preview key, so a held call is decided without its arguments shown, and recorded as unseen (CLAUDE.md invariant 78)."
+}
 preview_key_apply() { # before `up`
   local dir="$STACK_DIR/preview" key="$STACK_DIR/preview/preview.key" pub="$STACK_DIR/preview-public/recipient"
   local img tmp recipient=""
@@ -10155,6 +10201,14 @@ preview_key_apply() { # before `up`
     recipient="$(head -1 "$pub")"
     [[ "$recipient" =~ ^hpke:(647a|0020):[A-Za-z0-9_-]+$ ]] \
       || die "$pub does not hold a preview recipient (hpke:<KEM>:<base64url>). Nothing was started. Remove both $pub and $key to make a new pair."
+    # A console the operator named since the pair was made may be too old to open what is sealed to it.
+    if [ -n "$(typed_env_get CONSOLE_IMAGE)" ] || [ -n "${CONSOLE_IMAGE:-}" ]; then
+      img="$(console_image)" || img=""
+      if [ -z "$img" ] || ! docker run --rm --network none --entrypoint /usr/local/bin/genaryx-web "$img" preview-key --help >/dev/null 2>&1; then
+        preview_key_off
+        return 0
+      fi
+    fi
     note "preview key kept at $key (never printed)"
   elif [ -e "$key" ] || [ -e "$pub" ]; then
     die "the preview key and its recipient are not both in $STACK_DIR (one of $key, $pub is missing). A recipient the console's key does not match seals previews nobody can open, so nothing was started. Remove the one that is there and run install.sh again."
@@ -10195,8 +10249,7 @@ preview_key_apply() { # before `up`
         # It happens only on a box that chose an older console itself; the pinned image always makes the key.
         [ -n "$(typed_env_get CONSOLE_IMAGE)" ] || [ -n "${CONSOLE_IMAGE:-}" ] \
           || die "the pinned console image did not make a preview key, so no held call's arguments could be shown. Nothing was started. Check: docker run --rm --entrypoint /usr/local/bin/genaryx-web <console image> preview-key --help"
-        typed_forget_env WARDRYX_PREVIEW_RECIPIENT
-        note "argument preview: off. CONSOLE_IMAGE names a console that cannot make a preview key, so a held call is decided without its arguments shown, and recorded as unseen (CLAUDE.md invariant 78)."
+        preview_key_off
         return 0
         ;;
     esac
@@ -10575,6 +10628,7 @@ typed_risk_policy_apply
 tool_hold_policy_apply
 tool_hold_preview_say
 slo_policy_apply
+tool_hold_schemeless_say
 policy_file_check
 
 # ---- 3d. closing a retained reservation, opt-in ------------------------------
