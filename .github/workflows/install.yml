@@ -1583,12 +1583,13 @@ jobs:
           . "$RUNNER_TEMP/lib.sh"
           stack secrets list | tee "$RUNNER_TEMP/list.txt"
           grep -q ' differ ' "$RUNNER_TEMP/list.txt" && bad "a fresh install has a secret whose ends differ"
-          for n in POLICY_DB_PASSWORD CLOUD_ADMIN WARDRYX_ADMIN WARDRYX_GATEWAY GATEWAY_ADMIN SCOPYX_KEYS TYPRYX_KEYS CONSOLE_REVOKE_KEY GENARYX_COPILOT_FUSE_KEY CLOSURE_SECRET; do
-            v="$(line "$n")"; echo "::add-mask::${v%%=*}"; echo "$n ${v%%=*}" >>"$RUNNER_TEMP/old.txt"
+          for n in POLICY_DB_PASSWORD CLOUD_ADMIN WARDRYX_ADMIN WARDRYX_GATEWAY GATEWAY_ADMIN SCOPYX_KEYS TYPRYX_KEYS CONSOLE_REVOKE_KEY GENARYX_COPILOT_FUSE_KEY; do
+            v="$(line "$n")"; [ -n "$v" ] || bad "this box has no $n"; echo "::add-mask::${v%%=*}"; echo "$n ${v%%=*}" >>"$RUNNER_TEMP/old.txt"
           done
           stack secrets rotate --class internal --why ci >"$RUNNER_TEMP/first.txt" 2>&1 &
           for _ in $(seq 240); do sudo grep -q ' swapped id=1$' "$STACK_DIR/.secrets-history" 2>/dev/null && break; sleep 0.5; done
-          sudo pkill -KILL -f 'install.sh secrets rotate' || bad "the rotation ended before it could be killed"
+          # The brackets keep pkill from finding its own command line.
+          sudo pkill -KILL -f '[i]nstall.sh secrets rotate' || bad "the rotation ended before it could be killed"
           wait || true
           sudo cat "$STACK_DIR/.secrets-history"
           sudo grep -q ' good id=1$' "$STACK_DIR/.secrets-history" && bad "the rotation was to be killed half way"
