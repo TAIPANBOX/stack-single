@@ -6878,22 +6878,28 @@ pii_config_apply() {
   if [ -n "$PII_CONFIG_TMP" ]; then
     name="pii-$(pii_config_sum "$PII_CONFIG_READ").json"
     # The file first, then .env: a run cut short between the two leaves the doors on the file they have.
-    { cat "$PII_CONFIG_READ" >"$d/new" && chmod 0444 "$d/new" && mv -f "$d/new" "$d/$name"; } \
+    # It may hold values the operator allows, so it is for root and the doors' group and no other account of the host.
+    { cat "$PII_CONFIG_READ" >"$d/new" && chown 0:10001 "$d/new" && chmod 0440 "$d/new" && mv -f "$d/new" "$d/$name"; } \
       || die "could not put the file of countries in place in $d"
     [ "$(identity_env_get GATEWAY_PII_CONFIG)" = "$PII_CONFIG_DIR/$name" ] || identity_env_set GATEWAY_PII_CONFIG "$PII_CONFIG_DIR/$name"
     rm -rf -- "$PII_CONFIG_TMP"
     PII_CONFIG_TMP=""
     PII_CONFIG_READ="$d/$name"
   fi
-  note "personal numbers of countries: from $PII_CONFIG_READ, on every gateway and the MCP broker"
+  if [ "$(identity_env_get TOKENFUSE_DLP_PII)" = off ]; then
+    note "personal numbers of countries: from $PII_CONFIG_READ, but TOKENFUSE_DLP_PII is off, so nothing is looked for"
+  else
+    note "personal numbers of countries: from $PII_CONFIG_READ, on every gateway and the MCP broker"
+  fi
 }
 
-# Once compose has made the doors anew: the files .env does not name.
+# Once compose has made the doors anew: the copies .env does not name, and nothing else an operator keeps there.
 pii_config_prune() {
   local f kept
   kept="$(identity_env_get GATEWAY_PII_CONFIG)"
   for f in "$STACK_DIR"/pii/*; do
-    if [ ! -e "$f" ] || [ "${f##*/}" = "${kept##*/}" ]; then continue; fi
+    if [ ! -f "$f" ] || [ "${f##*/}" = "${kept##*/}" ]; then continue; fi
+    [[ "${f##*/}" =~ ^(new|pii-[0-9a-f]{64}\.json)$ ]] || continue
     rm -f -- "$f" || die "could not remove $f, which no door reads any more"
   done
 }
@@ -7146,7 +7152,7 @@ identity_check() {
   IDENTITY_STAGE=""
   IDENTITY_KEYS_COUNT=0
   IDENTITY_MAP_ON=0
-  [ -n "$spec$map" ] || return 0
+  [ -n "$spec$map${PII_CONFIG_READ:-}" ] || return 0
   [ -n "$img" ] || die "could not tell which gateway image this box runs for $ID_LABEL, so its identity files cannot be checked. Nothing was changed."
   [ -n "$ID_UPSTREAM" ] || die "internal: $ID_LABEL has no upstream to start its check with"
 
@@ -7161,9 +7167,9 @@ identity_check() {
     cat "$map" >"$stage/identity.json" || die "could not stage the identity map"
     chmod 0444 "$stage/identity.json" || die "could not set the mode of the identity map"
   fi
-  # The file of countries (section 0e), read by the same start.
+  # The file of countries (section 0e), read by the same start and kept from the other accounts of the host.
   if [ -n "${PII_CONFIG_READ:-}" ]; then
-    { cat "$PII_CONFIG_READ" >"$stage/pii.json" && chmod 0444 "$stage/pii.json"; } || die "could not stage the file of countries"
+    { cat "$PII_CONFIG_READ" >"$stage/pii.json" && chown 0:10001 "$stage/pii.json" && chmod 0440 "$stage/pii.json"; } || die "could not stage the file of countries"
   fi
 
   docker rm -f "$name" >/dev/null 2>&1 || true
@@ -7174,7 +7180,7 @@ identity_check() {
   # (measured 2026-10-13 with the entrypoint emptied: docker refused, no command).
   # The wire and the upstream are the door's own: the gateway refuses the openai
   # wire with no upstream, and with no network the upstream is never dialled.
-  TOKENFUSE_CLIENT_KEYS="$spec" docker run -d --name "$name" --network none \
+  TOKENFUSE_CLIENT_KEYS="$spec" docker run -d --name "$name" --network none --user 10001:10001 \
       -e "TOKENFUSE_WIRE=$ID_WIRE" \
       -e "TOKENFUSE_UPSTREAM=$ID_UPSTREAM" \
       -e TOKENFUSE_CLIENT_KEYS \

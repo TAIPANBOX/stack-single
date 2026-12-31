@@ -7,12 +7,13 @@
 #   A. compose.yaml as Docker Compose resolves it with every profile on. The subjects are found by image and command, so a
 #      new door is judged. With no setting each door's variable is empty, which tokenfuse reads as unset. With the
 #      setting each names the one path, in a read-only mount of ./pii, and a TOKENFUSE_PII_CONFIG in the operator's shell,
-#      which is a path of the host, does not reach a door. Each door is tokenfuse v1.42.0 or later: an older one passes
+#      which is a path of the host, does not reach a door. Each door runs in group 10001, which may read the file. Each door is tokenfuse v1.42.0 or later: an older one passes
 #      over the file without a word.
 #   B. the `# pii-config:` block of install.sh, run in a scratch STACK_DIR: nothing given writes nothing; a file is read
-#      once, and that copy is judged and installed, 0444, under a name made of its sha256. So .env, and with it each
+#      once, and that copy is judged and installed, root's with group 10001 and 0440, under a name made of its sha256. So .env, and with it each
 #      door's environment, changes with what the file holds, and compose makes the doors anew by itself, also when the run
-#      before was cut short. Kept on a re-run; `off` ends it; a file that is missing, too large or no JSON object is
+#      before was cut short. Kept on a re-run; `off` ends it, and nothing else in pii/ is removed; .env never names a
+#      file that is not there yet; a file that is missing, too large or no JSON object is
 #      refused with nothing written and none of it printed.
 #   C. identity_check of install.sh, with a stand-in for docker: the gateway image is given the file, and what it refuses,
 #      or an image that does not know the setting, stops the run.
@@ -80,6 +81,8 @@ for setting in ("", PATH):
         mounts = [v for v in s.get("volumes") or [] if v.get("target") == os.path.dirname(PATH)]
         if [(v.get("source"), v.get("read_only")) for v in mounts] != [(os.path.join(root, "pii"), True)]:
             bad.append("%s does not mount ./pii read only at %s" % (name, os.path.dirname(PATH)))
+        if not str(s.get("user", "")).endswith(":10001"):
+            bad.append("%s runs as %r and not in group 10001, so it cannot read the file" % (name, s.get("user")))
         v = re.search(r":v(\d+)\.(\d+)\.(\d+)@", s["image"])
         if not v or tuple(map(int, v.groups())) < (1, 42, 0):
             bad.append("%s is %s: tokenfuse before v1.42.0 passes over the file without a word" % (name, s["image"].split("@")[0]))
@@ -114,7 +117,9 @@ case "$1" in
   logs) printf '%s\n' "$DOCKER_LOGS" ;;
 esac
 STUB
-  chmod +x "$scratch/bin/docker"
+  # Only root may give a file away, so what chown was asked is written down.
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$STACK_DIR/chown.log"\n' >"$scratch/bin/chown"
+  chmod +x "$scratch/bin/docker" "$scratch/bin/chown"
   box() { local d; d="$(mktemp -d "$scratch/box.XXXXXX")"; printf 'SENTINEL=1\n' >"$d/.env"; printf '%s' "$d"; }
   run() { # BOX COMMANDS [NAME=VALUE...]
     local d="$1" what="$2" said rc; shift 2
@@ -148,7 +153,11 @@ STUB
   case "$out" in *rc=0*) ;; *) fail "a usable file was not taken: $out" ;; esac
   grep -qxF -- "$line" "$d/.env" && grep -qx SENTINEL=1 "$d/.env" || fail "a file was given and .env does not name it by what it holds"
   cmp -s "$good" "$(kept "$d" "$good")" || fail "the file kept is not the file given"
-  [ "$(mode "$(kept "$d" "$good")") $(mode "$d/pii")" = "444 755" ] || fail "the kept file cannot be read by every door's uid"
+  { [ "$(mode "$(kept "$d" "$good")") $(mode "$d/pii")" = "440 755" ] && grep -qxF -- "0:10001 $d/pii/new" "$d/chown.log"; } \
+    || fail "the kept file is not root's with the doors' group, 0440: a door cannot read it, or every account of the host can"
+  case "$out" in *TOKENFUSE_DLP_PII*) fail "the run says that the PII mode is off, and it is not" ;; esac
+  d2="$(box)"; echo TOKENFUSE_DLP_PII=off >>"$d2/.env"; out="$(run "$d2" "$both" TOKENFUSE_PII_CONFIG="$good")"
+  case "$out" in *"TOKENFUSE_DLP_PII is off"*) ;; *) fail "the run says that countries are looked for where the PII mode is off: $out" ;; esac
   ! grep -qF "$secret" <<<"$out" || fail "the installer printed what the file holds"
 
   before="$(cat "$d/.env")"
@@ -170,6 +179,16 @@ STUB
   # And one that stops between the file and .env leaves the doors on the file they have.
   out="$(run "$d" 'identity_env_set() { exit 7; }; pii_config_resolve; pii_config_apply' TOKENFUSE_PII_CONFIG="$good" TMPDIR="$d")"
   { grep -qxF -- "$(named "$next")" "$d/.env" && [ -s "$(kept "$d" "$next")" ]; } || fail "a run cut short before .env was written took the file the doors run on"
+  # And one that stops before the file is in place has not named it: a door made from that .env would not start.
+  out="$(run "$d" 'mv() { exit 7; }; pii_config_resolve; pii_config_apply' TOKENFUSE_PII_CONFIG="$good" TMPDIR="$d")"
+  [ -s "$d/pii/$(sed -n "s#^GATEWAY_PII_CONFIG='/etc/tokenfuse/pii/\(.*\)'\$#\1#p" "$d/.env")" ] || fail ".env names a file that is not in place yet"
+
+  # An operator may keep the source beside the copy.
+  d="$(box)"; mkdir -p "$d/pii/mine"; cp "$good" "$d/pii/pii.json"; cp "$good" "$d/pii/pii-mine.json"
+  out="$(run "$d" "$both" TOKENFUSE_PII_CONFIG="$d/pii/pii.json")"; cp "$next" "$d/pii/pii.json"; : >"$d/pii/new"
+  out="$out $(run "$d" "$both" TOKENFUSE_PII_CONFIG="$d/pii/pii.json")"
+  [ "$(cd "$d/pii" && printf '%s\n' * | LC_ALL=C sort)" = "$(printf '%s\n' mine pii-mine.json "pii-$(sum "$next").json" pii.json | LC_ALL=C sort)" ] \
+    || fail "a file of the operator's own in pii/ was removed, or a copy no door reads stayed: $out"
 
   # What is judged is what is installed: the source changes under the run, right after each look at it.
   d="$(box)"; cp "$good" "$scratch/moving.json"
@@ -211,14 +230,16 @@ STUB
   out="$(run "$d" "$both")"
   case "$out" in *rc=0*) fail "the kept file was changed by hand and no door would read the change, and the run went on" ;; esac
 
-  # C. the gateway image reads it.
+  # C. the gateway image reads it, also on a box that has no client key and no identity map.
+  out="$(run "$(box)" 'pii_config_resolve; identity_door main; identity_check img' TOKENFUSE_PII_CONFIG="$good" DOCKER_LOGS='tokenfuse: refusing to start: TOKENFUSE_PII_CONFIG /x: y')"
+  case "$out" in *rc=0*) fail "with no client key and no identity map the gateway image is not asked about the file" ;; esac
   check='pii_config_resolve; identity_door main; identity_check img; '
   up='tokenfuse gateway listening serving one door /v1/messages client auth: ON (1 key(s))'
   d="$(box)"; printf "GATEWAY_CLIENT_KEYS='aaaaaaaaaaaaaaaaaaaaaaaa:k'\n" >>"$d/.env"
   out="$(run "$d" "$check$both" TOKENFUSE_PII_CONFIG="$good" DOCKER_LOGS="$up packs of personal data file=true")"
   case "$out" in *rc=0*) ;; *) fail "a file the gateway image takes was refused: $out" ;; esac
-  grep -q '^run .* -e TOKENFUSE_PII_CONFIG=/etc/tokenfuse/identity/pii.json ' "$d/docker.log" && cmp -s "$good" "$d/staged.json" \
-    && [ "$(mode "$d/staged.json")" = 444 ] || fail "the gateway image was not given the file before it was put in place"
+  grep -q '^run .* -e TOKENFUSE_PII_CONFIG=/etc/tokenfuse/identity/pii.json ' "$d/docker.log" && grep -q '^run .* --user 10001:10001 ' "$d/docker.log" && grep -q '^0:10001 .*/pii.json$' "$d/chown.log" && cmp -s "$good" "$d/staged.json" \
+    && [ "$(mode "$d/staged.json")" = 440 ] || fail "the gateway image was not given the file before it was put in place"
   d="$(box)"; printf "GATEWAY_CLIENT_KEYS='aaaaaaaaaaaaaaaaaaaaaaaa:k'\n" >>"$d/.env"; before="$(cat "$d/.env")"
   out="$(run "$d" "$check$both" TOKENFUSE_PII_CONFIG="$good" DOCKER_LOGS='tokenfuse: refusing to start: TOKENFUSE_PII_CONFIG /x: packs: there is no pack `xx`')"
   case "$out" in *rc=0*) fail "a file the gateway image refuses was put in place" ;; *"the file of countries"*) ;; *) fail "the image refused the file, and the installer does not say which file: $out" ;; esac

@@ -19,7 +19,10 @@
 #     30 MiB. While the arguments are scanned there is no answer yet, and it is 22 times the request and 30 MiB;
 #   - in shadow, a document no scan could read to its end is read once more as plain text, and there the findings have
 #     no number they may not pass: one in 4 bytes, 10 times the text, and twice. The scan before it is over, so that is
-#     16 times the request, 38 times the answer and 7 MiB.
+#     16 times the request, 38 times the answer and 7 MiB. It also keeps every match of every rule of the operator's
+#     own, 32 bytes each: the sum holds for a file with up to two rules that can match the same text, and each further
+#     one adds 8 times the answer (three are over the limit). This gate cannot see that file. Its compiled rules can
+#     take all of the 64 MiB for the process, so they come out of what the sum leaves.
 #
 # stack-k8s does the same sum for its own broker (its invariant 115).
 #

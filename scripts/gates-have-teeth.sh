@@ -1574,8 +1574,55 @@ run_case "pii-config: the old file goes before the doors are made anew" fail \
 
 run_case "pii-config: .env names the file before it is there" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
-	"$(py 'within("install.sh", "pii_config_apply", "    { cat \"$PII_CONFIG_READ\" >\"$d/new\"", "    rm -f \"$d\"/pii-*; { cat \"$PII_CONFIG_READ\" >\"$d/new\"")')" \
+	"$(py 'within("install.sh", "pii_config_apply", "    [ \"$(identity_env_get GATEWAY_PII_CONFIG)\" = \"$PII_CONFIG_DIR/$name\" ] || identity_env_set GATEWAY_PII_CONFIG \"$PII_CONFIG_DIR/$name\"\n", "")
+within("install.sh", "pii_config_apply", "    { cat \"$PII_CONFIG_READ\" >\"$d/new\" &&", "    [ \"$(identity_env_get GATEWAY_PII_CONFIG)\" = \"$PII_CONFIG_DIR/$name\" ] || identity_env_set GATEWAY_PII_CONFIG \"$PII_CONFIG_DIR/$name\"\n    { cat \"$PII_CONFIG_READ\" >\"$d/new\" &&")')" \
+	".env names a file that is not in place yet"
+
+run_case "pii-config: a run takes the file the doors run on" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "    { cat \"$PII_CONFIG_READ\" >\"$d/new\" &&", "    rm -f \"$d\"/pii-*; { cat \"$PII_CONFIG_READ\" >\"$d/new\" &&")')" \
 	"took the file the doors run on"
+
+run_case "pii-config: the operator's own file in pii/ goes too" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_prune", "    [[ \"${f##*/}\" =~", "    true || [[ \"${f##*/}\" =~")')" \
+	"a file of the operator's own in pii/ was removed"
+
+run_case "pii-config: every account of the host can read the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "chmod 0440 \"$d/new\"", "chmod 0444 \"$d/new\"")')" \
+	"0440"
+
+run_case "pii-config: the doors' group is not given the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "chown 0:10001 \"$d/new\" && ", "")')" \
+	"a door cannot read it"
+
+run_case "pii-config: a door runs in another group" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'door("    user: \"20011:10001\"\n", "    user: \"20011:20011\"\n")')" \
+	"and not in group 10001"
+
+run_case "pii-config: the check of the image cannot read the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "--network none --user 10001:10001 \\\n      -e \"TOKENFUSE_WIRE", "--network none \\\n      -e \"TOKENFUSE_WIRE")')" \
+	"the gateway image was not given the file"
+
+run_case "pii-config: a box with no client key skips the image" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "[ -n \"$spec$map${PII_CONFIG_READ:-}\" ]", "[ -n \"$spec$map\" ]")')" \
+	"the gateway image is not asked about the file"
+
+run_case "pii-config: the run says on where the PII mode is off" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "if [ \"$(identity_env_get TOKENFUSE_DLP_PII)\" = off ]", "if false")')" \
+	"where the PII mode is off"
+
+run_case "pii-config: the old files are removed before the doors are made anew" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "\npii_config_prune\n", "\n")
+edit("install.sh", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "pii_config_prune\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n")')" \
+	"a file is removed before the doors that read it are made anew"
 
 run_case "pii-config: the file is read again after it was judged" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
