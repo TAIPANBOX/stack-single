@@ -104,20 +104,23 @@ else
 note() { printf 'note: %s\n' "$*"; }
 die() { printf 'die: %s\n' "$*"; exit 1; }
 sleep() { :; }
-docker() {
-  printf '%s\n' "$*" >>"$STACK_DIR/docker.log"
-  case "$1" in
-    run) local a; for a in "$@"; do case "$a" in *:/etc/tokenfuse/identity:ro) cp -p "${a%%:*}/pii.json" "$STACK_DIR/staged.json" 2>/dev/null || true ;; esac; done ;;
-    logs) printf '%s\n' "$DOCKER_LOGS" ;;
-  esac
-}
 STUB
+  mkdir "$scratch/bin"
+  cat >"$scratch/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$STACK_DIR/docker.log"
+case "$1" in
+  run) for a in "$@"; do case "$a" in *:/etc/tokenfuse/identity:ro) cp -p "${a%%:*}/pii.json" "$STACK_DIR/staged.json" 2>/dev/null || true ;; esac; done ;;
+  logs) printf '%s\n' "$DOCKER_LOGS" ;;
+esac
+STUB
+  chmod +x "$scratch/bin/docker"
   box() { local d; d="$(mktemp -d "$scratch/box.XXXXXX")"; printf 'SENTINEL=1\n' >"$d/.env"; printf '%s' "$d"; }
   run() { # BOX COMMANDS [NAME=VALUE...]
     local d="$1" what="$2" said rc; shift 2
     # A bash that crashed (139; one of the Mac's does, at random) has given no verdict: it is asked again.
     for _ in 1 2 3 4 5; do
-      said="$(env -i PATH="$PATH" HOME="$d" TMPDIR="$scratch" STACK_DIR="$d" NET=agent-stack_core "$@" bash -c '
+      said="$(env -i PATH="$scratch/bin:$PATH" HOME="$d" TMPDIR="$scratch" STACK_DIR="$d" NET=agent-stack_core "$@" bash -c '
         set -euo pipefail
         . "$1"; . "$2"; eval "$3"; echo rc=0' _ "$scratch/stub.sh" "$scratch/lib.sh" "$what" 2>&1)" && rc=0 || rc=$?
       [ "$rc" = 139 ] || break

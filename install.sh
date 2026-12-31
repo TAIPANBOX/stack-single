@@ -6893,7 +6893,7 @@ pii_config_prune() {
   local f kept
   kept="$(identity_env_get GATEWAY_PII_CONFIG)"
   for f in "$STACK_DIR"/pii/*; do
-    [ -e "$f" ] && [ "${f##*/}" != "${kept##*/}" ] || continue
+    if [ ! -e "$f" ] || [ "${f##*/}" = "${kept##*/}" ]; then continue; fi
     rm -f -- "$f" || die "could not remove $f, which no door reads any more"
   done
 }
