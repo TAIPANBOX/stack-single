@@ -26,7 +26,7 @@ name: agent-stack
 # The release this file belongs to, the same number as STACK_VERSION in install.sh: a piped
 # install fetches the two in separate requests, and refuses a pair that are not one tree.
 # A top-level x- key is no part of any service, so it recreates no container.
-x-stack-version: "1.27.1"
+x-stack-version: "1.28.0"
 
 x-restart: &restart
   restart: unless-stopped
@@ -1204,7 +1204,7 @@ services:
     # Eight calls of the sizes below can take 904 MiB (CLAUDE.md invariant 106).
     mem_limit: 1g
     profiles: ["typed", "egress", "egress-browser"]
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20012:10001"
@@ -1274,6 +1274,8 @@ services:
       # The broker's PII scanner reads the same one switch as the gateway's, so
       # the two move together (CLAUDE.md invariant 28, shadow by default).
       TOKENFUSE_MCP_DLP_PII: ${TOKENFUSE_DLP_PII:-shadow}
+      # The countries whose personal numbers it looks for: the one file every gateway reads. Empty is unset.
+      TOKENFUSE_MCP_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}
       # Its own file on the bus, never the gateway's, the control plane's or
       # typryx's own: two appenders on one file is a race with no lock, the
       # same reason the money plane's two writers each name their own file.
@@ -1363,6 +1365,8 @@ services:
       - ./broker:/run/broker:ro
       # The gateway's identity map, read only, at the path GATEWAY_IDENTITY_MAP names (invariant 92).
       - ./identity:/etc/tokenfuse/identity:ro
+      # The countries file, read only (invariant 28). An empty directory unless install.sh was given one.
+      - ./pii:/etc/tokenfuse/pii:ro
     # Agents reach the broker here; core reaches typryx, scopyx and the planes;
     # the risk-signal network reaches the proxy and wardryx; browser-broker
     # reaches scopyx-browser, which shares no other network with the broker;
@@ -1639,7 +1643,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 512m
-    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.41.1@sha256:ad1ff0d5e320800bf145f1a209cc7e333f7c72acc247a462a7fe569d6e69ad22}
+    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.42.0@sha256:e1ac82984477eadc580a9ec34d45089a0fc035c028a3cf9d6593d35d1e60fb2a}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20013:10001"
@@ -1687,7 +1691,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20010:10001"
@@ -1745,6 +1749,7 @@ services:
       # its four words before it installs anything. `pii-is-shadow.sh` holds that
       # the gateway and the MCP broker both read this one switch.
       TOKENFUSE_DLP_PII: ${TOKENFUSE_DLP_PII:-shadow}
+      TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}
       # The most a caller can make one run's budget. A run's budget used to be
       # whatever the agent said in `x-fuse-budget-usd`, and its next call could
       # widen it; tokenfuse 1.5.0 (invariant 73) clamps a budget that came
@@ -1890,6 +1895,8 @@ services:
       # the file, so a new map moves in by rename and the next start reads it. An
       # empty directory on a box that has no map, which nothing here reads.
       - ./identity:/etc/tokenfuse/identity:ro
+      # The countries file, read only (invariant 28). An empty directory unless install.sh was given one.
+      - ./pii:/etc/tokenfuse/pii:ro
       # The provider key's directory, read only, this gateway alone (invariant 39).
       - ./upstream/anthropic:/run/upstream:ro
     depends_on:
@@ -1935,7 +1942,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20011:10001"
@@ -1960,6 +1967,7 @@ services:
       TOKENFUSE_MODE: enforce
       TOKENFUSE_FIREWALL: ${TOKENFUSE_FIREWALL:-enforce}
       TOKENFUSE_DLP_PII: ${TOKENFUSE_DLP_PII:-shadow}
+      TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}
       TOKENFUSE_MAX_RUN_BUDGET_USD: ${RUN_BUDGET_CEILING_USD:-5.00}
       # A rate on every key (CLAUDE.md invariant 93): calls a second, the bucket, calls in flight.
       TOKENFUSE_KEY_RPS: ${KEY_RPS:-2}
@@ -2007,6 +2015,8 @@ services:
       # Its own map, at the same path inside as the gateway's, so the one
       # GATEWAY_IDENTITY_MAP-style value install.sh writes names the file here too.
       - ./identity-openai:/etc/tokenfuse/identity:ro
+      # The countries file, read only (invariant 28). An empty directory unless install.sh was given one.
+      - ./pii:/etc/tokenfuse/pii:ro
       # The OpenAI door's provider key directory, read only, this door alone (invariant 39):
       # ./upstream/openai, or ./upstream/bedrock while it forwards to Bedrock (invariant 90).
       - ./upstream/${OPENAI_DOOR_PROVIDER:-openai}:/run/upstream:ro
@@ -2520,7 +2530,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}
     networks:
       - core
     user: "10001:10001"

@@ -153,7 +153,7 @@ else:
 work = tempfile.mkdtemp(prefix="s2net-")
 blockdir = tempfile.mkdtemp(prefix="s2net-block-")
 shutil.copy(os.path.join(root, "compose.yaml"), os.path.join(work, "compose.yaml"))
-for d in ("typed", "delegation", "delegation-public", "environments", "identity", "identity-openai"):
+for d in ("typed", "delegation", "delegation-public", "environments", "identity", "identity-openai", "pii"):
     os.makedirs(os.path.join(work, d))
 open(os.path.join(work, "policy.yaml"), "w").close()
 text = open(os.path.join(work, "compose.yaml")).read()

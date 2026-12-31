@@ -134,7 +134,7 @@ NO_SECRET = {
     "WARDRYX_AGENT_TOKEN_JWKS_URL": "an address of public keys", "WARDRYX_AGENT_TOKEN_REVOCATION_URL": "an address", "WARDRYX_AGENT_TOKEN_DOOR_ORIGINS": "addresses",
     "BROKER_GATEWAY_KEY_FILE": "the path of broker/key", "CLOSURE_SECRET_FILE": "the path of closure/secret",
 }
-PUBLIC = ("approver-public", "delegation-public", "drill-scenarios", "environments", "guest-door", "identity", "identity-openai", "keyryx/policy.json", "keyryx/sock", "policy.yaml", "seccomp", "caddy", "Caddyfile")
+PUBLIC = ("approver-public", "delegation-public", "drill-scenarios", "environments", "guest-door", "identity", "identity-openai", "keyryx/policy.json", "keyryx/sock", "pii", "policy.yaml", "seccomp", "caddy", "Caddyfile")
 WORD = re.compile(r"(?:^|_)(?:KEYS?|SECRETS?|PASS|PASSWORD|PASSPHRASE|TOKENS?|CREDENTIALS?|ADMIN|DSN|AUTH|BEARER|PEM|SEED|SALT|HMAC|COOKIE|SIGNING|PRIVATE|WEBHOOK)(?:_|$)")
 # What a container makes for itself and keeps in a named volume: no variable and no mount of a file shows it.
 VOLUME_KEYS = {"keyryxstate": "CUSTODY_ROOT", "keyryxwitness": "WITNESS_ROOT", "keyryxattest": "WITNESS_ROOT", "consolestate": "CONSOLE_LOGIN", "pgdata": "POLICY_DB_PASSWORD",

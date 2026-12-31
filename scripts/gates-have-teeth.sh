@@ -1526,6 +1526,151 @@ run_case "pii-is-shadow: a comment that names off is not the setting" pass \
 	'./scripts/pii-is-shadow.sh' \
 	"$(py 'edit("compose.yaml", "      TOKENFUSE_DLP_PII: ${TOKENFUSE_DLP_PII:-shadow}\n", "      # e.g. TOKENFUSE_DLP_PII: off in .env, see the README.\n      TOKENFUSE_DLP_PII: ${TOKENFUSE_DLP_PII:-shadow}\n")')"
 
+# ---- pii-config (invariant 28): one file of countries for every gateway and the MCP broker, off until it is given.
+run_case "pii-config: compose names a file nobody gave" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}", "TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-/etc/tokenfuse/pii/x.json}")')" \
+	"where .env says ''"
+
+run_case "pii-config: the broker is not told of the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_MCP_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}\n", "")')" \
+	"tokenfuse-mcp-broker sets no TOKENFUSE_MCP_PII_CONFIG"
+
+run_case "pii-config: the OpenAI door has no mount of it" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'door("      - ./pii:/etc/tokenfuse/pii:ro\n", "")')" \
+	"tokenfuse-gateway-openai does not mount ./pii"
+
+run_case "pii-config: a door can write to the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("compose.yaml", "./pii:/etc/tokenfuse/pii:ro", "./pii:/etc/tokenfuse/pii")')" \
+	"does not mount ./pii read only"
+
+run_case "pii-config: a door reads the path of the host" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'door("TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}", "TOKENFUSE_PII_CONFIG: ${TOKENFUSE_PII_CONFIG:-}")')" \
+	"/home/op/pii.json"
+
+run_case "pii-config: a re-run loses the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "  if [ \"${TOKENFUSE_PII_CONFIG:-}\" = off ]; then PII_CONFIG_OFF=1", "  if [ \"${TOKENFUSE_PII_CONFIG:-off}\" = off ]; then PII_CONFIG_OFF=1")')" \
+	"a re-run that names no file lost it"
+
+run_case "pii-config: off leaves the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_prune", "    rm -f -- \"$f\"", "    : \"$f\"")')" \
+	"off did not take the file away"
+
+run_case "pii-config: a changed file changes nothing the doors have" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "    name=\"pii-$(pii_config_sum \"$PII_CONFIG_READ\").json\"", "    name=\"pii-$(printf %064d 0).json\"")')" \
+	"leaves the doors on the old rules"
+
+run_case "pii-config: the old file goes before the doors are made anew" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "    rm -rf -- \"$PII_CONFIG_TMP\"", "    pii_config_prune; rm -rf -- \"$PII_CONFIG_TMP\"")')" \
+	"was removed before the doors were made anew"
+
+run_case "pii-config: .env names the file before it is there" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "    [ \"$(identity_env_get GATEWAY_PII_CONFIG)\" = \"$PII_CONFIG_DIR/$name\" ] || identity_env_set GATEWAY_PII_CONFIG \"$PII_CONFIG_DIR/$name\"\n", "")
+within("install.sh", "pii_config_apply", "    { cat \"$PII_CONFIG_READ\" >\"$d/new\" &&", "    [ \"$(identity_env_get GATEWAY_PII_CONFIG)\" = \"$PII_CONFIG_DIR/$name\" ] || identity_env_set GATEWAY_PII_CONFIG \"$PII_CONFIG_DIR/$name\"\n    { cat \"$PII_CONFIG_READ\" >\"$d/new\" &&")')" \
+	".env names a file that is not in place yet"
+
+run_case "pii-config: a run takes the file the doors run on" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "    { cat \"$PII_CONFIG_READ\" >\"$d/new\" &&", "    rm -f \"$d\"/pii-*; { cat \"$PII_CONFIG_READ\" >\"$d/new\" &&")')" \
+	"took the file the doors run on"
+
+run_case "pii-config: the operator's own file in pii/ goes too" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_prune", "    [[ \"${f##*/}\" =~", "    true || [[ \"${f##*/}\" =~")')" \
+	"a file of the operator's own in pii/ was removed"
+
+run_case "pii-config: every account of the host can read the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "chmod 0440 \"$d/new\"", "chmod 0444 \"$d/new\"")')" \
+	"0440"
+
+run_case "pii-config: the doors' group is not given the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "chown 0:10001 \"$d/new\" && ", "")')" \
+	"a door cannot read it"
+
+run_case "pii-config: a door runs in another group" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'door("    user: \"20011:10001\"\n", "    user: \"20011:20011\"\n")')" \
+	"and not in group 10001"
+
+run_case "pii-config: the check of the image cannot read the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "--network none --user 10001:10001 \\\n      -e \"TOKENFUSE_WIRE", "--network none \\\n      -e \"TOKENFUSE_WIRE")')" \
+	"the gateway image was not given the file"
+
+run_case "pii-config: a box with no client key skips the image" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "[ -n \"$spec$map${PII_CONFIG_READ:-}\" ]", "[ -n \"$spec$map\" ]")')" \
+	"the gateway image is not asked about the file"
+
+run_case "pii-config: the run says on where the PII mode is off" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "if [ \"$(identity_env_get TOKENFUSE_DLP_PII)\" = off ]", "if false")')" \
+	"where the PII mode is off"
+
+run_case "pii-config: the old files are removed before the doors are made anew" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "\npii_config_prune\n", "\n")
+edit("install.sh", "\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n", "pii_config_prune\n\"${COMPOSE[@]}\" \"${UP_PROFILES[@]}\" up -d --remove-orphans\n")')" \
+	"a file is removed before the doors that read it are made anew"
+
+run_case "pii-config: the file is read again after it was judged" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_apply", "{ cat \"$PII_CONFIG_READ\" >\"$d/new\"", "{ cat \"$TOKENFUSE_PII_CONFIG\" >\"$d/new\"")')" \
+	"not the bytes that were judged"
+
+run_case "pii-config: a file that is no JSON object is taken" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_resolve", "[ -n \"$why\" ] || why=\"$(pii_config_json_why", "[ -z \"$why\" ] || why=\"$(pii_config_json_why")')" \
+	"a JSON list was taken"
+
+run_case "pii-config: the refusal prints the file" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'within("install.sh", "pii_config_resolve", "die \"TOKENFUSE_PII_CONFIG $why.", "die \"TOKENFUSE_PII_CONFIG $why: $(cat \"$TOKENFUSE_PII_CONFIG\").")')" \
+	"prints what the file holds"
+
+run_case "pii-config: the file is checked after the first package install" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "\npii_config_resolve\n", "\n")
+edit("install.sh", "  apt-get update -qq\n", "  apt-get update -qq\npii_config_resolve\n")')" \
+	"refused after the first package install"
+
+run_case "pii-config: the gateway image is not asked" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "=${PII_CONFIG_READ:+/etc/tokenfuse/identity/pii.json}", "=")')" \
+	"the gateway image was not given the file"
+
+run_case "pii-config: an image that does not know the setting is taken" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "grep -qF '"'"'packs of personal data'"'"'", "true")')" \
+	"an image that does not know the setting was taken"
+
+run_case "pii-config: the doors run a tokenfuse without it" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'import re
+s = open("compose.yaml").read(); n = re.sub(r"/tokenfuse:v[0-9.]+@", "/tokenfuse:v1.41.2@", s); assert n != s
+open("compose.yaml", "w").write(n)')" \
+	"passes over the file without a word"
+
+run_case "pii-config: no gateway and no broker (measured nothing)" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit_all("compose.yaml", "    command: [\"/usr/local/bin/tokenfuse\"]\n", "    command: [\"/usr/local/bin/tokenfuse\", \"serve\"]\n")')" \
+	"measured NOTHING"
+
+run_case "pii-config: a comment names the setting (must pass)" pass \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}\n", "      # e.g. TOKENFUSE_PII_CONFIG: /x.json\n      TOKENFUSE_PII_CONFIG: ${GATEWAY_PII_CONFIG:-}\n")')"
+
 # ---- identity-files-are-checked (invariant 29): client keys and the identity
 # map come in as files, are read by the gateway image before anything restarts,
 # and survive a re-run. Several cases run the real gateway image, so each takes
@@ -2550,7 +2695,7 @@ run_case "typed-risk-signal: wardryx is pinned before when_absent" fail \
 
 run_case "typed-risk-signal: tokenfuse is pinned before it sent the tool call" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
 	"the broker sends no tool_call to the policy plane before it"
 
 run_case "typed-risk-signal: install.sh starts the proxy profile unconditionally" fail \
@@ -3270,7 +3415,7 @@ run_case "root-temp-files: a device is issued with loopback as its endpoint" fai
 
 run_case "root-temp-files: a run cut short leaves the device's key" fail \
 	'./scripts/root-temp-files-are-private.sh' \
-	"$(py 'edit("install.sh", "rc=$?; rm -rf ${ENV_TMP:+\"$ENV_TMP\"} ${device_tmp:+\"$device_tmp\"}; {", "rc=$?; {")')" \
+	"$(py 'edit("install.sh", "rc=$?; rm -rf ${ENV_TMP:+\"$ENV_TMP\"} ${device_tmp:+\"$device_tmp\"} ${PII_CONFIG_TMP:+\"$PII_CONFIG_TMP\"}; {", "rc=$?; {")')" \
 	"when the run is cut short"
 
 run_case "volumes-are-reowned: a plain file in a folder's place is not explained" fail \
@@ -7701,7 +7846,7 @@ run_case "broker-memory: the scanners are outside the sum" fail \
 	'./scripts/broker-fits-its-memory.sh' \
 	"$(py 'edit("compose.yaml", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"8\"", "TOKENFUSE_MCP_MAX_CONCURRENT_CALLS: \"13\"")
 edit("compose.yaml", "TOKENFUSE_MAX_BODY_BYTES: \"1048576\"", "TOKENFUSE_MAX_BODY_BYTES: \"65536\"")')" \
-	"can take 1026 MiB, most of it while a scanner reads, over the broker's limit"
+	"can take 1156 MiB, most of it while a scanner reads, over the broker's limit"
 
 run_case "broker-memory: the largest answer is left to the image" fail \
 	'./scripts/broker-fits-its-memory.sh' \

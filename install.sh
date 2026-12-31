@@ -70,6 +70,9 @@
 #     run's budget (tokenfuse 1.5.0), 5.00 unless you say otherwise
 #   TOKENFUSE_FIREWALL=shadow ./install.sh     # the agent firewall: enforce (the
 #     default), shadow or off; see section 0d and the README
+#   TOKENFUSE_PII_CONFIG=/path/pii.json ./install.sh   # the countries whose personal
+#     numbers every gateway and the MCP broker look for; kept on a re-run, `off` ends it.
+#     How far they go is TOKENFUSE_DLP_PII. See docs/what-comes-up.md
 #   CLIENT_KEYS_FILE=/path/keys.txt IDENTITY_MAP_FILE=/path/identity.json ./install.sh
 #     # who may call the gateway (secret:key_id lines) and which agent ids and
 #     # unit each key speaks for; kept on a re-run, checked by the gateway image
@@ -207,7 +210,7 @@ gateway_probe_resolve
 say()  { printf '\n\033[1m>> %s\033[0m\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
 die()  { EXPLAINED=1; printf '\n\033[1;31m!! %s\033[0m\n' "$*" >&2; exit 1; }
-ENV_TMP="" device_tmp=""   # private directories, removed by the trap below when a run is cut short
+ENV_TMP="" device_tmp="" PII_CONFIG_TMP=""   # private directories, removed by the trap below when a run is cut short
 EXPLAINED=0   # set by die(), so a diagnosed failure is not narrated twice
 
 # Nothing here is allowed to fail silently. Under `set -e` an unhandled
@@ -219,7 +222,7 @@ EXPLAINED=0   # set by die(), so a diagnosed failure is not narrated twice
 # ends in `head`).
 # rc is assigned in this same trap string, which shellcheck does not look inside.
 # shellcheck disable=SC2154
-trap 'rc=$?; rm -rf ${ENV_TMP:+"$ENV_TMP"} ${device_tmp:+"$device_tmp"}; { [ $rc -eq 0 ] || [ "${EXPLAINED:-0}" = 1 ]; } && exit $rc
+trap 'rc=$?; rm -rf ${ENV_TMP:+"$ENV_TMP"} ${device_tmp:+"$device_tmp"} ${PII_CONFIG_TMP:+"$PII_CONFIG_TMP"}; { [ $rc -eq 0 ] || [ "${EXPLAINED:-0}" = 1 ]; } && exit $rc
       printf "\n\033[1;31m!! install.sh stopped at line %s (exit %s)\033[0m\n" "$LINENO" "$rc" >&2
       [ $rc -eq 141 ] && printf "   exit 141 is SIGPIPE: a pipeline ended early. This is a bug in the installer, please report it.\n" >&2
       printf "   Nothing is half-configured that a re-run will not redo: this script is safe to run again.\n" >&2
@@ -241,7 +244,7 @@ BROKER_GATEWAY_KEY_FILE BROKER_TAINT_GATEWAY BROKER_UPSTREAM_LABELS CADDY_IMAGE 
 CLOSURE_SECRET_FILE CLOUDFLARE_API_TOKEN CLOUD_ADMIN CLOUD_KEYS CONSOLE_DOMAIN CONSOLE_IMAGE CONSOLE_REVOKE_KEY
 CONSOLE_USER COSTCREW_CEILING COSTCREW_IMAGE COSTCREW_OWNER FIRST_DEVICE FOCUS_EXPORT_INTERVAL GATEWAY_ADMIN
 GATEWAY_AGENT_KEY GATEWAY_AGENT_KEYS GATEWAY_AGENT_NAMES GATEWAY_BIND GATEWAY_CLIENT_KEYS GATEWAY_COSTCREW_KEY
-GATEWAY_DECLASSIFY_KEY GATEWAY_IDENTITY_MAP GATEWAY_IDENTITY_MINTED GATEWAY_KEYS_PER_AGENT
+GATEWAY_DECLASSIFY_KEY GATEWAY_IDENTITY_MAP GATEWAY_IDENTITY_MINTED GATEWAY_KEYS_PER_AGENT GATEWAY_PII_CONFIG
 GATEWAY_UPSTREAM_KEY_FILE GENARYX_COPILOT_FUSE_KEY GENARYX_COPILOT_MODEL HERALDYX_IMAGE HERALDYX_PULSE_HOURS
 HERALDYX_QUIET HERALDYX_TZ IDRYX_IMAGE IDRYX_TRUST_DOMAIN KEYRYX_IMAGE KEYRYX_WITNESS_DELEGATION_ROOT_PIN KEY_BURST KEY_CONCURRENCY KEY_RPS
 MCP_BROKER_DELEGATION_AUDIENCE MCP_BROKER_DELEGATION_ORIGINS MCP_BROKER_DELEGATION_URL MOCKRYX_IMAGE OPENAI_DOOR
@@ -2397,7 +2400,7 @@ browser_profile_status() {
 #
 # STACK_VERSION is what the journal records: the newest docs/releases/vX.Y.Z.md, the same
 # number as x-stack-version in compose.yaml (scripts/version-is-one-number.sh).
-STACK_VERSION="1.27.1"
+STACK_VERSION="1.28.0"
 # Raised only when an older tree has become unsafe to run on a box that ran this one, and
 # only with a line in that release's notes that starts `security:` or `irreversible:` and
 # names `rollback index N` (scripts/rollback-floor.sh).
@@ -6790,6 +6793,118 @@ pii_apply() {
 # pii-mode: end
 pii_resolve
 
+# ---- 0e, continued: the countries whose personal numbers are looked for -------
+# @decided 2026-12-30 (paraphrased): off until an operator turns countries on, by one setting, and every gateway and
+# the MCP broker read the same file. TOKENFUSE_PII_CONFIG names tokenfuse's JSON file (its docs/13, from v1.42.0 on);
+# `off` ends it. It is no secret and may hold values the operator allows, so nothing here prints what it says.
+# The operator's file is read once, into a private directory, and that copy is what is judged and what is installed. It is
+# kept as $STACK_DIR/pii/pii-<its sha256>.json, 0444 like the identity map, because each door runs as a uid of its own.
+# A door reads it once, at start, so its NAME says what it holds: GATEWAY_PII_CONFIG in .env, and with it each door's
+# environment, changes with the file, and compose makes the doors anew by itself. A run cut short leaves nothing to
+# remember: the next one finds .env ahead of the doors. A file is removed only when no door reads it any more.
+# GATEWAY_PII_CONFIG has another name than the operator's: compose takes a variable of the shell over .env, and the
+# shell's is a path of the host.
+# Checked twice, like the identity map: here, before a package is installed, and in section 3e by the gateway image
+# itself, which knows the packs, before a door changes. tokenfuse does not start on a file it cannot use.
+# pii-config: begin
+PII_CONFIG_DIR=/etc/tokenfuse/pii   # where every door has it
+PII_CONFIG_TMP=""       # the private directory of the copy
+PII_CONFIG_READ=""      # the file the doors read after this run: that copy, or the one kept
+PII_CONFIG_OFF=0        # 1 when this run was told off
+
+pii_config_sum() { # FILE
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -c1-64; else shasum -a 256 "$1" | cut -c1-64; fi
+}
+
+# FILE: prints why it is no JSON object, nothing when it is, and never what it holds. A box with no python3 yet is
+# told by the first character here, and by the gateway image in section 3e.
+pii_config_json_why() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    [ "$(sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/^\(.\).*/\1/p;q;}' "$1")" = "{" ] || printf 'names a file that is not a JSON object'
+    return 0
+  fi
+  python3 -I -c '
+import json, sys
+def no(_): raise ValueError
+try:
+    whole = json.loads(open(sys.argv[1], "rb").read().decode("utf-8"), parse_constant=no)
+    why = "" if isinstance(whole, dict) else "names a file that is not a JSON object"
+except json.JSONDecodeError as e:
+    why = "names a file that is not JSON: line %d, column %d" % (e.lineno, e.colno)
+except (ValueError, RecursionError):
+    why = "names a file that is not JSON in UTF-8"
+sys.stdout.write(why)' "$1"
+}
+
+pii_config_resolve() {
+  local why kept
+  if [ "${TOKENFUSE_PII_CONFIG:-}" = off ]; then PII_CONFIG_OFF=1; return 0; fi
+  if [ -n "${TOKENFUSE_PII_CONFIG:-}" ]; then
+    why="$(identity_file_why "$TOKENFUSE_PII_CONFIG" 262144)"
+    if [ -z "$why" ]; then
+      PII_CONFIG_TMP="$(mktemp -d)" || die "could not make a private directory for the file of countries. Nothing was installed."
+      PII_CONFIG_READ="$PII_CONFIG_TMP/pii.json"
+      head -c 262145 <"$TOKENFUSE_PII_CONFIG" >"$PII_CONFIG_READ" || die "could not read the file TOKENFUSE_PII_CONFIG names. Nothing was installed."
+      why="$(identity_file_why "$PII_CONFIG_READ" 262144)"
+      [ -n "$why" ] || why="$(pii_config_json_why "$PII_CONFIG_READ")" || why="names a file that could not be read as JSON"
+    fi
+    [ -z "$why" ] || die "TOKENFUSE_PII_CONFIG $why. It must name tokenfuse's JSON file of countries, or be off (docs/what-comes-up.md). Nothing was installed."
+    return 0
+  fi
+  kept="$(identity_env_get GATEWAY_PII_CONFIG)"
+  [ -n "$kept" ] || return 0
+  [[ "$kept" =~ ^$PII_CONFIG_DIR/pii-[0-9a-f]{64}\.json$ ]] \
+    || die ".env holds a GATEWAY_PII_CONFIG this installer did not write. Give TOKENFUSE_PII_CONFIG again, or remove that line. Nothing was changed."
+  PII_CONFIG_READ="$STACK_DIR/pii/${kept##*/}"
+  { [ -s "$PII_CONFIG_READ" ] && [ "pii-$(pii_config_sum "$PII_CONFIG_READ").json" = "${kept##*/}" ]; } \
+    || die "the file of countries .env names, $PII_CONFIG_READ, is missing or was changed where it is kept. Give the file you want as TOKENFUSE_PII_CONFIG, or TOKENFUSE_PII_CONFIG=off. Nothing was changed."
+}
+
+# After the gateway image has read the file (section 3e). The directory is there on every box, since compose mounts it.
+pii_config_apply() {
+  local d="$STACK_DIR/pii" name tmp
+  { mkdir -p "$d" && chmod 0755 "$d"; } || die "could not make $d"
+  if [ "$PII_CONFIG_OFF" = 1 ]; then
+    if [ -n "$(identity_env_get GATEWAY_PII_CONFIG)" ]; then
+      tmp="$(mktemp)" || die "could not make a temporary file to update .env"
+      { grep -v "^GATEWAY_PII_CONFIG=" "$STACK_DIR/.env" || true; } >"$tmp"
+      cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
+      rm -f "$tmp"
+    fi
+    note "personal numbers of countries: off"
+    return 0
+  fi
+  [ -n "$PII_CONFIG_READ" ] || return 0
+  if [ -n "$PII_CONFIG_TMP" ]; then
+    name="pii-$(pii_config_sum "$PII_CONFIG_READ").json"
+    # The file first, then .env: a run cut short between the two leaves the doors on the file they have.
+    # It may hold values the operator allows, so it is for root and the doors' group and no other account of the host.
+    { cat "$PII_CONFIG_READ" >"$d/new" && chown 0:10001 "$d/new" && chmod 0440 "$d/new" && mv -f "$d/new" "$d/$name"; } \
+      || die "could not put the file of countries in place in $d"
+    [ "$(identity_env_get GATEWAY_PII_CONFIG)" = "$PII_CONFIG_DIR/$name" ] || identity_env_set GATEWAY_PII_CONFIG "$PII_CONFIG_DIR/$name"
+    rm -rf -- "$PII_CONFIG_TMP"
+    PII_CONFIG_TMP=""
+    PII_CONFIG_READ="$d/$name"
+  fi
+  if [ "$(identity_env_get TOKENFUSE_DLP_PII)" = off ]; then
+    note "personal numbers of countries: from $PII_CONFIG_READ, but TOKENFUSE_DLP_PII is off, so nothing is looked for"
+  else
+    note "personal numbers of countries: from $PII_CONFIG_READ, on every gateway and the MCP broker"
+  fi
+}
+
+# Once compose has made the doors anew: the copies .env does not name, and nothing else an operator keeps there.
+pii_config_prune() {
+  local f kept
+  kept="$(identity_env_get GATEWAY_PII_CONFIG)"
+  for f in "$STACK_DIR"/pii/*; do
+    if [ ! -f "$f" ] || [ "${f##*/}" = "${kept##*/}" ]; then continue; fi
+    [[ "${f##*/}" =~ ^(new|pii-[0-9a-f]{64}\.json)$ ]] || continue
+    rm -f -- "$f" || die "could not remove $f, which no door reads any more"
+  done
+}
+# pii-config: end
+
 # record-plane: begin
 # 1.4.0 (CLAUDE.md invariant 51, D10): the record plane is a core control, so it is ON by default, from
 # the pinned trailryx-node image (no build). WITH_RECORD=0 is the explicit way off. Before 1.4.0 an unset
@@ -7037,7 +7152,7 @@ identity_check() {
   IDENTITY_STAGE=""
   IDENTITY_KEYS_COUNT=0
   IDENTITY_MAP_ON=0
-  [ -n "$spec$map" ] || return 0
+  [ -n "$spec$map${PII_CONFIG_READ:-}" ] || return 0
   [ -n "$img" ] || die "could not tell which gateway image this box runs for $ID_LABEL, so its identity files cannot be checked. Nothing was changed."
   [ -n "$ID_UPSTREAM" ] || die "internal: $ID_LABEL has no upstream to start its check with"
 
@@ -7052,6 +7167,10 @@ identity_check() {
     cat "$map" >"$stage/identity.json" || die "could not stage the identity map"
     chmod 0444 "$stage/identity.json" || die "could not set the mode of the identity map"
   fi
+  # The file of countries (section 0e), read by the same start and kept from the other accounts of the host.
+  if [ -n "${PII_CONFIG_READ:-}" ]; then
+    { cat "$PII_CONFIG_READ" >"$stage/pii.json" && chown 0:10001 "$stage/pii.json" && chmod 0440 "$stage/pii.json"; } || die "could not stage the file of countries"
+  fi
 
   docker rm -f "$name" >/dev/null 2>&1 || true
   # The keys travel in this command's environment and `-e NAME` with no value,
@@ -7061,11 +7180,12 @@ identity_check() {
   # (measured 2026-10-13 with the entrypoint emptied: docker refused, no command).
   # The wire and the upstream are the door's own: the gateway refuses the openai
   # wire with no upstream, and with no network the upstream is never dialled.
-  TOKENFUSE_CLIENT_KEYS="$spec" docker run -d --name "$name" --network none \
+  TOKENFUSE_CLIENT_KEYS="$spec" docker run -d --name "$name" --network none --user 10001:10001 \
       -e "TOKENFUSE_WIRE=$ID_WIRE" \
       -e "TOKENFUSE_UPSTREAM=$ID_UPSTREAM" \
       -e TOKENFUSE_CLIENT_KEYS \
       -e "TOKENFUSE_IDENTITY_MAP=${map:+$IDENTITY_MAP_PATH}" \
+      -e "TOKENFUSE_PII_CONFIG=${PII_CONFIG_READ:+/etc/tokenfuse/identity/pii.json}" \
       -v "$stage:/etc/tokenfuse/identity:ro" \
       "$img" /usr/local/bin/tokenfuse >/dev/null \
     || die "could not start $img to check the identity files of $ID_LABEL. Nothing was changed."
@@ -7089,11 +7209,17 @@ identity_check() {
       # only with "shared": true. What to do about it, in words, beside the gateway's own.
       local why159=""
       case "$logs" in
+        *"refusing to start: TOKENFUSE_PII_CONFIG"*) why159=" What it refuses is the file of countries, TOKENFUSE_PII_CONFIG (TokenFuse docs/13-security-hardening.md says what the file may hold)." ;;
         *"(invariant 159)"*) why159=" A keys[] entry of the map can speak as more than one agent (a pattern ending in *, several agents, or none), and this gateway refuses that: give each agent its own key whose entry names exactly that agent, or add \"shared\": true to the entry where one process speaks for many agents and name each of them (README, \"Client keys and the identity map\")." ;;
       esac
       die "the gateway image ($img) would not start as $ID_LABEL with these identity files (its own words are above).$why159 Nothing was changed, and the running stack is as it was."
       ;;
   esac
+  # A tokenfuse before v1.42.0 passes over the setting without a word.
+  if [ -n "${PII_CONFIG_READ:-}" ] && ! grep -qF 'packs of personal data' <<<"$logs"; then
+    rm -rf -- "$stage"
+    die "the gateway image ($img) does not read TOKENFUSE_PII_CONFIG, which tokenfuse does from v1.42.0 on, so no country's numbers would be looked for. Move TOKENFUSE_IMAGE, or give TOKENFUSE_PII_CONFIG=off. Nothing was changed."
+  fi
   # The wire it served, from its own start-up line: a check that started on the
   # other wire read the files as a different gateway than the one that will.
   grep -q "serving one door.*$ID_ROUTE" <<<"$logs" || {
@@ -9184,6 +9310,7 @@ if [ "$DOOR_ON" = 1 ]; then
   identity_resolve
   identity_door main
 fi
+pii_config_resolve
 mint_resolve
 upstream_resolve
 agent_tokens_resolve
@@ -10722,6 +10849,7 @@ vx_peer_commit
 vx_peer_check
 identity_apply
 door_identity_apply
+pii_config_apply
 mint_apply
 agent_static_keys_apply
 
@@ -11224,6 +11352,7 @@ if [ "$DOOR_ON" = 1 ] && [ "${IDENTITY_openai_MAP_CHANGED:-0}" = 1 ]; then
     || die "could not restart the OpenAI door to read its new identity map"
   note "OpenAI door restarted to read its new identity map"
 fi
+pii_config_prune
 # guest-callback's configuration (invariant 77), now that the stack is up and core has its subnets: each call back from
 # guest-callbacks.txt answers a caller on core only. Rewritten and restarted only when it changes, so a
 # second run leaves the proxy as it was.
