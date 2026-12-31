@@ -1204,7 +1204,7 @@ services:
     # Eight calls of the sizes below can take 904 MiB (CLAUDE.md invariant 106).
     mem_limit: 1g
     profiles: ["typed", "egress", "egress-browser"]
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20012:10001"
@@ -1643,7 +1643,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 512m
-    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.41.1@sha256:ad1ff0d5e320800bf145f1a209cc7e333f7c72acc247a462a7fe569d6e69ad22}
+    image: ${TOKENFUSE_CLOUD_IMAGE:-ghcr.io/taipanbox/tokenfuse-control-plane:v1.42.0@sha256:e1ac82984477eadc580a9ec34d45089a0fc035c028a3cf9d6593d35d1e60fb2a}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20013:10001"
@@ -1691,7 +1691,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20010:10001"
@@ -1942,7 +1942,7 @@ services:
     <<: [*restart, *baseline]
     pids_limit: 1024
     mem_limit: 1g
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}
     # Its own uid (CLAUDE.md invariant 41): the stream this service writes is
     # owned by it and by no other plane. The GID stays the bus group.
     user: "20011:10001"
@@ -2530,7 +2530,7 @@ services:
     mem_limit: 1g
     tmpfs:
       - /tmp:size=64m
-    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.41.1@sha256:e5d54a597e63f784f57f8f51765b2e2cc5ea11f6e73c59551a43e3a2b519f0ef}
+    image: ${TOKENFUSE_IMAGE:-ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}
     networks:
       - core
     user: "10001:10001"
