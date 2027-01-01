@@ -31,7 +31,8 @@
 #      run in a scratch STACK_DIR: nothing set writes nothing; off, shadow, mask
 #      and block are written; a later value REPLACES the earlier line; every
 #      other value refuses before .env is touched, names the variable and never
-#      echoes what it was given; a bad value already in .env refuses too.
+#      echoes what it was given; a bad value already in .env refuses too. The line
+#      it judges and replaces is the one compose reads: the last, `export` or not.
 #   C. ORDER. pii_resolve runs before the first package install, so a refusal
 #      really does mean nothing was installed.
 #   D. RESOLVED. `docker compose --profile typed --profile openai-door config`
@@ -248,6 +249,27 @@ else
   out="$(run "$d")"
   [ "$(rc_of "$out")" = 0 ] || fail "a quoted, usable value in .env was refused: $out"
 
+  # 6. the line judged is the line compose reads: the last of the name, blanks and `export` in front passed over.
+  judged() { # WANT(0 or 1) LABEL LINE...
+    local want="$1" label="$2" d out
+    shift 2
+    d="$(mk)"
+    printf '%s\n' "$@" >>"$d/.env"
+    out="$(run "$d")"
+    [ "$(rc_of "$out")" = "$want" ] || fail "the line compose reads is not the one judged ($label): $out"
+  }
+  judged 1 "a bad last line after a good one" TOKENFUSE_DLP_PII=mask TOKENFUSE_DLP_PII=shadowed
+  judged 0 "a good last line after a bad one" TOKENFUSE_DLP_PII=shadowed TOKENFUSE_DLP_PII=mask
+  judged 1 "a bad line with export in front" 'export TOKENFUSE_DLP_PII=shadowed'
+  judged 1 "a bad line with blanks in front" '  TOKENFUSE_DLP_PII=shadowed'
+  judged 0 "a word in double quotes" 'TOKENFUSE_DLP_PII="mask"'
+  judged 0 "the name inside a longer one" TOKENFUSE_MCP_DLP_PII=shadowed
+  d="$(mk)"
+  printf '%s\n' 'export TOKENFUSE_DLP_PII=off' ' TOKENFUSE_DLP_PII=off' >>"$d/.env"
+  out="$(run "$d" TOKENFUSE_DLP_PII=block)"
+  [ "$(grep TOKENFUSE_DLP_PII "$d/.env")" = TOKENFUSE_DLP_PII=block ] \
+    || fail "a new value left an earlier line that compose reads too: $(grep TOKENFUSE_DLP_PII "$d/.env" | tr '\n' ' ')"
+
   # C. ORDER: the validation has to run before the first package install.
   first_apt="$(grep -n '^[[:space:]]*apt-get ' install.sh | head -n 1 | cut -d: -f1)"
   pii_line="$(grep -n '^pii_resolve$' install.sh | head -n 1 | cut -d: -f1)"
@@ -297,6 +319,9 @@ for n in sorted(s):
     got="$(broker_of <<<"${mode:+TOKENFUSE_DLP_PII=$mode}")"
     [ "$got" = "$want" ] || fail "resolved: a .env that sets '${mode:-nothing}' reads '$got' for the broker, not $want, so the one switch does not move both scanners"
   done
+  # What section B takes for the line compose reads is asked of compose itself.
+  got="$(values_of TOKENFUSE_DLP_PII <<<$'TOKENFUSE_DLP_PII=mask\n export TOKENFUSE_DLP_PII="off"')"
+  [ "$got" = "$(want_all off)" ] || fail "resolved: with two lines compose reads '$(tr '\n' ' ' <<<"$got")' and not the last, so section B judges another line than the doors read"
   rm -rf "$cdir"
 fi
 rm -f "$gwlist"

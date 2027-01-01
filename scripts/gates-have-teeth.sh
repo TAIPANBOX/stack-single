@@ -1490,13 +1490,28 @@ run_case "pii-is-shadow: the installer accepts a value tokenfuse reads as off" f
 
 run_case "pii-is-shadow: the installer writes a second line instead of replacing" fail \
 	'./scripts/pii-is-shadow.sh' \
-	"$(py 'edit("install.sh", "  { grep -v \"^TOKENFUSE_DLP_PII=\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"", "  cat \"$STACK_DIR/.env\" >\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "  { grep -vE \"$PII_LINE\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"", "  cat \"$STACK_DIR/.env\" >\"$tmp\"")')" \
 	"did not replace the first"
 
 run_case "pii-is-shadow: a bad value left in .env is accepted" fail \
 	'./scripts/pii-is-shadow.sh' \
 	"$(py 'edit("install.sh", "  if [ -n \"$saved\" ] && ! pii_valid \"$saved\"; then", "  if false; then")')" \
 	"left in .env was accepted"
+
+run_case "pii-is-shadow: the first line of .env is judged, not the last" fail \
+	'./scripts/pii-is-shadow.sh' \
+	"$(py 'edit("install.sh", "s/$PII_LINE//p\" \"$STACK_DIR/.env\" | tail -n 1", "s/$PII_LINE//p\" \"$STACK_DIR/.env\" | head -n 1")')" \
+	"a bad last line after a good one"
+
+run_case "pii-is-shadow: a line with export in front is passed over" fail \
+	'./scripts/pii-is-shadow.sh' \
+	"$(py 'edit("install.sh", "(export[[:blank:]]+)?TOKENFUSE_DLP_PII=", "TOKENFUSE_DLP_PII=")')" \
+	"a bad line with export in front"
+
+run_case "pii-config: the run reads another PII line than compose does" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "\"$(pii_saved)\" = off", "\"$(identity_env_get TOKENFUSE_DLP_PII)\" = off")')" \
+	"the run reads another PII line than compose does"
 
 run_case "pii-is-shadow: the refusal echoes the value" fail \
 	'./scripts/pii-is-shadow.sh' \
@@ -1525,6 +1540,116 @@ edit("install.sh", "  apt-get update -qq\n", "  apt-get update -qq\npii_resolve\
 run_case "pii-is-shadow: a comment that names off is not the setting" pass \
 	'./scripts/pii-is-shadow.sh' \
 	"$(py 'edit("compose.yaml", "      TOKENFUSE_DLP_PII: ${TOKENFUSE_DLP_PII:-shadow}\n", "      # e.g. TOKENFUSE_DLP_PII: off in .env, see the README.\n      TOKENFUSE_DLP_PII: ${TOKENFUSE_DLP_PII:-shadow}\n")')"
+
+# ---- dlp-unread (invariant 108): one word for the files no scanner reads, on every gateway, kept across upgrades.
+run_case "dlp-unread: a gateway lets files go on by default" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_DLP_UNREAD: ${TOKENFUSE_DLP_UNREAD:-pictures}", "TOKENFUSE_DLP_UNREAD: ${TOKENFUSE_DLP_UNREAD:-note}")')" \
+	"with tokenfuse's default, pictures"
+
+run_case "dlp-unread: the second door is forgotten" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'p = "compose.yaml"; s = open(p).read(); l = "      TOKENFUSE_DLP_UNREAD: ${TOKENFUSE_DLP_UNREAD:-pictures}\n"; assert s.count(l) == 2; i = s.rindex(l); open(p, "w").write(s[:i] + s[i + len(l):])')" \
+	"sets TOKENFUSE_DLP_UNREAD to nothing"
+
+run_case "dlp-unread: the setting becomes a literal" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("compose.yaml", "TOKENFUSE_DLP_UNREAD: ${TOKENFUSE_DLP_UNREAD:-pictures}", "TOKENFUSE_DLP_UNREAD: pictures")')" \
+	"not to the one word of .env"
+
+run_case "dlp-unread: a gateway runs a tokenfuse that does not know the word" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'import re; p = "compose.yaml"; s = open(p).read(); n = re.sub(r"/tokenfuse:v[0-9.]+@", "/tokenfuse:v1.41.1@", s); assert n != s; open(p, "w").write(n)')" \
+	"runs a tokenfuse before v1.43.0"
+
+run_case "dlp-unread: no gateway left to judge (measured nothing)" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit_all("compose.yaml", "    command: [\"/usr/local/bin/tokenfuse\"]\n", "    command: [\"/usr/local/bin/tokenfuse\", \"serve\"]\n")')" \
+	"measured NOTHING"
+
+run_case "dlp-unread: a mistyped word is taken" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "pictures|refuse|note) return 0 ;; *) return 1 ;; esac", "pictures|refuse|note) return 0 ;; *) return 0 ;; esac")')" \
+	"the word 'notes' is taken"
+
+run_case "dlp-unread: the refusal echoes the word" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "die \"TOKENFUSE_DLP_UNREAD must be exactly", "die \"TOKENFUSE_DLP_UNREAD=$DLP_UNREAD_SET must be exactly")')" \
+	"the refusal echoes the value"
+
+run_case "dlp-unread: a bad word left in .env is taken" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "  [ -z \"$saved\" ] || dlp_unread_valid \"$saved\" \\\n", "  true \\\n")')" \
+	"left in .env is taken"
+
+run_case "dlp-unread: a second line is written beside the first" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "{ grep -vE \"$DLP_UNREAD_LINE\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"", "cat \"$STACK_DIR/.env\" >\"$tmp\"")')" \
+	"as the one line of its name"
+
+run_case "dlp-unread: a run that says nothing takes the word away" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "  if [ -n \"$DLP_UNREAD_SET\" ]; then\n    tmp=", "  DLP_UNREAD_SET=\"${DLP_UNREAD_SET:-pictures}\"\n  if [ -n \"$DLP_UNREAD_SET\" ]; then\n    tmp=")')" \
+	"a run that says nothing does not keep note"
+
+run_case "dlp-unread: the run says that files go on where they are refused" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "    *)      said=\"are refused, pictures go on (TOKENFUSE", "    *)      said=\"all go on (TOKENFUSE")')" \
+	"the run does not say what holds"
+
+run_case "dlp-unread: the word is judged after the first package" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "# dlp-unread: end\ndlp_unread_resolve\n", "# dlp-unread: end\n"); edit("install.sh", "  apt-get update -qq\n", "  apt-get update -qq\ndlp_unread_resolve\n")')" \
+	"before the first package is installed"
+
+run_case "dlp-unread: the word is never written" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "\ndlp_unread_apply\n", "\n")')" \
+	"never writes the word"
+
+run_case "dlp-unread: install.sh does not read the name from .env" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "TOKENFUSE_DLP_PII TOKENFUSE_DLP_UNREAD TOKENFUSE_FIREWALL", "TOKENFUSE_DLP_PII TOKENFUSE_FIREWALL")')" \
+	"is not a name install.sh reads from .env"
+
+run_case "dlp-unread: the installer block is gone (measured nothing)" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "# dlp-unread: begin\n", "# dlp-unread: start\n")')" \
+	"measured NOTHING of the installer"
+
+run_case "dlp-unread: an image from before the setting is taken with refuse" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "  [ \"$DLP_UNREAD_NOW\" != refuse ] || return 1\n", "")')" \
+	"an image from before the setting is taken with refuse"
+
+run_case "dlp-unread: the gateway image is not asked" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "! dlp_unread_known \"$logs\"", "false \"$logs\"")')" \
+	"an image from before the setting is taken with refuse"
+
+run_case "dlp-unread: a first install does not ask the gateway image" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "\nmint_prepare\n", "\n"); edit("install.sh", "\nidentity_check \"$IDENTITY_IMAGE\"\n", "\nidentity_check \"$IDENTITY_IMAGE\"\nmint_prepare\n")')" \
+	"a first install has no client key when the gateway image is asked"
+
+run_case "dlp-unread: the line an image prints is looked for in other words" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "'"'"'documents that no scanner reads'"'"' <<<", "'"'"'files that no scanner reads'"'"' <<<")')" \
+	"an image that reads the word is not taken with refuse"
+
+run_case "dlp-unread: a line with export in front is passed over" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "DLP_UNREAD_LINE='"'"'^[[:blank:]]*(export[[:blank:]]+)?TOKENFUSE", "DLP_UNREAD_LINE='"'"'^TOKENFUSE")')" \
+	"does not keep note as compose reads it from"
+
+run_case "dlp-unread: install.sh writes the word past its block" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "\ndlp_unread_apply\n", "\ndlp_unread_apply\nprintf \"TOKENFUSE_DLP_UNREAD=note\" >>\"$STACK_DIR/.env\"\n")')" \
+	"outside its block"
+
+run_case "dlp-unread: a comment names another word (must pass)" pass \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("compose.yaml", "      TOKENFUSE_DLP_UNREAD: ${TOKENFUSE_DLP_UNREAD:-pictures}\n", "      # e.g. TOKENFUSE_DLP_UNREAD: note in .env\n      TOKENFUSE_DLP_UNREAD: ${TOKENFUSE_DLP_UNREAD:-pictures}\n")')"
 
 # ---- pii-config (invariant 28): one file of countries for every gateway and the MCP broker, off until it is given.
 run_case "pii-config: compose names a file nobody gave" fail \
@@ -1615,7 +1740,7 @@ run_case "pii-config: a box with no client key skips the image" fail \
 
 run_case "pii-config: the run says on where the PII mode is off" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
-	"$(py 'within("install.sh", "pii_config_apply", "if [ \"$(identity_env_get TOKENFUSE_DLP_PII)\" = off ]", "if false")')" \
+	"$(py 'within("install.sh", "pii_config_apply", "if [ \"$(pii_saved)\" = off ]", "if false")')" \
 	"where the PII mode is off"
 
 run_case "pii-config: the old files are removed before the doors are made anew" fail \
@@ -2695,7 +2820,7 @@ run_case "typed-risk-signal: wardryx is pinned before when_absent" fail \
 
 run_case "typed-risk-signal: tokenfuse is pinned before it sent the tool call" fail \
 	'./scripts/typed-risk-signal.sh' \
-	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
+	"$(py 'edit("compose.yaml", "ghcr.io/taipanbox/tokenfuse:v1.43.0@sha256:c6790ba89ed6cca5a86d43273d8d87c9e4aacc48fc5f7130b1267de85f2bc5f2}", "ghcr.io/taipanbox/tokenfuse:v1.4.1}")')" \
 	"the broker sends no tool_call to the policy plane before it"
 
 run_case "typed-risk-signal: install.sh starts the proxy profile unconditionally" fail \

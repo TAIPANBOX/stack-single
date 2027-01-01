@@ -310,6 +310,7 @@ SH
 # tokenfuse and tokenfuse-control-plane v1.41.0: `gh attestation verify` (gh 2.108.0) on 2026-12-30.
 # tokenfuse and tokenfuse-control-plane v1.41.1: `gh attestation verify` (gh 2.108.0) on 2026-12-30.
 # tokenfuse and tokenfuse-control-plane v1.42.0: `gh attestation verify` (gh 2.108.0) on 2026-12-31.
+# tokenfuse and tokenfuse-control-plane v1.43.0: `gh attestation verify` (gh 2.108.0) on 2027-01-01.
 cat > "$scratch/identities" <<'TXT'
 agent-conform https://github.com/TAIPANBOX/agent-stack-go/.github/workflows/release.yml@refs/tags/v2.1.0
 costcrew https://github.com/TAIPANBOX/costcrew/.github/workflows/release.yml@refs/tags/v0.15.0
@@ -321,8 +322,8 @@ mockryx https://github.com/TAIPANBOX/mockryx/.github/workflows/release.yml@refs/
 scopyx https://github.com/TAIPANBOX/scopyx/.github/workflows/release.yml@refs/tags/v1.3.2
 stack-caddy https://github.com/TAIPANBOX/stack-k8s/.github/workflows/tunnel-images.yml@refs/tags/v1.8.1
 stack-wg https://github.com/TAIPANBOX/stack-k8s/.github/workflows/tunnel-images.yml@refs/tags/v1.8.1
-tokenfuse https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.42.0
-tokenfuse-control-plane https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.42.0
+tokenfuse https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.43.0
+tokenfuse-control-plane https://github.com/TAIPANBOX/tokenfuse/.github/workflows/release.yml@refs/tags/v1.43.0
 trailryx-node https://github.com/TAIPANBOX/trailryx/.github/workflows/release.yml@refs/tags/v1.10.0
 typryx https://github.com/TAIPANBOX/typryx/.github/workflows/release.yml@refs/tags/v0.7.2
 vouchryx https://github.com/TAIPANBOX/vouchryx/.github/workflows/release.yml@refs/tags/v1.0.2
@@ -365,7 +366,7 @@ chmod +x "$scratch/bin"/* "$scratch/cosign-stub"
 
 cat > "$scratch/refs.sh" <<'SH'
 refs=(
-  "ghcr.io/taipanbox/tokenfuse:v1.42.0@sha256:aec45945be5865b5cfafff9adb0f726719a7cdb29a1d26cabcc5c4c79ed2c8ff"
+  "ghcr.io/taipanbox/tokenfuse:v1.43.0@sha256:c6790ba89ed6cca5a86d43273d8d87c9e4aacc48fc5f7130b1267de85f2bc5f2"
   "ghcr.io/taipanbox/wardryx:v2.11.0@sha256:5d15ceb8013e400eaffd20178295d70747fac4d6cee19c0af0dc63cafc9a79c5"
   "ghcr.io/taipanbox/vouchryx:v0.8.0@sha256:2e1848151118de3dd69d2d68918fd50eee29859fdc47fb6fd3092914fe73022a"
 )
@@ -425,7 +426,7 @@ else
   if [ "$n_verify" -ne 3 ] || [ "$n_pull" -ne 3 ]; then
     fail "the run verified $n_verify and pulled $n_pull of the 3 TAIPANBOX images"
   fi
-  for ref in "tokenfuse:v1.42.0" "wardryx:v2.11.0" "vouchryx:v0.8.0"; do
+  for ref in "tokenfuse:v1.43.0" "wardryx:v2.11.0" "vouchryx:v0.8.0"; do
     v=$(grep -n "^verify .*taipanbox/$ref" "$scratch/log" | head -1 | cut -d: -f1)
     p=$(grep -n "^pull .*taipanbox/$ref" "$scratch/log" | head -1 | cut -d: -f1)
     if [ -z "$v" ] || [ -z "$p" ] || [ "$v" -ge "$p" ]; then

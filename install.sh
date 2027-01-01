@@ -73,6 +73,9 @@
 #   TOKENFUSE_PII_CONFIG=/path/pii.json ./install.sh   # the countries whose personal
 #     numbers every gateway and the MCP broker look for; kept on a re-run, `off` ends it.
 #     How far they go is TOKENFUSE_DLP_PII. See docs/what-comes-up.md
+#   TOKENFUSE_DLP_UNREAD=note ./install.sh   # let files no scanner reads (PDFs, archives,
+#     office documents, sound, film) go on; the default, pictures, refuses them and lets
+#     pictures go on, refuse stops pictures too; kept on a re-run
 #   CLIENT_KEYS_FILE=/path/keys.txt IDENTITY_MAP_FILE=/path/identity.json ./install.sh
 #     # who may call the gateway (secret:key_id lines) and which agent ids and
 #     # unit each key speaks for; kept on a re-run, checked by the gateway image
@@ -256,7 +259,7 @@ SCOPYX_IMAGE SCOPYX_KEYS SCOPYX_MAX_FETCHES_PER_HOUR SCOPYX_WARDRYX_KEY SLO_HOLD
 SMTP_HOST SMTP_PASS SMTP_TLS SMTP_USER TOKENFUSE_AGENT_TOKENS TOKENFUSE_AGENT_TOKENS_STATIC_KEYS
 TOKENFUSE_CLOUD_IMAGE TOKENFUSE_DELEGATION_AUDIENCE TOKENFUSE_DELEGATION_ISSUER TOKENFUSE_DELEGATION_JWKS
 TOKENFUSE_DELEGATION_JWKS_URL TOKENFUSE_DELEGATION_ORIGINS TOKENFUSE_DELEGATION_REVOCATIONS
-TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS TOKENFUSE_DELEGATION_URL TOKENFUSE_DLP_PII TOKENFUSE_FIREWALL
+TOKENFUSE_DELEGATION_REVOCATIONS_INTERVAL_MS TOKENFUSE_DELEGATION_URL TOKENFUSE_DLP_PII TOKENFUSE_DLP_UNREAD TOKENFUSE_FIREWALL
 TOKENFUSE_IMAGE TOKENFUSE_MCP_AGENT_TOKENS_STATIC_KEYS TOKENFUSE_MCP_KEYS TOKENFUSE_MCP_SECRETS
 TOKENFUSE_MCP_SECRET_SCOPES TOOL_HOLD TOOL_HOLD_PREVIEW TRAILRYX_IMAGE TRAILRYX_KEYRYX_KID TYPED_MODE TYPED_RISK_ASK_TIMEOUT_MS
 TYPED_RISK_SIGNAL TYPED_RISK_WARDRYX_MODE TYPED_RISK_WARDRYX_URL TYPRYX_BACKEND TYPRYX_IMAGE TYPRYX_JEV_KEY_FILE
@@ -2400,7 +2403,7 @@ browser_profile_status() {
 #
 # STACK_VERSION is what the journal records: the newest docs/releases/vX.Y.Z.md, the same
 # number as x-stack-version in compose.yaml (scripts/version-is-one-number.sh).
-STACK_VERSION="1.28.0"
+STACK_VERSION="1.29.0"
 # Raised only when an older tree has become unsafe to run on a box that ran this one, and
 # only with a line in that release's notes that starts `security:` or `irreversible:` and
 # names `rollback index N` (scripts/rollback-floor.sh).
@@ -6754,6 +6757,8 @@ firewall_resolve
 # scripts/pii-is-shadow.sh lifts this block out and runs it.)
 # pii-mode: begin
 PII_SET=""   # what this run puts in .env, "" when it says nothing
+# The line as compose reads it: blanks in front and `export` are passed over.
+PII_LINE='^[[:blank:]]*(export[[:blank:]]+)?TOKENFUSE_DLP_PII='
 
 pii_valid() { # VALUE: exactly one of the four modes tokenfuse reads
   case "$1" in
@@ -6762,18 +6767,23 @@ pii_valid() { # VALUE: exactly one of the four modes tokenfuse reads
   esac
 }
 
+# The word .env holds. The last line of the name is the one compose reads.
+pii_saved() {
+  local v
+  [ -f "$STACK_DIR/.env" ] || return 0
+  v="$(sed -nE "s/$PII_LINE//p" "$STACK_DIR/.env" | tail -n 1)"
+  v="${v%$'\r'}"
+  case "$v" in \'*\'|\"*\") v="${v:1:${#v}-2}" ;; esac
+  printf '%s' "$v"
+}
+
 pii_resolve() {
-  local saved=""
+  local saved
   PII_SET="${TOKENFUSE_DLP_PII:-}"
   if [ -n "$PII_SET" ] && ! pii_valid "$PII_SET"; then
     die "TOKENFUSE_DLP_PII must be off, shadow, mask or block. tokenfuse refuses to start on any other value. Nothing was installed."
   fi
-  if [ -f "$STACK_DIR/.env" ]; then
-    saved="$(sed -n "/^TOKENFUSE_DLP_PII=/{s///p;q;}" "$STACK_DIR/.env")"
-    saved="${saved%$'\r'}"
-    saved="${saved#\'}"
-    saved="${saved%\'}"
-  fi
+  saved="$(pii_saved)"
   if [ -n "$saved" ] && ! pii_valid "$saved"; then
     die ".env holds a TOKENFUSE_DLP_PII that is not off, shadow, mask or block, which tokenfuse refuses to start on. Fix or remove that line. Nothing was changed."
   fi
@@ -6784,7 +6794,7 @@ pii_apply() {
   local tmp
   [ -n "$PII_SET" ] || return 0
   tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^TOKENFUSE_DLP_PII=" "$STACK_DIR/.env" || true; } >"$tmp"
+  { grep -vE "$PII_LINE" "$STACK_DIR/.env" || true; } >"$tmp"
   printf 'TOKENFUSE_DLP_PII=%s\n' "$PII_SET" >>"$tmp"
   cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
   rm -f "$tmp"
@@ -6792,6 +6802,71 @@ pii_apply() {
 }
 # pii-mode: end
 pii_resolve
+
+# ---- 0e, continued: files no scanner reads ------------------------------------
+# A PDF, an office document, an archive, a sound or a film: tokenfuse (v1.43.0 on) refuses one where a scanner stops calls,
+# and TOKENFUSE_DLP is `block` unless it is set. Pictures go on. TOKENFUSE_DLP_UNREAD is tokenfuse's own variable and the
+# one switch for every gateway: `note` lets all of it go on and says so in the answer, `refuse` stops pictures too,
+# `pictures` is the default (CLAUDE.md invariant 108). The word is judged HERE, before a package is installed, because tokenfuse does not start on any other. It stays in .env, so a
+# run that says nothing keeps it; a default box carries no line. (gate: scripts/dlp-unread-is-the-operators.sh lifts this
+# block out and runs it.)
+# dlp-unread: begin
+DLP_UNREAD_SET=""   # what this run puts in .env, "" when it says nothing
+DLP_UNREAD_NOW=""   # what holds after it, "" for the default
+DLP_UNREAD_SAID=""  # whether an older image was named
+# The line as compose reads it: blanks in front and `export` are passed over.
+DLP_UNREAD_LINE='^[[:blank:]]*(export[[:blank:]]+)?TOKENFUSE_DLP_UNREAD='
+
+dlp_unread_valid() { case "$1" in pictures|refuse|note) return 0 ;; *) return 1 ;; esac; }
+
+dlp_unread_resolve() {
+  local saved=""
+  DLP_UNREAD_SET="${TOKENFUSE_DLP_UNREAD:-}"
+  DLP_UNREAD_NOW="$DLP_UNREAD_SET"
+  if [ -n "$DLP_UNREAD_SET" ]; then
+    dlp_unread_valid "$DLP_UNREAD_SET" \
+      || die "TOKENFUSE_DLP_UNREAD must be exactly pictures, refuse or note. tokenfuse refuses to start on a word it does not know. Nothing was installed."
+    return 0
+  fi
+  [ -f "$STACK_DIR/.env" ] || return 0
+  # The last line of the name is the one compose reads.
+  saved="$(sed -nE "s/$DLP_UNREAD_LINE//p" "$STACK_DIR/.env" | tail -n 1)"
+  saved="${saved%$'\r'}"
+  case "$saved" in \'*\'|\"*\") saved="${saved:1:${#saved}-2}" ;; esac
+  [ -z "$saved" ] || dlp_unread_valid "$saved" \
+    || die ".env holds a TOKENFUSE_DLP_UNREAD that is not exactly pictures, refuse or note. Write the word alone, with nothing after it, or remove that line, or give the word to this run. Nothing was changed."
+  DLP_UNREAD_NOW="$saved"
+}
+
+# Write the decision where compose reads it. Called once .env exists.
+dlp_unread_apply() {
+  local tmp said
+  if [ -n "$DLP_UNREAD_SET" ]; then
+    tmp="$(mktemp)" || die "could not make a temporary file to update .env"
+    { grep -vE "$DLP_UNREAD_LINE" "$STACK_DIR/.env" || true; } >"$tmp"
+    printf 'TOKENFUSE_DLP_UNREAD=%s\n' "$DLP_UNREAD_SET" >>"$tmp"
+    cat "$tmp" >"$STACK_DIR/.env" || { rm -f "$tmp"; die "could not update $STACK_DIR/.env"; }
+    rm -f "$tmp"
+  fi
+  case "$DLP_UNREAD_NOW" in
+    note)   said="go on unread, and each answer says so" ;;
+    refuse) said="are refused, pictures too" ;;
+    *)      said="are refused, pictures go on (TOKENFUSE_DLP_UNREAD=note lets files go on)" ;;
+  esac
+  note "files no scanner reads, such as PDFs: $said"
+}
+
+# LOGS IMAGE: what the gateway image of this box printed when it started. One from before v1.43.0 (a TOKENFUSE_IMAGE of the
+# operator's own) passes over the word and lets every file go on: false for `refuse`, said aloud otherwise.
+dlp_unread_known() {
+  ! grep -qF 'documents that no scanner reads' <<<"$1" || return 0
+  [ "$DLP_UNREAD_NOW" != refuse ] || return 1
+  [ -z "$DLP_UNREAD_SAID" ] || return 0
+  DLP_UNREAD_SAID=1
+  note "files no scanner reads: what was said above does not hold here. The gateway image ($2) is older than tokenfuse v1.43.0, does not read TOKENFUSE_DLP_UNREAD and lets every file go on without a word. Move TOKENFUSE_IMAGE."
+}
+# dlp-unread: end
+dlp_unread_resolve
 
 # ---- 0e, continued: the countries whose personal numbers are looked for -------
 # @decided 2026-12-30 (paraphrased): off until an operator turns countries on, by one setting, and every gateway and
@@ -6886,7 +6961,7 @@ pii_config_apply() {
     PII_CONFIG_TMP=""
     PII_CONFIG_READ="$d/$name"
   fi
-  if [ "$(identity_env_get TOKENFUSE_DLP_PII)" = off ]; then
+  if [ "$(pii_saved)" = off ]; then
     note "personal numbers of countries: from $PII_CONFIG_READ, but TOKENFUSE_DLP_PII is off, so nothing is looked for"
   else
     note "personal numbers of countries: from $PII_CONFIG_READ, on every gateway and the MCP broker"
@@ -7219,6 +7294,11 @@ identity_check() {
   if [ -n "${PII_CONFIG_READ:-}" ] && ! grep -qF 'packs of personal data' <<<"$logs"; then
     rm -rf -- "$stage"
     die "the gateway image ($img) does not read TOKENFUSE_PII_CONFIG, which tokenfuse does from v1.42.0 on, so no country's numbers would be looked for. Move TOKENFUSE_IMAGE, or give TOKENFUSE_PII_CONFIG=off. Nothing was changed."
+  fi
+  # The gates and labs that lift this block without the word's own have nothing to ask.
+  if [ -n "${DLP_UNREAD_NOW+set}" ] && ! dlp_unread_known "$logs" "$img"; then
+    rm -rf -- "$stage"
+    die "the gateway image ($img) does not read TOKENFUSE_DLP_UNREAD, which tokenfuse does from v1.43.0 on, so nothing would be refused. Move TOKENFUSE_IMAGE, or give another word. The running stack is as it was."
   fi
   # The wire it served, from its own start-up line: a check that started on the
   # other wire read the files as a different gateway than the one that will.
@@ -10157,6 +10237,8 @@ costcrew_ceiling_apply
 firewall_apply
 # The PII switch (section 0e): written only when this run set it.
 pii_apply
+# Files no scanner reads (section 0e), by the same rule, and what holds for them is said on every run.
+dlp_unread_apply
 # The OpenAI door (section 0g): written only when this run said something about it.
 door_apply
 # The Bedrock mode of that door (invariant 90): after door_apply, before upstream_apply picks the key.
