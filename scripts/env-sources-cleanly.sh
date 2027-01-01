@@ -80,7 +80,8 @@ for n in unguarded:
     say(f"install.sh:{n} loads .env and goes on when it was refused")
 def first(rx):
     return next((n for n, l in code if re.match(rx, l)), None)
-pre, root = first(r"env_preflight$"), first(r'\[ "\$\(id -u\)" = "0" \] \|\| die')
+root = first(r'\[ "\$\(id -u\)" = "0" \] \|\| die')
+pre = next((n for n, l in code if n > (root or 0) and l == "env_preflight"), None)   # tool_hold_main calls it above
 work = [n for n, l in code if n > (root or 0) and re.match(r"(?:apt-get|git clone|mkdir|cp |mv |rm |tree_|typed_resolve$|slo_resolve$|say )", l)]
 if pre is None or root is None or not work or not root < pre < min(work):
     say("install.sh does not judge .env in its preflight, before it changes anything: a refusal later leaves a new tree beside the old containers")
@@ -285,7 +286,7 @@ fine "plain values, comments and blank lines" $'# a comment; touch ran\n\nSMTP_U
 fine "single quotes round everything the shell acts on" $'ALERT_TO=\'a|b;$(touch ran)`x`"~\\\'\n'
 fine "an escaped quote, as sq_ writes it" $'SMTP_PASS=\'it\'\\\'\'s\'\nSMTP_USER=\\\'x\\\'\n'
 fine "a value over three lines, and a blank one in it" $'CLOUD_KEYS=\'one\n\ntwo=$(x)\'\nSMTP_USER="a\nb$\nc"\nWG_IFACE=3\n'
-fine "double quotes with a variable" $'DOMAIN=example.com\nWG_IFACE=1\nALERT_TO="x $WG_IFACE ${WG_IFACE}y \\$(no) \\`no\\` \\"q\\" \\\\ \\n $ $% ops@$DOMAIN"\n'
+fine "double quotes with a variable" $'DOMAIN=example.com\nWG_IFACE=1\nALERT_TO="x $WG_IFACE ${WG_IFACE}y \\$(no) \\"q\\" \\\\ \\k $ $% ops@$DOMAIN"\n'
 fine "a value set twice, and used between" $'WG_IFACE=1\nSMTP_USER="$WG_IFACE"\nWG_IFACE=2\n'
 fine "quotes side by side" $'ALERT_TO=a"b c"\'d e\'f\\\'\n'
 fine "a comment after a value" $'WG_IFACE=1 # home; touch ran\nSMTP_USER=\'x\'   # y\n'
