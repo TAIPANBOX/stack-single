@@ -194,7 +194,7 @@ EOSTUB
   [ "$(run_up 1 0 | grep -c '^restart keyryx$')" = 0 ] || fail "E. custody is restarted with no change in its policy"
   [ "$(run_up 0 1 | grep -c '^restart keyryx$')" = 0 ] || fail "E. a custody this run started is restarted"
   grep -q '|| KEYRYX_POLICY_CHANGED=1$' install.sh || fail "E. keyryx_prepare never records that the policy changed"
-  PIN="$(sed -n '/^trailryx_pin_apply() {/,/^}$/p' install.sh)"
+  PIN="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^trailryx_pin_apply() {/,/^}$/p' install.sh)"
   [ "$(printf '%s\n' "$PIN" | grep -c 'keyryx_up')" -ge 3 ] || fail "E. a path through trailryx_pin_apply reaches 'up' without keyryx_up, so a changed policy stays unread"
 fi
 

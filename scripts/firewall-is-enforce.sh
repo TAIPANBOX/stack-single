@@ -140,6 +140,7 @@ PY
 
 # ---- B. the installer's block --------------------------------------------------
 BLOCK="$(sed -n '/^# firewall-mode: begin$/,/^# firewall-mode: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ]; then
   fail "install.sh has no '# firewall-mode: begin' .. '# firewall-mode: end' block, so this measured nothing about the installer's half"
 elif ! grep -q '^firewall_valid()' <<<"$BLOCK" || ! grep -q '^firewall_resolve()' <<<"$BLOCK" || ! grep -q '^firewall_apply()' <<<"$BLOCK"; then

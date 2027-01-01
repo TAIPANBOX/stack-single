@@ -96,10 +96,13 @@ fi
 
 # ---- B and C. install.sh --------------------------------------------------------
 BLOCK="$(sed -n '/^# pii-config: begin$/,/^# pii-config: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 IDB="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.sh)"
-GET="$(sed -n '/^identity_env_get() {/,/^}/p' install.sh)"
+[ -z "$IDB" ] || IDB="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$IDB"
+GET="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"
 # The PII mode is read by its own block, the way compose reads it (scripts/pii-is-shadow.sh).
 PIIB="$(sed -n '/^# pii-mode: begin$/,/^# pii-mode: end$/p' install.sh)"
+[ -z "$PIIB" ] || PIIB="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$PIIB"
 if [ -z "$BLOCK" ] || [ -z "$IDB" ] || [ -z "$GET" ] || [ -z "$PIIB" ]; then
   fail "install.sh has no pii-config block, no identity-files block, no pii-mode block or no identity_env_get, so the installer measured NOTHING"
 else

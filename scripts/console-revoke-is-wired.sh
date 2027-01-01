@@ -110,7 +110,8 @@ if not (nets("console") & nets("vouchryx")):
 
 # ---- B ----------------------------------------------------------------------------------
 m = re.search(r"^# console-revoke-key: begin\n(.*?)^# console-revoke-key: end\n", install, re.M | re.S)
-block = m.group(1) if m else ""
+rd = re.search(r"^# env-read: begin$.*?^# env-read: end$", install, re.M | re.S)
+block = (rd.group(0) if rd else "") + "\n" + m.group(1) if m else ""
 if not m or "console_revoke_key_prepare()" not in block:
     bad("install.sh has no '# console-revoke-key:' block defining console_revoke_key_prepare(); measured nothing about the key file")
 if block:

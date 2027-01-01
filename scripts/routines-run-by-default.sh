@@ -110,8 +110,10 @@ PY
 failures=0
 fail() { printf 'FAIL: %s\n' "$*"; failures=$((failures + 1)); }
 SLO="$(sed -n '/^# slo-signal: begin$/,/^# slo-signal: end$/p' install.sh)"
+[ -z "$SLO" ] || SLO="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$SLO"
 BLOCK="$(sed -n '/^# routines: begin$/,/^# routines: end$/p' install.sh)"
-SETTER="$(sed -n '/^typed_set_env() {/,/^}/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
+SETTER="$(sed -n '/^typed_set_env() {/p' install.sh)"
 if [ -z "$SLO" ] || [ -z "$SETTER" ] || ! grep -q '^routines_apply()' <<<"$BLOCK"; then
 	echo "FAIL: install.sh has no '# routines:' block with routines_apply, so the installer was NOT measured"
 	exit 1

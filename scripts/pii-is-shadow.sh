@@ -146,6 +146,7 @@ PY
 
 # ---- B. the installer's block --------------------------------------------------
 BLOCK="$(sed -n '/^# pii-mode: begin$/,/^# pii-mode: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ]; then
   fail "install.sh has no '# pii-mode: begin' .. '# pii-mode: end' block, so this measured nothing about the installer's half"
 elif ! grep -q '^pii_valid()' <<<"$BLOCK" || ! grep -q '^pii_resolve()' <<<"$BLOCK" || ! grep -q '^pii_apply()' <<<"$BLOCK"; then

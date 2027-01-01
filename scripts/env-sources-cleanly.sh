@@ -324,18 +324,7 @@ printf 'TOKENFUSE_MCP_SECRET_SCOPES=a=b|c\r\n' >"$d/.env"
 as_compose "a byte order mark before a comment" $'\xef\xbb\xbf# mine\nALERT_TO=x\nSMTP_USER=u\nSMTP_FROM=f\n' x u f
 as_compose "a byte order mark on an empty line, CR LF" $'\xef\xbb\xbf\r\nALERT_TO=x\r\nSMTP_USER=u\r\nSMTP_FROM=f\r\n' x u f
 says $'\xef\xbb\xbfALERT_TO=x' 'a byte order mark stands before the first setting' 'single quotes'
-# What reads one line of .env by its name reads it without the CR.
-getters=0
-for f in $(grep -oE '^[a-z_]+_env_get\(\)' install.sh | tr -d '()'); do
-  getters=$((getters + 1))
-  printf "A='1'\r\nNAME='a b'\r\n" >"$d/.env"
-  { sed -n "/^$f() {/,/^}/p" install.sh; printf '%s NAME\n' "$f"; } >"$d/get.sh"
-  [ "$(STACK_DIR="$d" bash "$d/get.sh")" = 'a b' ] || no "$f gives a value of a file with CR LF line ends with its quote or its CR"
-done
-[ "$getters" -ge 6 ] || no "only $getters function(s) that read one line of .env were found, so they were not measured"
-n="$(grep -cE 'sed -n .*\.env' install.sh)"
-stripped="$(grep -E -A1 'sed -n .*\.env' install.sh | grep -cF '\r')"
-[ "$stripped" -ge $((n - 2)) ] || no "$((n - stripped)) line(s) of install.sh read a value of .env by its name and keep the CR of a CR LF line (2 read a part in the middle of one)"
+# What reads one line of .env by its name is measured by scripts/env-has-one-reader.sh (invariant 109).
 
 # ---- 4b. a line sets a setting, and nothing else in this script -----------------------------------
 printf '%s\n' 'BUSYBOX_IMAGE=evil' 'STACK_DIR=/evil' 'fail=evil' 'IFS=,' 'PATH=/evil' 'BASH_ENV=/evil' 'LD_PRELOAD=/evil' 'ENV_SETTINGS=evil' \
@@ -492,18 +481,12 @@ fi
 
 # ---- 6. a value that would close the quote is refused by its writer --------------------
 writers=0
-for f in $(python3 - <<'PY'
-import re
-s = open("install.sh").read()
-for m in re.finditer(r"^([a-z_]+)\(\) \{[^\n]*\n(.*?)^\}", s, re.M | re.S):
-    if re.search(r"""printf "%s='%s'\\n" """, m.group(2)):
-        print(m.group(1))
-PY
-); do
+for f in env_set key_limits_apply $(sed -nE 's/^([a-z_]+)\(\) \{ env_set "\$1" "\$2"; \}$/\1/p' install.sh); do
   writers=$((writers + 1))
   # shellcheck disable=SC2016
   { printf '%s\n' 'set -euo pipefail' 'note() { :; }' 'die() { printf "die: %s\n" "$*"; exit 9; }' "STACK_DIR='$d/set'"
-    sed -n "/^$f() {/,/^}/p" install.sh
+    sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh
+    sed -n "/^$f() {.*}\$/p; /^$f() {[^}]*\$/,/^}/p" install.sh
     printf '%s\n' 'KEY_LIMITS_SET="$1=$2"' "$f \"\$@\""; } >"$d/set.sh"
   mkdir -p "$d/set"
   for v in "x'; touch ran; '" $'x\ntouch ran'; do
@@ -522,7 +505,7 @@ PY
 done
 # add_env_default with sq_, which puts the quotes on. And the answers of a run, judged before anything is changed.
 { printf '%s\n' 'set -euo pipefail' 'note() { :; }' 'die() { printf "die: %s\n" "$*"; exit 9; }'
-  sed -n '/^add_env_default() {/,/^}/p; /^sq_() {/p' install.sh
+  sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^add_env_default() {/,/^}/p; /^sq_() {/p' install.sh
   # shellcheck disable=SC2016
   printf '%s\n' 'add_env_default NAME "$(sq_ "$1")"'; } >"$d/set/add.sh"
 for v in "x'; touch ran; '" "it's" $'x\ntouch ran' $'x\r'; do

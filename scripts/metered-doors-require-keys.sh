@@ -195,6 +195,7 @@ IDB="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.s
 # The .env readers the block calls are defined above stack_checks (invariant 96), so they are lifted with it.
 [ -z "$IDB" ] || IDB="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$IDB"
 MINT="$(sed -n '/^# identity-mint: begin$/,/^# identity-mint: end$/p' install.sh)"
+[ -z "$MINT" ] || MINT="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$MINT"
 mint_ok=0
 if [ -z "$MINT" ]; then
   fail "install.sh has no '# identity-mint: begin' .. 'end' block, so this measured nothing about the keys a box gets when nobody gave it any"

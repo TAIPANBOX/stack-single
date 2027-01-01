@@ -119,7 +119,8 @@ if "VOUCHRYX_PEER_REVOCATIONS" not in venv:
 # ---- B ----------------------------------------------------------------------------------
 fn = re.search(r"^vx_peer_sync_resolve\(\) \{\n.*?^\}\n", install, re.M | re.S)
 rd = re.search(r"^# vouchryx-read: begin\n(.*?)^# vouchryx-read: end\n", install, re.M | re.S)
-if not fn or not rd or "vx_env_get()" not in rd.group(1):
+er = re.search(r"^# env-read: begin\n(.*?)^# env-read: end\n", install, re.M | re.S)
+if not fn or not rd or not er or "vx_env_get()" not in rd.group(1):
     bad("install.sh has no vx_peer_sync_resolve() function, or no vouchryx-read block to lift beside it; measured nothing about the address rule")
 else:
     def run(case, setv, kept_url="", kept_peer="https://vouchryx.site-b.test", peer="https://vouchryx.site-b.test"):
@@ -131,7 +132,7 @@ else:
             if kept_peer:
                 f.write("VOUCHRYX_PEER_ISSUER='%s'\n" % kept_peer)
         script = ('die() { printf "!! %s\\n" "$*" >&2; exit 1; }\nPEER_SYNC_ON=0; VX_PEER_SYNC_URL=""; VX_PEER=' + json.dumps(peer) + '\n'
-                  + rd.group(1) + fn.group(0) + 'vx_peer_sync_resolve\nprintf "%s|%s\\n" "$PEER_SYNC_ON" "$VX_PEER_SYNC_URL"\n')
+                  + er.group(1) + rd.group(1) + fn.group(0) + 'vx_peer_sync_resolve\nprintf "%s|%s\\n" "$PEER_SYNC_ON" "$VX_PEER_SYNC_URL"\n')
         env = dict(os.environ, STACK_DIR=d)
         env.pop("VOUCHRYX_PEER_REVOCATIONS_URL", None)
         if setv is not None:

@@ -129,8 +129,11 @@ PY
 
 # ---- B. the installer block, run -----------------------------------------------------
 UP="$(sed -n '/^# upstream-key: begin$/,/^# upstream-key: end$/p' install.sh)"
+[ -z "$UP" ] || UP="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$UP"
 DOOR="$(sed -n '/^# openai-door: begin$/,/^# openai-door: end$/p' install.sh)"
+[ -z "$DOOR" ] || DOOR="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$DOOR"
 BLOCK="$(sed -n '/^# bedrock-door: begin$/,/^# bedrock-door: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ] || [ -z "$UP" ] || [ -z "$DOOR" ]; then
   echo "FAIL bedrock-door: install.sh has no '# bedrock-door:' block (or no upstream-key or openai-door block) to run; measured nothing"
   exit 1

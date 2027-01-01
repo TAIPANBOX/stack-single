@@ -84,6 +84,7 @@ value "blanks after the value"             $'SETTING=x  \n' x
 value "an empty value"                     $'SETTING=\n' ''
 value "an empty quoted value"              $'SETTING=\'\'\n' ''
 value "lines that end in CR LF"            $'SETTING=first\r\nSETTING=\'last\'\r\n' last
+value "a plain value in a file with CR LF" $'SETTING=first\r\nSETTING=last\r\n' last
 value "no line break at the end"           $'A=1\nSETTING=x' x
 value "a name that ends the same way"      $'MY_SETTING=no\nSETTING=x\nSETTING_B=no\n' x
 value "a comment that names it"            $'SETTING=x\n# SETTING=no\n' x
@@ -171,6 +172,9 @@ for line in 'SETTING=mine' 'export SETTING=mine' '  SETTING=mine' 'SETTING=' 'ex
   out="$(run "$default"$'\n''add_env_default SETTING ours')" || no "add_env_default stopped: $out"
   after "a default beside '$line'" "$line"$'\n'
 done
+printf 'A=1' >"$d/box/.env"
+out="$(run "$default"$'\n''add_env_default SETTING ours')" || no "add_env_default stopped: $out"
+after "a default after a last line with no line break" $'A=1\nSETTING=ours\n'
 printf '# SETTING=mine\n' >"$d/box/.env"
 out="$(run "$default"$'\n''add_env_default SETTING ours')" || no "add_env_default stopped: $out"
 after "a default where there is no line" $'# SETTING=mine\nSETTING=ours\n'
@@ -192,7 +196,7 @@ for n, l in enumerate(text, 1):
     one = bool(m and l.rstrip().endswith("}"))
     code = l.strip()
     if not code.startswith("#") and re.search(r"(^|[|;&({`\s])(sed|grep|awk|cut|head|tail)\s[^|]*\.env\b(?![.\w])", code) \
-            and not re.match(r"(note|die|echo|printf|say)\b", code):
+            and not re.match(r"(note|die|echo|printf|say)\b", code) and "tail -c 1 " not in code:
         seen += 1
         if fn not in ALLOWED and not re.match(r"sed -i 's/\^GATEWAY_BIND", code):
             print(f"FAIL: install.sh:{n} looks .env up by itself ({code[:90]}): env_get, env_has, env_set and env_drop do that as compose does"); bad = 1

@@ -1170,7 +1170,7 @@ def _():
     before = b.look()
     fn = lambda name: re.search(rf"^{name}\(\) \{{.*?^\}}$", src, re.M | re.S).group(0)
     top = src[:src.index("\n# keys: begin")]
-    script = fn("rollback_reason_ok") + "\n" + re.search(r"^# keys: begin$.*?^# keys: end$", src, re.M | re.S).group(0) + "\n" + block + '\ndie() { echo "!! $*"; exit 1; }\nnote() { echo "$*"; }\nif [ "$1" = install ]; then secrets_install_guard; else secrets_unfinished; fi\n'
+    script = fn("rollback_reason_ok") + "\n" + re.search(r"^# env-read: begin$.*?^# env-read: end$", src, re.M | re.S).group(0) + "\n" + re.search(r"^# keys: begin$.*?^# keys: end$", src, re.M | re.S).group(0) + "\n" + block + '\ndie() { echo "!! $*"; exit 1; }\nnote() { echo "$*"; }\nif [ "$1" = install ]; then secrets_install_guard; else secrets_unfinished; fi\n'
     open(b.dir + "/lift.sh", "w").write("set -euo pipefail\n" + script)
     env = dict(PATH=f"{W}/bin:/usr/bin:/bin", STACK_DIR=b.stack, WORLD=b.dir, TOOL_HOLD_ON="")
     r = subprocess.run(["bash", b.dir + "/lift.sh", "install"], env=env, capture_output=True, text=True)

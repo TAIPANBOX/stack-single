@@ -1,0 +1,37 @@
+# CLAUDE.md invariant 109.
+# Scenarios are bound to cases in scripts/gates-have-teeth.sh by name; scripts/features-are-bound.sh holds the binding.
+Feature: a setting is read where compose reads it
+
+  Scenario: two lines of one setting
+    Given a .env with TOKENFUSE_FIREWALL=shadow and, further down, TOKENFUSE_FIREWALL=enforce
+    When install.sh runs
+    Then it judges the last line, which is the one the containers run on
+    # -> gates-have-teeth.sh "env-reader: the first line of a name wins"
+    # -> gates-have-teeth.sh "env-reader: one reader of its own"
+
+  Scenario: a line written for a shell
+    Given a .env with export KEY_RPS="5", blanks in front of it, or the line ends of another system
+    Then install.sh reads 5, as compose does, and adds no default beside the line
+    # -> gates-have-teeth.sh "env-reader: a line with export is passed over"
+    # -> gates-have-teeth.sh "env-reader: a plain value keeps the CR of its line"
+    # -> gates-have-teeth.sh "env-reader: a default is added beside export"
+
+  Scenario: a .env saved without its last line break
+    When install.sh adds a default of a new release
+    Then the default is a line of its own
+    # -> gates-have-teeth.sh "env-reader: a default runs on from a last line with no line break"
+
+  Scenario: a run that is given a new value
+    Given a .env with several lines of the setting, in any form
+    When install.sh writes the value
+    Then one line of it is left, and every other line is as it was
+    # -> gates-have-teeth.sh "env-reader: a write leaves the old lines"
+
+  Scenario: a .env that cannot be read
+    Then the run stops, and the file is as it was
+    # -> gates-have-teeth.sh "env-reader: a .env that cannot be read is written over"
+
+  Scenario: the next setting
+    Given somebody adds a setting to install.sh and looks it up with grep
+    Then env-has-one-reader.sh fails and names the line
+    # -> gates-have-teeth.sh "env-reader: a new line looks a name up by itself"

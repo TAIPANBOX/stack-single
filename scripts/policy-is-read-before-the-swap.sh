@@ -36,6 +36,7 @@ fail() {
 }
 
 BLOCK="$(sed -n '/^# tool-hold: begin$/,/^# tool-hold: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if ! grep -q '^policy_file_check() {' <<<"$BLOCK"; then
 	printf 'FAIL: install.sh has no policy_file_check, so nothing reads policy.yaml before wardryx is replaced, and this measured NOTHING.\n'
 	exit 1

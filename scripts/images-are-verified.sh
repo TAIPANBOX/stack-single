@@ -556,7 +556,7 @@ PY
 # ---- H: section 3c itself, lifted and run --------------------------------------
 {
   sed -n '/^# profile-table: begin/,/^# profile-table: end/p' install.sh
-  sed -n '/^# local-images: begin/,/^# local-images: end/p' install.sh
+  sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^# local-images: begin/,/^# local-images: end/p' install.sh
   awk '/^# ---- 3c\. the images, pulled/{f=1} /^# ---- 3c\. policy\.yaml/{f=0} f{print}' install.sh
 } > "$scratch/pull.sh"
 if ! grep -q 'config --images' "$scratch/pull.sh" || ! grep -q '^PROFILES_OPERATOR=' "$scratch/pull.sh"; then
@@ -715,7 +715,7 @@ for build in 1 ""; do
     hub_refused "stack/wardryx:dev (build '$build', on the box '${here:+yes}')" "stack/wardryx:dev"
   done
 done
-sed -n '/^# local-images: begin/,/^# local-images: end/p' install.sh > "$scratch/pull-local.sh"
+sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^# local-images: begin/,/^# local-images: end/p' install.sh > "$scratch/pull-local.sh"
 cat > "$scratch/judge.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -784,8 +784,8 @@ PY
 
 # ---- L: the names of images built on the box -----------------------------------
 # Every name the installer builds, read from its own `docker build -t` lines and its loop.
-sed -n '/^# local-images: begin/,/^# local-images: end/p' install.sh > "$scratch/local.sh"
-sed -n '/^typed_set_env() {/,/^}/p; /^typed_forget_env() {/,/^}/p' install.sh >> "$scratch/local.sh"
+sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^# local-images: begin/,/^# local-images: end/p' install.sh > "$scratch/local.sh"
+sed -n '/^typed_set_env() {/p; /^typed_forget_env() {/p' install.sh >> "$scratch/local.sh"
 cat > "$scratch/settle.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail

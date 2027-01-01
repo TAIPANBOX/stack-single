@@ -52,6 +52,7 @@ fail() {
 	exit 1
 }
 BLOCK="$(sed -n '/^# tool-hold: begin$/,/^# tool-hold: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if ! grep -q '^tool_hold_block() {$' <<<"$BLOCK" || ! grep -q '^tool_hold_upgrade_check() {$' <<<"$BLOCK"; then
 	printf 'FAIL: install.sh has no tool-hold block with tool_hold_block and tool_hold_upgrade_check, so the hold was NOT measured.\n'
 	exit 1
@@ -60,6 +61,7 @@ HTTP="$(sed -n '/^# argv-free-http: begin$/,/^# argv-free-http: end$/p' install.
 JOURNAL="$(sed -n '/^# install-journal: begin$/,/^# install-journal: end$/p' install.sh)"
 RISK="$(sed -n '/^# typed-risk-policy: begin$/,/^# typed-risk-policy: end$/p' install.sh)"
 SLO="$(sed -n '/^# slo-signal: begin$/,/^# slo-signal: end$/p' install.sh)"
+[ -z "$SLO" ] || SLO="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$SLO"
 STARTER="$(sed -n "/cat > policy.yaml <<'EOF'/,/^EOF\$/p" install.sh | sed '1d;$d')"
 if [ -z "$HTTP" ] || [ -z "$JOURNAL" ] || [ -z "$RISK" ] || [ -z "$SLO" ] || [ -z "$STARTER" ]; then
 	printf 'FAIL: a block this gate runs beside the hold is gone from install.sh, so the hold was NOT measured.\n'

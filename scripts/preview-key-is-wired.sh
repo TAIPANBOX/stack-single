@@ -70,7 +70,7 @@ elif [ -z "$end_line" ] || [ -z "$up_line" ] || [ "$call_lines" -le "$end_line" 
 fi
 
 # ---- C. install.sh, behaviour -------------------------------------------------
-BLOCK="$(sed -n '/^# console-image: begin$/,/^# console-image: end$/p' install.sh)
+BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^# console-image: begin$/,/^# console-image: end$/p' install.sh)
 $(sed -n '/^# tool-hold: begin$/,/^# tool-hold: end$/p' install.sh)
 $(sed -n '/^# preview-key: begin$/,/^# preview-key: end$/p' install.sh)"
 if [ -z "$BLOCK" ]; then

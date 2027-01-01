@@ -717,14 +717,18 @@ jobs:
           # A control that must get out is asked a few times, since one lost request says nothing about the
           # network. A check that something is NOT reached stays one try.
           retried() { for t in 1 2 3 4 5; do "$@" && return 0; [ "$t" = 5 ] || sleep 3; done; return 1; }
-          if retried probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
-            echo "positive control: a container on the edge network reaches example.com"
+          # Either of the two is enough, for one site can be down. Each network that must not get out is asked for both.
+          OUT="http://example.com/ http://detectportal.firefox.com/success.txt"
+          if retried probe agent-stack_edge "for u in $OUT; do wget -q -T10 -O /dev/null \$u && exit 0; done; exit 1"; then
+            echo "positive control: a container on the edge network reaches one of $OUT"
           else
-            echo "::error::the positive control failed: edge cannot reach example.com, so the checks below would prove nothing"; exit 1
+            echo "::error::the positive control failed: edge reaches none of $OUT, so the checks below would prove nothing"; exit 1
           fi
-          if probe agent-stack_agents 'wget -q -T5 -O /dev/null http://example.com/'; then
-            echo "::error::a container on the agents network reached example.com by name"; exit 1
-          fi
+          for out in $OUT; do
+            if probe agent-stack_agents "wget -q -T5 -O /dev/null $out"; then
+              echo "::error::a container on the agents network reached $out by name"; exit 1
+            fi
+          done
           if probe agent-stack_agents 'wget -q -T5 -O /dev/null http://1.1.1.1/'; then
             echo "::error::a container on the agents network reached 1.1.1.1 directly"; exit 1
           fi
@@ -782,10 +786,12 @@ jobs:
           c="$(sudo docker run --rm --network agent-stack_guests "$BUSYBOX" sh -c 'wget -S -q -T5 -O /dev/null http://tokenfuse-gateway:4100/v1/runs' 2>&1 | awk '/^  HTTP\//{c=$2} END{print c+0}')"
           [ "$c" = 404 ] || { echo "::error::a guest asking for the gateway's /v1/runs got $c, not guest-door's own 404"; exit 1; }
           echo "an administrative route of the gateway is answered 404 by guest-door"
-          if retried probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
-            echo "positive control: a container on the edge network reaches example.com"
+          # Either of the two is enough, for one site can be down. Each network that must not get out is asked for both.
+          OUT="http://example.com/ http://detectportal.firefox.com/success.txt"
+          if retried probe agent-stack_edge "for u in $OUT; do wget -q -T10 -O /dev/null \$u && exit 0; done; exit 1"; then
+            echo "positive control: a container on the edge network reaches one of $OUT"
           else
-            echo "::error::the positive control failed: edge cannot reach example.com, so the checks below would prove nothing"; exit 1
+            echo "::error::the positive control failed: edge reaches none of $OUT, so the checks below would prove nothing"; exit 1
           fi
           if probe agent-stack_guests 'ping -c1 -W3 tokenfuse-gateway'; then
             echo "positive control: the gateway answers a ping by name from the guests network"
@@ -810,7 +816,7 @@ jobs:
               echo "::error::a container on the guests network reached $plane by name"; exit 1
             fi
           done
-          for out in http://example.com/ http://1.1.1.1/; do
+          for out in $OUT http://1.1.1.1/; do
             if probe agent-stack_guests "wget -q -T5 -O /dev/null $out"; then
               echo "::error::a container on the guests network reached $out"; exit 1
             fi
@@ -827,10 +833,12 @@ jobs:
           # A control that must get out is asked a few times, since one lost request says nothing about the
           # network. A check that something is NOT reached stays one try.
           retried() { for t in 1 2 3 4 5; do "$@" && return 0; [ "$t" = 5 ] || sleep 3; done; return 1; }
-          if retried probe agent-stack_edge 'wget -q -T10 -O /dev/null http://example.com/'; then
-            echo "positive control: a container on the edge network reaches example.com"
+          # Either of the two is enough, for one site can be down. Each network that must not get out is asked for both.
+          OUT="http://example.com/ http://detectportal.firefox.com/success.txt"
+          if retried probe agent-stack_edge "for u in $OUT; do wget -q -T10 -O /dev/null \$u && exit 0; done; exit 1"; then
+            echo "positive control: a container on the edge network reaches one of $OUT"
           else
-            echo "::error::the positive control failed: edge cannot reach example.com, so the checks below would prove nothing"; exit 1
+            echo "::error::the positive control failed: edge reaches none of $OUT, so the checks below would prove nothing"; exit 1
           fi
           if probe agent-stack_browser-policy 'wget -q -T5 -O /dev/null http://wardryx:8090/healthz'; then
             echo "the browser's policy network reaches wardryx"
@@ -840,9 +848,11 @@ jobs:
           if probe agent-stack_browser-policy 'wget -q -T5 -O /dev/null http://tokenfuse-gateway:4100/healthz'; then
             echo "::error::a container on the browser's policy network reached the gateway by name"; exit 1
           fi
-          if probe agent-stack_browser-policy 'wget -q -T5 -O /dev/null http://example.com/'; then
-            echo "::error::a container on the browser's policy network reached example.com directly"; exit 1
-          fi
+          for out in $OUT; do
+            if probe agent-stack_browser-policy "wget -q -T5 -O /dev/null $out"; then
+              echo "::error::a container on the browser's policy network reached $out directly"; exit 1
+            fi
+          done
 
       - name: turning the typed risk signal off removes its proxy
         if: matrix.profile == 'typed-risk'
@@ -1227,12 +1237,12 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/slo-list"; mkdir -p "$work"; chmod 0755 "$work"
           printf 'SENTINEL=1\n' >"$work/.env"; : >"$work/policy.yaml"
-          sed -n '/^# slo-signal: begin$/,/^# slo-signal: end$/p' install.sh >"$work/block.sh"
+          sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^# slo-signal: begin$/,/^# slo-signal: end$/p' install.sh >"$work/block.sh"
           test -s "$work/block.sh"
           ( cd "$work" && env -i PATH="$PATH" STACK_DIR="$work" SLO_HOLD_TARGET='agent://ci.example/slo/*,agent://ci.example/lab/hermes-*' bash -c '
               set -euo pipefail
               note() { :; }; die() { echo "die: $*"; exit 1; }
-              typed_set_env() { { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$STACK_DIR/.env.t"; printf "%s=\x27%s\x27\n" "$1" "$2" >>"$STACK_DIR/.env.t"; cat "$STACK_DIR/.env.t" >"$STACK_DIR/.env"; rm -f "$STACK_DIR/.env.t"; }
+              typed_set_env() { env_set "$1" "$2"; }
               . ./block.sh; slo_resolve; slo_apply; slo_policy_apply' )
           cat "$work/policy.yaml"
           [ "$(grep -c '^- name: slo-burn-hold' "$work/policy.yaml")" = 2 ] || { echo "::error::two globs did not write two rules"; exit 1; }

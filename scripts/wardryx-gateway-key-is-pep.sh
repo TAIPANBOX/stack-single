@@ -46,6 +46,7 @@ fi
 
 # ---- B. the re-run migration, lifted out of install.sh ----------------------------
 BLOCK="$(sed -n '/^# wardryx-role: begin$/,/^# wardryx-role: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ]; then
   fail "install.sh has no '# wardryx-role: begin' .. 'end' block, so the re-run migration measured nothing"
 fi
@@ -64,7 +65,7 @@ OTH="othsecret0123456789ABCDEFGHIJKLMNOPQRS"
 # exit status are kept, so a refusal is a failure of the case, not of this gate.
 run_migration() {
   (
-    cd "$1" && env -i PATH="$PATH" HOME="$1" BLOCK="$BLOCK" bash -c '
+    cd "$1" && env -i PATH="$PATH" HOME="$1" STACK_DIR="$1" BLOCK="$BLOCK" bash -c '
       set -euo pipefail
       note() { printf "note: %s\n" "$*"; }
       die() { printf "die: %s\n" "$*"; exit 1; }
@@ -89,7 +90,8 @@ d="$(case_dir viewer)"
 printf 'SENTINEL=1\nWARDRYX_KEYS=%s:default:admin,%s:default:viewer\nWARDRYX_ADMIN=%s\nWARDRYX_GATEWAY=%s\nTAIL=last\n' \
   "$ADM" "$GW" "$ADM" "$GW" >"$d/.env"
 chmod 600 "$d/.env"
-printf 'SENTINEL=1\nWARDRYX_KEYS=%s:default:admin,%s:default:pep\nWARDRYX_ADMIN=%s\nWARDRYX_GATEWAY=%s\nTAIL=last\n' \
+# The line goes to the end, where nothing below it can hold for its name.
+printf 'SENTINEL=1\nWARDRYX_ADMIN=%s\nWARDRYX_GATEWAY=%s\nTAIL=last\nWARDRYX_KEYS=%s:default:admin,%s:default:pep\n' \
   "$ADM" "$GW" "$ADM" "$GW" >"$scratch/viewer.want"
 out="$(run_migration "$d")" || fail "the migration refused a viewer entry: $out"
 cmp -s "$d/.env" "$scratch/viewer.want" \
@@ -119,6 +121,13 @@ printf 'WARDRYX_KEYS=%s:default:viewer,%s:default:viewer\nWARDRYX_GATEWAY=%s\n' 
 run_migration "$d" >/dev/null || fail "the migration refused a .env holding a key that begins with the gateway's secret"
 grep -q "^WARDRYX_KEYS=$GWX:default:viewer,$GW:default:pep\$" "$d/.env" \
   || fail "the migration rewrote a key that only begins with the gateway's secret: $(grep '^WARDRYX_KEYS=' "$d/.env")"
+
+# B4b: the last line of a name is the one compose reads, and the one that is changed
+d="$(case_dir twice)"
+printf "WARDRYX_KEYS=old:default:admin\nexport WARDRYX_KEYS='%s:default:viewer'\nWARDRYX_GATEWAY=old\nWARDRYX_GATEWAY=\"%s\"\n" "$GW" "$GW" >"$d/.env"
+run_migration "$d" >/dev/null || fail "the migration refused a .env with two lines of a name"
+[ "$(grep 'WARDRYX_KEYS=' "$d/.env")" = "WARDRYX_KEYS=$GW:default:pep" ] \
+  || fail "the migration judged a line compose does not read: $(grep 'WARDRYX_KEYS=' "$d/.env" | sed "s/$GW/GW/g")"
 
 # B5: no gateway entry in .env, or no .env at all: nothing changes, nothing is made
 d="$(case_dir nogateway)"

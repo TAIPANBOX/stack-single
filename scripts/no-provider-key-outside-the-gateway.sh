@@ -167,6 +167,7 @@ PY
 
 # D. the installer writes the key file, owned by the gateway's uid and mode 0400.
 BLOCK="$(sed -n '/^# upstream-key: begin$/,/^# upstream-key: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ]; then
   fail "install.sh has no '# upstream-key: begin' .. 'end' block, so nothing writes the provider key a gateway holds"
 else

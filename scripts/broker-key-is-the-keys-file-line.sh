@@ -55,6 +55,7 @@ if [ ! -f install.sh ]; then
   exit 1
 fi
 BLOCK="$(sed -n '/^# agent-tokens: begin$/,/^# agent-tokens: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ]; then
   fail "install.sh has no '# agent-tokens:' block, so the broker line was not measured"
   exit 1
