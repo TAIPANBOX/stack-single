@@ -138,6 +138,16 @@ printf 'COSTCREW_CEILING=5\nexport COSTCREW_CEILING="25"\n' >"$d/box/.env"
 got="$(run "$(block costcrew-runner)"$'\n''costcrew_ceiling_resolve; costcrew_ceiling_apply; printf %s "$COSTCREW_CEILING_SET"')"
 [ "$got" = 25 ] || no "COSTCREW_CEILING: a run that says nothing keeps '$got', and the box ran on 25"
 
+# The broker's secret for the typed plane is the part of TYPRYX_KEYS before its =. A value without one is no key.
+lift="$(sed -n '/^if \[ -z "${TYPRYX_KEY_BARE:-}" \]; then$/,/^\[ -n "$TYPRYX_KEY_BARE" \]/p' install.sh)"
+[ -n "$lift" ] || no "install.sh does not read TYPRYX_KEYS where this gate looks, so it was not measured"
+printf 'TYPRYX_KEYS=old=a\nexport TYPRYX_KEYS="key=b"\n' >"$d/box/.env"
+# shellcheck disable=SC2016
+got="$(run "$lift"$'\n''printf %s "$TYPRYX_KEY_BARE"')"
+[ "$got" = key ] || no "TYPRYX_KEYS: the broker is given '$got', and typryx checks 'key'"
+printf 'TYPRYX_KEYS=nokey\n' >"$d/box/.env"
+run "$lift" >/dev/null && no "TYPRYX_KEYS: a value with no = in it is given to the broker as a key"
+
 # ---- 3. one line after a write, none after a drop ------------------------------------------------------
 # The old lines in every form, and neighbours that must stay, one of them a value over three lines.
 forms=$'MY_SETTING=1\nSETTING=a\n# SETTING=c\nexport SETTING="b"\n  SETTING=\'two\nlines\'\nKEEP=\'x\nSETTING=inside\ny\'\nSETTING_B=2'

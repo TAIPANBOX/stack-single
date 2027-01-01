@@ -691,6 +691,14 @@ grep -q '^   tool hold: off, grants: 0 in policy.yaml, not read through agent-al
 grep -q 'lab/one' <<<"$out" || fail "C11: agent-list with the hold off does not say what it would stop"
 out="$(real "$d" agent-allow agent://a/b ask --why 'a reason')"
 grep -q 'there is no stack here to ask' <<<"$out" || fail "C11: ./install.sh agent-allow did not enter: $(tail -3 <<<"$out")"
+cp "$d/.env" "$scratch/env.good"
+printf 'WARDRYX_ADMIN = x\n' >>"$d/.env"
+for cmd in "agent-list" "agent-allow agent://a/b ask --why r"; do
+	# shellcheck disable=SC2086
+	out="$(real "$d" $cmd)"
+	grep -q '/.env was not read: line ' <<<"$out" || fail "C11: ./install.sh ${cmd%% *} goes on with a .env compose reads another way: $(tail -3 <<<"$out")"
+done
+cp "$scratch/env.good" "$d/.env"
 grep -q '^apt-get ' "$d/state/log" && fail "C11: a command reached the package step"
 
 # ---- D. the parsers --------------------------------------------------------------------

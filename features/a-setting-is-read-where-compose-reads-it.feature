@@ -39,6 +39,16 @@ Feature: a setting is read where compose reads it
     Then it is refused in words, because compose would refuse the whole .env for it
     # -> gates-have-teeth.sh "env-reader: a value that ends in a backslash is written"
 
+  Scenario: a file that compose and the shell read differently
+    Given a .env with "a\nb" between double quotes, or NAME = value with blanks
+    Then every command stops and names the line, agent-list too
+    # -> gates-have-teeth.sh "env-sources-cleanly: a backslash and a letter in double quotes is let through"
+    # -> gates-have-teeth.sh "tool-hold: agent-list goes on with a .env compose reads another way"
+
+  Scenario: a key list with no key in it
+    Then the broker is not given it as a secret
+    # -> gates-have-teeth.sh "env-reader: a TYPRYX_KEYS with no = is taken for a key"
+
   Scenario: the next setting
     Given somebody adds a setting to install.sh and looks it up with grep
     Then env-has-one-reader.sh fails and names the line

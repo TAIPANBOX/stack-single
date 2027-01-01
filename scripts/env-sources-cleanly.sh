@@ -244,6 +244,7 @@ says 'A=a b' 'put the value between single quotes'
 says 'A=1 \' 'put the value between single quotes'
 says $'A="x\\\ny"' 'write it on one line' 'single quotes'
 says 'A' 'write it so, or remove it' 'single quotes'
+for c in a b f n r t v '`'; do says 'A="x\'"$c"'y"' 'compose and the shell read differently (put the value between single quotes)'; done
 
 # ---- 4. what is read is what bash gives ------------------------------------------------------
 names="$(sed -n '/^ENV_SETTINGS="$/,/^"$/p' <<<"$fn" | grep -v '"' | tr ' ' '\n')"

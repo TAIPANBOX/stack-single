@@ -3262,6 +3262,21 @@ run_case "env-reader: a value that ends in a backslash is written" fail \
 	"$(py 'edit("install.sh", "|*\\\\) die \"the value for $1", ") die \"the value for $1")')" \
 	"whose last backslash takes its quote"
 
+run_case "env-reader: a TYPRYX_KEYS with no = is taken for a key" fail \
+	'./scripts/env-has-one-reader.sh' \
+	"$(py 'edit("install.sh", " *) TYPRYX_KEY_BARE=\"\" ;; esac", " esac")')" \
+	"a value with no = in it is given to the broker"
+
+run_case "env-sources-cleanly: a backslash and a letter in double quotes is let through" fail \
+	'./scripts/env-sources-cleanly.sh' \
+	"$(py 'edit("install.sh", "if (index(\"`abfnrtv\", two)) {", "if (0) {")')" \
+	"compose and the shell read"
+
+run_case "tool-hold: agent-list goes on with a .env compose reads another way" fail \
+	'./scripts/tool-hold-is-seeded.sh' \
+	"$(py 'edit("install.sh", "  EXPLAINED=1\n  env_preflight\n  if [ \"$cmd\" = agent-list ]", "  EXPLAINED=1\n  if [ \"$cmd\" = agent-list ]")')" \
+	"goes on with a .env compose reads another way"
+
 run_case "env-reader: the path of .env goes through a variable" fail \
 	'./scripts/env-has-one-reader.sh' \
 	"$(py 'edit("install.sh", "\nenv_preflight\n", "\nenv_preflight\nf=\"$STACK_DIR/.env\"; X=\"$(sed -n 1p \"$f\")\"\n")')" \
