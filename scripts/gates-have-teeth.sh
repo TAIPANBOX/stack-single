@@ -1510,7 +1510,7 @@ run_case "pii-is-shadow: a line with export in front is passed over" fail \
 
 run_case "pii-config: the run reads another PII line than compose does" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
-	"$(py 'edit("install.sh", "\"$(pii_saved)\" = off", "\"$(identity_env_get TOKENFUSE_DLP_PII)\" = off")')" \
+	"$(py 'edit("install.sh", "\"$(pii_saved)\" = off", "\"$(sed -n s/^TOKENFUSE_DLP_PII=//p \"$STACK_DIR/.env\" | head -n 1)\" = off")')" \
 	"the run reads another PII line than compose does"
 
 run_case "pii-is-shadow: the refusal echoes the value" fail \
@@ -1900,12 +1900,12 @@ run_case "identity-files: a client key the map does not bind is accepted" fail \
 
 run_case "identity-files: the keys are written into .env unquoted" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'within("install.sh", "identity_env_set", "printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\" >>\"$tmp\"", "printf \"%s=%s\\n\" \"$1\" \"$2\" >>\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "  env_keep \"$1\" \"$1=\x27$2\x27\"", "  env_keep \"$1\" \"$1=$2\"")')" \
 	"has to be quoted"
 
 run_case "identity-files: a new file adds a second line instead of replacing" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'within("install.sh", "identity_env_set", "  { grep -v \"^$1=\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"", "  cat \"$STACK_DIR/.env\" >\"$tmp\"\n  printf \"%s=\x27%s\x27\\n\" \"$1\" \"$2\"")')" \
+	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"did not REPLACE"
 
 run_case "identity-files: a re-run that names no file loses the kept keys" fail \
@@ -2375,6 +2375,11 @@ run_case "drills-broker: a piped install does not fetch this box's drill" fail \
 	"$DRB" \
 	"$(py 'open(".gitattributes", "a").write("drill-scenarios export-ignore\n")')" \
 	"a piped install does not fetch"
+
+run_case "drills-broker: a bare .env line comes back quoted" fail \
+	"$DRB" \
+	"$(py 'edit("install.sh", "*[!A-Za-z0-9._:,-]*) identity_env_set TOKENFUSE_MCP_KEYS", "*) identity_env_set TOKENFUSE_MCP_KEYS")')" \
+	"rewritten in another form"
 
 run_case "drills-broker: the drill service is gone" fail \
 	"$DRB" \
@@ -3269,7 +3274,7 @@ run_case "env-reader: a TYPRYX_KEYS with no = is taken for a key" fail \
 
 run_case "env-sources-cleanly: a backslash and a letter in double quotes is let through" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "if (index(\"`abfnrtv\", two)) {", "if (0) {")')" \
+	"$(py 'edit("install.sh", "if (two != \"\" && index(\"`abfnrtv\", two)) {", "if (0) {")')" \
 	"compose and the shell read"
 
 run_case "tool-hold: agent-list goes on with a .env compose reads another way" fail \

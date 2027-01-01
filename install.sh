@@ -356,7 +356,7 @@ env_read() { # COPY OUT
           if (c == "\"") q = ""
           else if (c == "\\") {
             if (two == "") { fault("a line joined to the next one by a backslash", "write it on one line"); break }
-            if (index("`abfnrtv", two)) { fault("a backslash before \047" two "\047 inside double quotes, which compose and the shell read differently"); break }
+            if (two != "" && index("`abfnrtv", two)) { fault("a backslash before \047" two "\047 inside double quotes, which compose and the shell read differently"); break }
             if (index("$\"\\", two)) { val = val two; i++ } else val = val c
           }
           else if (c == "`") { fault("a command between backticks"); break }
@@ -8346,7 +8346,10 @@ drills_broker_key_apply() {
     *",$secret:"*) die "the fire drills' key at the broker is also a gateway client key, which mockryx refuses to send to the broker. Remove the $DRILLS_BROKER_ID entry of TOKENFUSE_MCP_KEYS and $f, and the installer mints one. Nothing was started." ;;
   esac
   if [ "$n" = 0 ]; then
-    identity_env_set TOKENFUSE_MCP_KEYS "${keys:+$keys,}$secret:$DRILLS_BROKER_ID"
+    # Bare, as add_env_default writes it: every release before 1.29.1 takes the first key of this line with sed, and a
+    # quote in front of it is a wrong key on a box that goes back. Quotes only round a value that needs them.
+    keys="${keys:+$keys,}$secret:$DRILLS_BROKER_ID"
+    case "$keys" in *[!A-Za-z0-9._:,-]*) identity_env_set TOKENFUSE_MCP_KEYS "$keys" ;; *) env_keep TOKENFUSE_MCP_KEYS "TOKENFUSE_MCP_KEYS=$keys" ;; esac
   fi
   mkdir -p "$STACK_DIR/drills" || die "could not make $STACK_DIR/drills for the drills' broker key"
   chmod 0755 "$STACK_DIR/drills" || die "could not set the mode of $STACK_DIR/drills"

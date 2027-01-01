@@ -187,7 +187,7 @@ STUB
   out="$(run "$d" 'identity_env_set() { exit 7; }; pii_config_resolve; pii_config_apply' TOKENFUSE_PII_CONFIG="$good" TMPDIR="$d")"
   { grep -qxF -- "$(named "$next")" "$d/.env" && [ -s "$(kept "$d" "$next")" ]; } || fail "a run cut short before .env was written took the file the doors run on"
   # And one that stops before the file is in place has not named it: a door made from that .env would not start.
-  out="$(run "$d" 'mv() { exit 7; }; pii_config_resolve; pii_config_apply' TOKENFUSE_PII_CONFIG="$good" TMPDIR="$d")"
+  out="$(run "$d" 'mv() { case "$*" in *"/pii/new "*) exit 7 ;; esac; command mv "$@"; }; pii_config_resolve; pii_config_apply' TOKENFUSE_PII_CONFIG="$good" TMPDIR="$d")"
   [ -s "$d/pii/$(sed -n "s#^GATEWAY_PII_CONFIG='/etc/tokenfuse/pii/\(.*\)'\$#\1#p" "$d/.env")" ] || fail ".env names a file that is not in place yet"
 
   # An operator may keep the source beside the copy.
