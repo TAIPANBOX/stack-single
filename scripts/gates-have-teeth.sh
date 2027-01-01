@@ -1740,7 +1740,7 @@ run_case "pii-config: a box with no client key skips the image" fail \
 
 run_case "pii-config: the run says on where the PII mode is off" fail \
 	'./scripts/pii-config-reaches-every-door.sh' \
-	"$(py 'within("install.sh", "pii_config_apply", "if [ \"$(identity_env_get TOKENFUSE_DLP_PII)\" = off ]", "if false")')" \
+	"$(py 'within("install.sh", "pii_config_apply", "if [ \"$(pii_saved)\" = off ]", "if false")')" \
 	"where the PII mode is off"
 
 run_case "pii-config: the old files are removed before the doors are made anew" fail \
