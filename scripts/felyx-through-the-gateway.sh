@@ -66,6 +66,7 @@ PY
 
 # ---- the closing report's note about Felyx --------------------------------------------
 BLOCK="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 # Built at run time, so the file carries no literal that looks like a credential.
 SENTINEL="felyx-sentinel-$$-$(date +%s)"
 fail() { printf 'FAIL: %s\n' "$*"; problems=$((problems + 1)); }

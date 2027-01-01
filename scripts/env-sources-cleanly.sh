@@ -80,7 +80,8 @@ for n in unguarded:
     say(f"install.sh:{n} loads .env and goes on when it was refused")
 def first(rx):
     return next((n for n, l in code if re.match(rx, l)), None)
-pre, root = first(r"env_preflight$"), first(r'\[ "\$\(id -u\)" = "0" \] \|\| die')
+root = first(r'\[ "\$\(id -u\)" = "0" \] \|\| die')
+pre = next((n for n, l in code if n > (root or 0) and l == "env_preflight"), None)   # tool_hold_main calls it above
 work = [n for n, l in code if n > (root or 0) and re.match(r"(?:apt-get|git clone|mkdir|cp |mv |rm |tree_|typed_resolve$|slo_resolve$|say )", l)]
 if pre is None or root is None or not work or not root < pre < min(work):
     say("install.sh does not judge .env in its preflight, before it changes anything: a refusal later leaves a new tree beside the old containers")
@@ -244,6 +245,7 @@ says 'A=a b' 'put the value between single quotes'
 says 'A=1 \' 'put the value between single quotes'
 says $'A="x\\\ny"' 'write it on one line' 'single quotes'
 says 'A' 'write it so, or remove it' 'single quotes'
+for c in a b f n r t v '`'; do says 'A="x\'"$c"'y"' 'compose and the shell read differently (put the value between single quotes)'; done
 
 # ---- 4. what is read is what bash gives ------------------------------------------------------
 names="$(sed -n '/^ENV_SETTINGS="$/,/^"$/p' <<<"$fn" | grep -v '"' | tr ' ' '\n')"
@@ -284,7 +286,7 @@ fine "plain values, comments and blank lines" $'# a comment; touch ran\n\nSMTP_U
 fine "single quotes round everything the shell acts on" $'ALERT_TO=\'a|b;$(touch ran)`x`"~\\\'\n'
 fine "an escaped quote, as sq_ writes it" $'SMTP_PASS=\'it\'\\\'\'s\'\nSMTP_USER=\\\'x\\\'\n'
 fine "a value over three lines, and a blank one in it" $'CLOUD_KEYS=\'one\n\ntwo=$(x)\'\nSMTP_USER="a\nb$\nc"\nWG_IFACE=3\n'
-fine "double quotes with a variable" $'DOMAIN=example.com\nWG_IFACE=1\nALERT_TO="x $WG_IFACE ${WG_IFACE}y \\$(no) \\`no\\` \\"q\\" \\\\ \\n $ $% ops@$DOMAIN"\n'
+fine "double quotes with a variable" $'DOMAIN=example.com\nWG_IFACE=1\nALERT_TO="x $WG_IFACE ${WG_IFACE}y \\$(no) \\"q\\" \\\\ \\k $ $% ops@$DOMAIN"\n'
 fine "a value set twice, and used between" $'WG_IFACE=1\nSMTP_USER="$WG_IFACE"\nWG_IFACE=2\n'
 fine "quotes side by side" $'ALERT_TO=a"b c"\'d e\'f\\\'\n'
 fine "a comment after a value" $'WG_IFACE=1 # home; touch ran\nSMTP_USER=\'x\'   # y\n'
@@ -324,18 +326,7 @@ printf 'TOKENFUSE_MCP_SECRET_SCOPES=a=b|c\r\n' >"$d/.env"
 as_compose "a byte order mark before a comment" $'\xef\xbb\xbf# mine\nALERT_TO=x\nSMTP_USER=u\nSMTP_FROM=f\n' x u f
 as_compose "a byte order mark on an empty line, CR LF" $'\xef\xbb\xbf\r\nALERT_TO=x\r\nSMTP_USER=u\r\nSMTP_FROM=f\r\n' x u f
 says $'\xef\xbb\xbfALERT_TO=x' 'a byte order mark stands before the first setting' 'single quotes'
-# What reads one line of .env by its name reads it without the CR.
-getters=0
-for f in $(grep -oE '^[a-z_]+_env_get\(\)' install.sh | tr -d '()'); do
-  getters=$((getters + 1))
-  printf "A='1'\r\nNAME='a b'\r\n" >"$d/.env"
-  { sed -n "/^$f() {/,/^}/p" install.sh; printf '%s NAME\n' "$f"; } >"$d/get.sh"
-  [ "$(STACK_DIR="$d" bash "$d/get.sh")" = 'a b' ] || no "$f gives a value of a file with CR LF line ends with its quote or its CR"
-done
-[ "$getters" -ge 6 ] || no "only $getters function(s) that read one line of .env were found, so they were not measured"
-n="$(grep -cE 'sed -n .*\.env' install.sh)"
-stripped="$(grep -E -A1 'sed -n .*\.env' install.sh | grep -cF '\r')"
-[ "$stripped" -ge $((n - 2)) ] || no "$((n - stripped)) line(s) of install.sh read a value of .env by its name and keep the CR of a CR LF line (2 read a part in the middle of one)"
+# What reads one line of .env by its name is measured by scripts/env-has-one-reader.sh (invariant 109).
 
 # ---- 4b. a line sets a setting, and nothing else in this script -----------------------------------
 printf '%s\n' 'BUSYBOX_IMAGE=evil' 'STACK_DIR=/evil' 'fail=evil' 'IFS=,' 'PATH=/evil' 'BASH_ENV=/evil' 'LD_PRELOAD=/evil' 'ENV_SETTINGS=evil' \
@@ -492,7 +483,7 @@ fi
 
 # ---- 6. a value that would close the quote is refused by its writer --------------------
 writers=0
-for f in $(python3 - <<'PY'
+for f in env_set key_limits_apply $(sed -nE 's/^([a-z_]+)\(\) \{ env_set "\$1" "\$2"; \}$/\1/p' install.sh) $(python3 - <<'PY'
 import re
 s = open("install.sh").read()
 for m in re.finditer(r"^([a-z_]+)\(\) \{[^\n]*\n(.*?)^\}", s, re.M | re.S):
@@ -503,7 +494,8 @@ PY
   writers=$((writers + 1))
   # shellcheck disable=SC2016
   { printf '%s\n' 'set -euo pipefail' 'note() { :; }' 'die() { printf "die: %s\n" "$*"; exit 9; }' "STACK_DIR='$d/set'"
-    sed -n "/^$f() {/,/^}/p" install.sh
+    sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh
+    sed -n "/^$f() {.*}\$/p; /^$f() {[^}]*\$/,/^}/p" install.sh
     printf '%s\n' 'KEY_LIMITS_SET="$1=$2"' "$f \"\$@\""; } >"$d/set.sh"
   mkdir -p "$d/set"
   for v in "x'; touch ran; '" $'x\ntouch ran'; do
@@ -522,7 +514,7 @@ PY
 done
 # add_env_default with sq_, which puts the quotes on. And the answers of a run, judged before anything is changed.
 { printf '%s\n' 'set -euo pipefail' 'note() { :; }' 'die() { printf "die: %s\n" "$*"; exit 9; }'
-  sed -n '/^add_env_default() {/,/^}/p; /^sq_() {/p' install.sh
+  sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^add_env_default() {/,/^}/p; /^sq_() {/p' install.sh
   # shellcheck disable=SC2016
   printf '%s\n' 'add_env_default NAME "$(sq_ "$1")"'; } >"$d/set/add.sh"
 for v in "x'; touch ran; '" "it's" $'x\ntouch ran' $'x\r'; do

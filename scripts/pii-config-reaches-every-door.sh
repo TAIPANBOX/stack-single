@@ -96,10 +96,13 @@ fi
 
 # ---- B and C. install.sh --------------------------------------------------------
 BLOCK="$(sed -n '/^# pii-config: begin$/,/^# pii-config: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 IDB="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.sh)"
-GET="$(sed -n '/^identity_env_get() {/,/^}/p' install.sh)"
+[ -z "$IDB" ] || IDB="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$IDB"
+GET="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"
 # The PII mode is read by its own block, the way compose reads it (scripts/pii-is-shadow.sh).
 PIIB="$(sed -n '/^# pii-mode: begin$/,/^# pii-mode: end$/p' install.sh)"
+[ -z "$PIIB" ] || PIIB="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$PIIB"
 if [ -z "$BLOCK" ] || [ -z "$IDB" ] || [ -z "$GET" ] || [ -z "$PIIB" ]; then
   fail "install.sh has no pii-config block, no identity-files block, no pii-mode block or no identity_env_get, so the installer measured NOTHING"
 else
@@ -184,7 +187,7 @@ STUB
   out="$(run "$d" 'identity_env_set() { exit 7; }; pii_config_resolve; pii_config_apply' TOKENFUSE_PII_CONFIG="$good" TMPDIR="$d")"
   { grep -qxF -- "$(named "$next")" "$d/.env" && [ -s "$(kept "$d" "$next")" ]; } || fail "a run cut short before .env was written took the file the doors run on"
   # And one that stops before the file is in place has not named it: a door made from that .env would not start.
-  out="$(run "$d" 'mv() { exit 7; }; pii_config_resolve; pii_config_apply' TOKENFUSE_PII_CONFIG="$good" TMPDIR="$d")"
+  out="$(run "$d" 'mv() { case "$*" in *"/pii/new "*) exit 7 ;; esac; command mv "$@"; }; pii_config_resolve; pii_config_apply' TOKENFUSE_PII_CONFIG="$good" TMPDIR="$d")"
   [ -s "$d/pii/$(sed -n "s#^GATEWAY_PII_CONFIG='/etc/tokenfuse/pii/\(.*\)'\$#\1#p" "$d/.env")" ] || fail ".env names a file that is not in place yet"
 
   # An operator may keep the source beside the copy.

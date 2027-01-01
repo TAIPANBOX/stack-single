@@ -137,6 +137,7 @@ PY
 
 # ---- B. the installer's block --------------------------------------------------
 BLOCK="$(sed -n '/^# run-budget-ceiling: begin$/,/^# run-budget-ceiling: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ]; then
   fail "install.sh has no '# run-budget-ceiling: begin' .. '# run-budget-ceiling: end' block, so this measured nothing about the installer's half"
 elif ! grep -q '^ceiling_resolve()' <<<"$BLOCK" || ! grep -q '^ceiling_apply()' <<<"$BLOCK" || ! grep -q '^ceiling_valid()' <<<"$BLOCK"; then

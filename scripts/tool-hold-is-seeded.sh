@@ -52,6 +52,7 @@ fail() {
 	exit 1
 }
 BLOCK="$(sed -n '/^# tool-hold: begin$/,/^# tool-hold: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-judge: begin$/,/^# env-judge: end$/p; /^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if ! grep -q '^tool_hold_block() {$' <<<"$BLOCK" || ! grep -q '^tool_hold_upgrade_check() {$' <<<"$BLOCK"; then
 	printf 'FAIL: install.sh has no tool-hold block with tool_hold_block and tool_hold_upgrade_check, so the hold was NOT measured.\n'
 	exit 1
@@ -60,6 +61,7 @@ HTTP="$(sed -n '/^# argv-free-http: begin$/,/^# argv-free-http: end$/p' install.
 JOURNAL="$(sed -n '/^# install-journal: begin$/,/^# install-journal: end$/p' install.sh)"
 RISK="$(sed -n '/^# typed-risk-policy: begin$/,/^# typed-risk-policy: end$/p' install.sh)"
 SLO="$(sed -n '/^# slo-signal: begin$/,/^# slo-signal: end$/p' install.sh)"
+[ -z "$SLO" ] || SLO="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$SLO"
 STARTER="$(sed -n "/cat > policy.yaml <<'EOF'/,/^EOF\$/p" install.sh | sed '1d;$d')"
 if [ -z "$HTTP" ] || [ -z "$JOURNAL" ] || [ -z "$RISK" ] || [ -z "$SLO" ] || [ -z "$STARTER" ]; then
 	printf 'FAIL: a block this gate runs beside the hold is gone from install.sh, so the hold was NOT measured.\n'
@@ -689,6 +691,14 @@ grep -q '^   tool hold: off, grants: 0 in policy.yaml, not read through agent-al
 grep -q 'lab/one' <<<"$out" || fail "C11: agent-list with the hold off does not say what it would stop"
 out="$(real "$d" agent-allow agent://a/b ask --why 'a reason')"
 grep -q 'there is no stack here to ask' <<<"$out" || fail "C11: ./install.sh agent-allow did not enter: $(tail -3 <<<"$out")"
+cp "$d/.env" "$scratch/env.good"
+printf 'WARDRYX_ADMIN = x\n' >>"$d/.env"
+for cmd in "agent-list" "agent-allow agent://a/b ask --why r"; do
+	# shellcheck disable=SC2086
+	out="$(real "$d" $cmd)"
+	grep -q '/.env was not read: line ' <<<"$out" || fail "C11: ./install.sh ${cmd%% *} goes on with a .env compose reads another way: $(tail -3 <<<"$out")"
+done
+cp "$scratch/env.good" "$d/.env"
 grep -q '^apt-get ' "$d/state/log" && fail "C11: a command reached the package step"
 
 # ---- D. the parsers --------------------------------------------------------------------
@@ -771,7 +781,7 @@ lib() { # SCRIPT ENV...: the lifted blocks against the real wardryx, every docke
 		env -i PATH="$scratch/shim:$PATH" HOME="$e" STACK_DIR="$e" STATE="$e/state" LOG="$e/state/log" NET="${live}_core" \
 			PEP="$PEP" HTTP_WAIT=1 "$@" bash -c ". '$scratch/lib.sh'; $script"
 		printf 'rc=%s\n' "$?"
-	) 2>&1
+	) 2>&1 | tee -a "$scratch/lib.out"
 }
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
 	if [ "$(lib 'tool_hold_request GET /v1/status; printf "%s\n" "$TOOL_HOLD_STATUS"' | sed -n 1p)" = 200 ]; then ready=1; break; fi
@@ -914,6 +924,11 @@ out="$(lib "tool_hold_main agent-allow agent://a/b ask" 2>&1 || true)"
 grep -q 'needs --why' <<<"$out" || fail "E: agent-allow went on with no --why"
 out="$(lib "tool_hold_main agent-allow agent://a/b ask --why 'a \"quote'" 2>&1 || true)"
 grep -q 'needs --why' <<<"$out" || fail "E: a quote in --why reached the JSON"
+
+# A lifted function that is not there ends the call before the code under test, which then looks as if it took the input.
+if grep -q 'command not found' "$scratch/lib.out"; then
+	fail "E: the blocks were run without a function they call: $(grep -m1 'command not found' "$scratch/lib.out")"
+fi
 
 if grep -qF "$ADMIN" "$scratch/argv.log"; then
 	fail "E: a key reached a docker argument list"

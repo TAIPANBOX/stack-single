@@ -161,19 +161,16 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 printf '%s\n' "$block" >"$scratch/block.sh"
 printf '%s\n' "$genb" >"$scratch/gen.sh"
+sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh >"$scratch/read.sh"
 cat >"$scratch/run.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
 die() { printf '!! %s\n' "$*" >&2; exit 1; }
 note() { printf '   %s\n' "$*"; }
 chown() { printf 'chown %s\n' "$*" >>"$SCRATCH/chown.log"; }
-identity_env_get() { [ -f "$STACK_DIR/.env" ] || return 0; sed -n "s/^$1=//p" "$STACK_DIR/.env" | head -1 | sed "s/^'//; s/'\$//"; }
-identity_env_set() {
-  local tmp; tmp="$(mktemp)"
-  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf "%s='%s'\n" "$1" "$2" >>"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env"; rm -f "$tmp"
-}
+. "$SCRATCH/read.sh"
+identity_env_get() { env_get "$1"; }
+identity_env_set() { env_set "$1" "$2"; }
 . "$SCRATCH/gen.sh"
 . "$SCRATCH/block.sh"
 drills_broker_key_apply
@@ -216,13 +213,20 @@ printf "TOKENFUSE_MCP_KEYS='%s'\nGATEWAY_CLIENT_KEYS='%s'\n" "$OLD" "$GW" >"$scr
 run >/dev/null || fail "D4: a box that lost its drills-broker entry was refused"
 [ "$(entry)" = "$OLD,$(cat "$scratch/key1"):drills-broker" ] || fail "D4: the entry came back with a secret that is not the file's"
 
-# D6. a .env whose line is bare, as add_env_default writes it, keeps its line bare: the installer's own check and
-# CI read the broker's first key with sed, and a quote in front of it is a wrong key.
+# D6. a .env whose line is bare, as add_env_default writes it, keeps its line bare: CI and every release before this
+# one read the broker's first key with sed, and a quote in front of it is a wrong key after going back. Where the
+# name stands twice, the line compose reads keeps its first entry, gains one, and is the only one left.
 rm -rf "$scratch/s"; mkdir -p "$scratch/s"; : >"$scratch/chown.log"
-printf "TOKENFUSE_MCP_KEYS=%s\nGATEWAY_CLIENT_KEYS='%s'\n" "$OLD" "$GW" >"$scratch/s/.env"
+printf "TOKENFUSE_MCP_KEYS=old-line:stack-single\nexport TOKENFUSE_MCP_KEYS=%s\nGATEWAY_CLIENT_KEYS='%s'\n" "$OLD" "$GW" >"$scratch/s/.env"
 run >/dev/null || fail "D6: a box whose TOKENFUSE_MCP_KEYS line is bare was refused"
-grep -qE "^TOKENFUSE_MCP_KEYS=${OLD},[A-Za-z0-9]{40}:drills-broker\$" "$scratch/s/.env" \
-  || fail "D6: a bare TOKENFUSE_MCP_KEYS line was rewritten in another form, or lost its first entry; the first key a reader takes with sed would carry a quote"
+grep -qE "^TOKENFUSE_MCP_KEYS=${OLD},[A-Za-z0-9]{40}:drills-broker\$" "$scratch/s/.env" && [ "$(grep -c 'TOKENFUSE_MCP_KEYS=' "$scratch/s/.env")" = 1 ] \
+  || fail "D6: a bare TOKENFUSE_MCP_KEYS line was rewritten in another form, or lost its first entry, or another line of the name is left; the first key a reader takes with sed would carry a quote"
+# What an earlier release makes of it (v1.6.4's own line): the key the broker holds, with nothing in front.
+[ "$(sed -n 's/^TOKENFUSE_MCP_KEYS=\([^:]*\):.*/\1/p' "$scratch/s/.env" | head -1)" = "${OLD%%:*}" ] || fail "D6: an earlier release reads another broker key from this .env, so going back fails"
+# A value the shell or compose would read another way without quotes keeps them.
+printf "TOKENFUSE_MCP_KEYS='%s,a b:mine'\nGATEWAY_CLIENT_KEYS='%s'\n" "$OLD" "$GW" >"$scratch/s/.env"
+run >/dev/null || fail "D6: a box with an entry that needs quotes was refused"
+grep -qE "^TOKENFUSE_MCP_KEYS='${OLD},a b:mine,[A-Za-z0-9]{40}:drills-broker'\$" "$scratch/s/.env" || fail "D6: a value that needs quotes lost them"
 
 # D5. the refusals
 refused() { # LABEL KEYS GW NEEDLE

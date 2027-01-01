@@ -28,6 +28,7 @@ if [ ! -f compose.yaml ] || [ ! -f install.sh ]; then
 fi
 
 BLOCK="$(sed -n '/^# trailryx-root-pin: begin$/,/^# trailryx-root-pin: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 
 # ---- A. install.sh, static -------------------------------------------------------------
 if [ -z "$BLOCK" ]; then

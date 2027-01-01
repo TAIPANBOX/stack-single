@@ -129,6 +129,7 @@ sys.exit(1 if bad else 0)
 PY
 
 BLOCK="$(sed -n '/^# slo-signal: begin$/,/^# slo-signal: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 STARTER="$(sed -n "/cat > policy.yaml <<'EOF'/,/^EOF\$/p" install.sh | sed '1d;$d')"
 if [ -z "$BLOCK" ] || ! grep -q '^slo_policy_apply()' <<<"$BLOCK"; then
 	printf 'FAIL: install.sh has no slo-signal block with slo_policy_apply, so the installer was NOT measured.\n'

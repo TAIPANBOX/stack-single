@@ -48,6 +48,7 @@ if [ ! -f install.sh ] || [ ! -f compose.yaml ]; then
 	exit 1
 fi
 BLOCK="$(sed -n '/^# running-images: begin$/,/^# running-images: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if ! grep -q '^running_images() {$' <<<"$BLOCK"; then
 	echo "FAIL: install.sh has no '# running-images:' block with running_images, so the drift check measured NOTHING."
 	exit 1

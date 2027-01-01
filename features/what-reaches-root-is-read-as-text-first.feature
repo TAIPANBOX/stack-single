@@ -80,7 +80,7 @@ Feature: what reaches the installer from outside is text until it has been read
     # -> gates-have-teeth.sh "env-sources-cleanly: the CR of a line end stays in the value"
     # -> gates-have-teeth.sh "env-sources-cleanly: a byte order mark is not taken off"
     # -> gates-have-teeth.sh "env-sources-cleanly: a setting behind a byte order mark is read past"
-    # -> gates-have-teeth.sh "env-sources-cleanly: a check reads a line of .env with its CR"
+    # -> gates-have-teeth.sh "env-reader: a plain value keeps the CR of its line"
 
   Scenario: an address in a device's config is an address or a name
     Given a WG_ENDPOINT_HOST the operator set to a host name or an IPv6 address

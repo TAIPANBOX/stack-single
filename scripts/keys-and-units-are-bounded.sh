@@ -92,12 +92,15 @@ PY
 
 # ---- B. the installer's check ------------------------------------------------------------------------
 KL="$(sed -n '/^# key-limits: begin$/,/^# key-limits: end$/p' install.sh)"
+[ -z "$KL" ] || KL="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$KL"
 GEN="$(sed -n '/^# gen: begin$/,/^# gen: end$/p' install.sh)"
 IDB="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.sh)"
 # The .env readers the block calls are defined above stack_checks (invariant 96), so they are lifted with it.
 [ -z "$IDB" ] || IDB="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$IDB"
 MINT="$(sed -n '/^# identity-mint: begin$/,/^# identity-mint: end$/p' install.sh)"
+[ -z "$MINT" ] || MINT="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$MINT"
 TOK="$(sed -n '/^# agent-tokens: begin$/,/^# agent-tokens: end$/p' install.sh)"
+[ -z "$TOK" ] || TOK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$TOK"
 DRL="$(sed -n '/^# drills-broker-key: begin$/,/^# drills-broker-key: end$/p' install.sh)"
 for pair in "KL:key-limits" "GEN:gen" "IDB:identity-files" "MINT:identity-mint" "TOK:agent-tokens" "DRL:drills-broker-key"; do
   v="${pair%%:*}"
@@ -116,8 +119,11 @@ grep -q '^  mint_budgets_resolve$' <<<"$(sed -n '/^mint_resolve() {/,/^}$/p' ins
   || fail "mint_resolve never calls mint_budgets_resolve, so UNIT_BUDGETS is taken unchecked and a bad figure reaches the minted map"
 [ "$problems" -eq 0 ] || { printf 'keys-and-units-are-bounded: %d problem(s)\n' "$problems"; exit 1; }
 
-grep -q 'mktemp -d' <<<"$(sed -n '/^key_limits_apply() {/,/^}$/p' <<<"$KL" | grep -v '^[[:space:]]*#')" \
-  || fail "key_limits_apply copies .env, which holds every secret of the box, outside a private directory (mktemp -d): a copy made with the default umask is readable by every local user"
+# The copy of .env, which holds every secret of the box, is made by env_keep alone, in the 0600 file mktemp makes.
+if grep -qE 'mktemp|cp |>"' <<<"$(sed -n '/^key_limits_apply() {/,/^}$/p' <<<"$KL")" \
+  || ! grep -qE '^  tmp="\$\(mktemp "\$env\.keys\.XXXXXX"\)"' <<<"$(sed -n '/^env_keep() {/,/^}$/p' install.sh)"; then
+  fail "key_limits_apply copies .env, which holds every secret of the box, by itself, or env_keep makes its copy without mktemp: a copy made with the default umask is readable by every local user"
+fi
 [ "$problems" -eq 0 ] || { printf 'keys-and-units-are-bounded: %d problem(s)\n' "$problems"; exit 1; }
 
 # kl DIR [VAR=VALUE...]: key_limits_resolve and mint_budgets_resolve (UNIT_BUDGETS lives with the units it budgets),

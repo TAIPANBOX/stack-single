@@ -238,6 +238,7 @@ PY
 # G. the installer mints the enrolment secret into a 0600 file, writes only its digest,
 # and writes require (never accept) with the wardryx settings.
 BLOCK="$(sed -n '/^# agent-tokens: begin$/,/^# agent-tokens: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ]; then
   fail "install.sh has no '# agent-tokens: begin' .. 'end' block, so nothing enrols an agent for a token"
 else
@@ -287,9 +288,10 @@ DRILLS_BROKER_ID="$(sed -n 's/^DRILLS_BROKER_ID="\([A-Za-z0-9._-]*\)"$/\1/p' ins
 [ -n "$DRILLS_BROKER_ID" ] || fail "H. install.sh defines no DRILLS_BROKER_ID, so the drills' key on the broker's list was not measured"
 export DRILLS_BROKER_ID
 lib="$scratch/allowlist.sh"
-for fn in client_key_ids client_key_secret identity_env_get identity_env_set static_keep_ok broker_static_ids agent_static_keys_apply; do
-  awk -v n="$fn" 'index($0, n "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' install.sh
+for fn in client_key_ids identity_env_set static_keep_ok broker_static_ids agent_static_keys_apply; do
+  awk -v n="$fn" 'index($0, n "() {") == 1 { p = 1 } p { print } p && /(^|; )}$/ { exit }' install.sh
 done >"$lib"
+sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh >>"$lib"
 if ! grep -q '^agent_static_keys_apply() {' "$lib"; then
   fail "H. agent_static_keys_apply is not in install.sh, so the allow-list was not measured"
 else
@@ -365,9 +367,10 @@ fi
 # and must write the same one. A run that widens the list on its second pass admits, without a token, the
 # keys the installer minted for the agents and the fire drills: the defect this section exists to catch.
 lib2="$scratch/tworuns.sh"
-for fn in client_key_ids client_key_secret identity_env_get identity_env_set identity_env_has static_keep_ok broker_static_ids broker_caller_binding broker_caller_hint broker_caller_covered keys_file_id_secrets identity_map_binds_id broker_callers_resolve agent_tokens_resolve agent_static_keys_apply; do
-  awk -v n="$fn" 'index($0, n "() {") == 1 { p = 1 } p { print } p && /^}$/ { exit }' install.sh
+for fn in client_key_ids identity_env_set identity_env_has static_keep_ok broker_static_ids broker_caller_binding broker_caller_hint broker_caller_covered keys_file_id_secrets identity_map_binds_id broker_callers_resolve agent_tokens_resolve agent_static_keys_apply; do
+  awk -v n="$fn" 'index($0, n "() {") == 1 { p = 1 } p { print } p && /(^|; )}$/ { exit }' install.sh
 done >"$lib2"
+sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh >>"$lib2"
 if ! grep -q '^agent_tokens_resolve() {' "$lib2" || ! grep -q '^agent_static_keys_apply() {' "$lib2"; then
   fail "I. agent_tokens_resolve or agent_static_keys_apply is not in install.sh, so two runs were not measured"
 else
@@ -495,6 +498,7 @@ sys.exit(1 if problems else 0)
 EOPYVX
 
 VX_BLOCK="$(sed -n '/^# vouchryx-signer: begin$/,/^# vouchryx-signer: end$/p' install.sh)"
+[ -z "$VX_BLOCK" ] || VX_BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$VX_BLOCK"
 if [ -z "$VX_BLOCK" ]; then
   fail "K. install.sh has no '# vouchryx-signer: begin' .. '# vouchryx-signer: end' block, so the vouchryx signer was not measured"
 else
@@ -554,6 +558,7 @@ else
   # K5. the .env the signer writes: keyryx by default with its lines and one pin, a re-run
   # that keeps a pin already there (and fetches none), and the file signer with no keyryx line.
   TYPED_BLOCK="$(sed -n '/^# typed-mode: begin$/,/^# typed-mode: end$/p' install.sh)"
+  [ -z "$TYPED_BLOCK" ] || TYPED_BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$TYPED_BLOCK"
   envrun() { # DIR, the line already in .env or "none": prints .env after the signer runs
     local d="$1" pre="$2"
     mkdir -p "$d"
@@ -631,7 +636,7 @@ else
   { sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh; printf '%s\n' "$BLOCK"; } >"$scratch/k-block.sh"
   # Invariant 88: the doors' issuers are written from this site's vouchryx issuer, which the
   # `# vouchryx-issuer:` block resolves; lifted here too, so the doors are judged as install.sh writes them.
-  sed -n '/^# vouchryx-read: begin$/,/^# vouchryx-read: end$/p; /^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh >"$scratch/k-vx.sh"
+  sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^# vouchryx-read: begin$/,/^# vouchryx-read: end$/p; /^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh >"$scratch/k-vx.sh"
   [ -s "$scratch/k-vx.sh" ] || fail "K. install.sh has no '# vouchryx-issuer:' block, so the doors' issuer was not measured"
   cat >"$scratch/k-stubs.sh" <<'STUBS'
 die()  { echo "DIE: $*"; exit 3; }

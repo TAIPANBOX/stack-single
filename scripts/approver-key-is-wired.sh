@@ -78,7 +78,7 @@ for f in compose.yaml install.sh; do
 done
 
 # ---- C. install.sh, behaviour -------------------------------------------------
-BLOCK="$(sed -n '/^# console-image: begin$/,/^# console-image: end$/p' install.sh)
+BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p; /^# console-image: begin$/,/^# console-image: end$/p' install.sh)
 $(sed -n '/^# approver-key: begin$/,/^# approver-key: end$/p' install.sh)"
 if [ -z "$BLOCK" ]; then
   fail "C. install.sh has no '# approver-key: begin' .. '# approver-key: end' block, so the approver key was not measured"

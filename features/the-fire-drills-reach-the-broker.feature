@@ -108,7 +108,7 @@ Feature: the fire drills reach this box's MCP broker with a key of its own
   Scenario: the broker's key line changes its form
     Given the installer's check and CI read the broker's first key from its .env line with sed
     When the line add_env_default wrote bare comes back in quotes
-    Then drills-reach-the-broker.sh fails, because the key read with a quote in front of it is refused 401
+    Then drills-reach-the-broker.sh fails, because the key read with a quote in front of it is refused 401, and a box that goes back to an earlier release loses its broker
     # -> gates-have-teeth.sh "drills-broker: a bare .env line comes back quoted"
 
   Scenario: a call that names no server reaches the one this box chose

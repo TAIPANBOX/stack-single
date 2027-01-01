@@ -78,6 +78,7 @@ FAKEKEY="tj_test_FAKE_not_a_real_key_9f3a1c77d20b"
 
 # ---- A. behaviour ------------------------------------------------------------
 BLOCK="$(sed -n '/^# typed-mode: begin$/,/^# typed-mode: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ]; then
   fail "install.sh has no '# typed-mode: begin' .. '# typed-mode: end' block, so this measured nothing about the risk signal"
 elif ! grep -q '^typed_resolve()' <<<"$BLOCK" || ! grep -q '^typed_apply()' <<<"$BLOCK"; then

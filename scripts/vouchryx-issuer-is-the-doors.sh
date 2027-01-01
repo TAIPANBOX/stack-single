@@ -157,7 +157,9 @@ fi
 # Both blocks: `# vouchryx-read:` (the read-only helpers and the peer check, defined before
 # stack_checks so `status` can run the check) and `# vouchryx-issuer:` (resolve and apply).
 READ_BLOCK="$(sed -n '/^# vouchryx-read: begin$/,/^# vouchryx-read: end$/p' install.sh)"
+[ -z "$READ_BLOCK" ] || READ_BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$READ_BLOCK"
 BLOCK="$(sed -n '/^# vouchryx-issuer: begin$/,/^# vouchryx-issuer: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ] || [ -z "$READ_BLOCK" ]; then
   fail "C. install.sh has no '# vouchryx-read:' or no '# vouchryx-issuer:' begin .. end block, so this gate measured NOTHING of it"
 else

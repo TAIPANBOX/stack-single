@@ -61,6 +61,10 @@ block = re.search(r"(?ms)^# dlp-unread: begin$.*?^# dlp-unread: end$", text)
 if not block:
     print("FAIL: install.sh has no '# dlp-unread: begin' .. 'end' block, so this measured NOTHING of the installer. See CLAUDE.md invariant 108.")
     sys.exit(1)
+reader = re.search(r"(?ms)^# env-read: begin$.*?^# env-read: end$", text)
+if not reader:
+    print("FAIL: install.sh has no '# env-read:' block, so nothing reads the word from .env and this measured NOTHING of the installer. See CLAUDE.md invariant 108.")
+    sys.exit(1)
 work = tempfile.TemporaryDirectory(prefix="dlp-unread-")
 KEEP = "SENTINEL=1\n"
 
@@ -76,7 +80,7 @@ def run(word=None, env=KEEP):
     if word is not None:
         e[VAR] = word
     r = subprocess.run(["bash", "-c", 'set -euo pipefail\nnote() { printf "note: %s\\n" "$*"; }\ndie() { printf "die: %s\\n" "$*"; exit 1; }\n'
-                        + block.group(0) + '\ndlp_unread_resolve\n[ -f "$STACK_DIR/.env" ] || echo SENTINEL=1 >"$STACK_DIR/.env"\ndlp_unread_apply\n'],
+                        + reader.group(0) + "\n" + block.group(0) + '\ndlp_unread_resolve\n[ -f "$STACK_DIR/.env" ] || echo SENTINEL=1 >"$STACK_DIR/.env"\ndlp_unread_apply\n'],
                        env=e, capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr, open(path, newline="").read() if os.path.exists(path) else None
 
@@ -122,7 +126,7 @@ for w in ("Note", "notes", "off", "shadow", " note", "note ", "pictures,refuse",
 
 # The image is asked by install.sh's own identity_check, with a docker that says what $LOGS holds. It asks a box
 # that holds client keys, and a first install holds them by then (section C).
-lift = [re.search(p, text) for p in (r"(?ms)^identity_env_get\(\) \{.*?^\}$", r"(?ms)^# identity-files: begin$.*?^# identity-files: end$")]
+lift = [reader] + [re.search(p, text) for p in (r"(?ms)^# identity-files: begin$.*?^# identity-files: end$",)]
 START = "tokenfuse gateway listening serving one door /v1/messages client auth: ON (1 key(s))\n"
 READS = "INFO tokenfuse: documents that no scanner reads dlp_unread=%s\n"   # crates/gateway/src/main.rs; the real image: scripts/identity-files-are-checked.sh
 

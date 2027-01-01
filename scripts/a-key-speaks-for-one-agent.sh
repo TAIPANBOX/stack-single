@@ -65,7 +65,9 @@ IDB="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.s
 # The .env readers the block calls are defined above stack_checks (invariant 96), so they are lifted with it.
 [ -z "$IDB" ] || IDB="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$IDB"
 MINT="$(sed -n '/^# identity-mint: begin$/,/^# identity-mint: end$/p' install.sh)"
+[ -z "$MINT" ] || MINT="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$MINT"
 TOK="$(sed -n '/^# agent-tokens: begin$/,/^# agent-tokens: end$/p' install.sh)"
+[ -z "$TOK" ] || TOK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$TOK"
 DRL="$(sed -n '/^# drills-broker-key: begin$/,/^# drills-broker-key: end$/p' install.sh)"
 for pair in "GEN:gen" "IDB:identity-files" "MINT:identity-mint" "TOK:agent-tokens" "DRL:drills-broker-key"; do
   v="${pair%%:*}"

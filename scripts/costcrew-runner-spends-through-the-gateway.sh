@@ -146,6 +146,7 @@ fi
 grep -qE '^[[:space:]]*named="[^"]*\bcostcrew\b[^"]*"$' install.sh \
   || fail "C. agent_static_keys_apply does not name costcrew on the static list: the gateway refuses the crew's key under agent tokens"
 BLOCK="$(sed -n '/^# costcrew-runner: begin$/,/^# costcrew-runner: end$/p' install.sh)"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if [ -z "$BLOCK" ]; then
   fail "C. install.sh has no '# costcrew-runner: begin' .. '# costcrew-runner: end' block, so the ceiling was not measured"
 else
@@ -161,6 +162,7 @@ else
   fi
 fi
 MINT="$(sed -n '/^# identity-mint: begin$/,/^# identity-mint: end$/p' install.sh)"
+[ -z "$MINT" ] || MINT="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$MINT"
 grep -q 'mint_env_secret GATEWAY_COSTCREW_KEY' <<<"$MINT" \
   || fail "C. the identity-mint block does not mint GATEWAY_COSTCREW_KEY, so the runner would hold no client key"
 grep -q 'mint_key_entry costcrew costcrew "agent://$MINT_DOMAIN/costcrew/\*"' <<<"$MINT" \

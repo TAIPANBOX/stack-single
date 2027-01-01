@@ -109,6 +109,8 @@ jobs:
         run: ./scripts/pii-config-reaches-every-door.sh
       - name: one word for the files no scanner reads, on every gateway and across upgrades
         run: ./scripts/dlp-unread-is-the-operators.sh
+      - name: install.sh reads and writes a setting of .env on the line compose reads
+        run: ./scripts/env-has-one-reader.sh
       - name: client keys and the identity map are files, read by the gateway image before anything restarts
         run: ./scripts/identity-files-are-checked.sh
       - name: the demo issuer line is migrated exactly, and the mail TLS mode is refused before anything installs

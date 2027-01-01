@@ -641,6 +641,7 @@ if [ "$block_ok" = 1 ]; then
     # Invariant 108: the line by which the installer knows an image that reads TOKENFUSE_DLP_UNREAD is one this image
     # prints, with keys and a map, which every box has by then, a first install too.
     dlp_block="$(sed -n '/^# dlp-unread: begin$/,/^# dlp-unread: end$/p' install.sh)"
+    [ -z "$dlp_block" ] || dlp_block="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$dlp_block"
     out="$(BLOCK="$BLOCK"$'\n'"$dlp_block"$'\n''DLP_UNREAD_NOW=refuse' DOOR=main run "$(mk)" all CLIENT_KEYS_FILE=keys.txt IDENTITY_MAP_FILE=map.json)"
     if [ -z "$dlp_block" ] || [ "$(rc_of "$out")" != 0 ]; then
       fail "the gateway image does not say at start that it reads TOKENFUSE_DLP_UNREAD, so a run with refuse stops on it: $out"

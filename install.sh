@@ -356,7 +356,8 @@ env_read() { # COPY OUT
           if (c == "\"") q = ""
           else if (c == "\\") {
             if (two == "") { fault("a line joined to the next one by a backslash", "write it on one line"); break }
-            if (index("$`\"\\", two)) { val = val two; i++ } else val = val c
+            if (two != "" && index("`abfnrtv", two)) { fault("a backslash before \047" two "\047 inside double quotes, which compose and the shell read differently"); break }
+            if (index("$\"\\", two)) { val = val two; i++ } else val = val c
           }
           else if (c == "`") { fault("a command between backticks"); break }
           else if (c == "$") {
@@ -439,7 +440,7 @@ env_quotable() {
   local n
   for n in "$@"; do
     case "${!n:-}" in
-      *\'*|*$'\n'*|*$'\r'*) die "$n holds a single quote or a line break, which cannot be written to .env for both of its readers. Leave $n empty here and write that line into $STACK_DIR/.env yourself afterwards, between double quotes. Nothing was written to .env." ;;
+      *\'*|*$'\n'*|*$'\r'*|*\\) die "$n holds a single quote or a line break, or ends in a backslash, which cannot be written to .env for both of its readers. Leave $n empty here and write that line into $STACK_DIR/.env yourself afterwards, between double quotes. Nothing was written to .env." ;;
     esac
   done
 }
@@ -716,19 +717,87 @@ install_only() {
 }
 
 # env-read: begin
-# What the check of the broker's callers (broker_callers_status, CLAUDE.md invariant 75) reads .env with.
-# Defined here, before stack_checks, because `status` runs before the rest of this file is read (invariant
-# 96); the identity, mint and agent-tokens blocks below call the same two, and the gates lift this block
-# with theirs. Writes nothing.
-identity_env_get() { # NAME: what .env holds for NAME, single quotes removed
-  local v
-  [ -f "$STACK_DIR/.env" ] || return 0
-  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
-  v="${v%$'\r'}"   # a file with CR LF line ends
-  v="${v#\'}"
-  v="${v%\'}"
-  printf '%s' "$v"
+# The one reader and the one writer of .env by a setting's name (CLAUDE.md invariant 109). compose takes the last
+# line of a name, passes over `export` and blanks in front, and takes the quotes and a comment off the value, so a
+# reader that looks for the first line beginning with the bare name can judge one value while the containers run on
+# another. Defined here, before stack_checks, because `status` runs before the rest of this file is read (invariant
+# 96); every block below reads and writes through these, and the gates lift this block with theirs.
+# env_line get NAME [FILE]: the value, nothing when no line sets NAME. count: how many lines set it. drop: the file
+# without them. A value between quotes may run over several lines; a quote that is never closed is no value, and its
+# text comes back as it stands, which every check of a value refuses.
+env_line() { # get|count|drop NAME [FILE]
+  LC_ALL=C awk -v mode="$1" -v want="$2" '
+    function here() { if (mode == "drop" && found == 1 && ENVIRON["ENV_HERE"] != "") print ENVIRON["ENV_HERE"] }
+    function put(v) {
+      vals[name] = v; q = ""
+      if (name == want) { found++; got = v; here() } else if (mode == "drop") printf "%s", held
+    }
+    q != "" { s = $0 }
+    q == "" {
+      s = $0
+      if (NR == 1 && substr(s, 1, 3) == "\357\273\277") s = substr(s, 4)
+      sub(/^[ \t]+/, "", s); sub(/^export[ \t]+/, "", s)
+      if (s !~ /^[A-Za-z_][A-Za-z0-9_]*=/) { if (mode == "drop") print; next }
+      name = substr(s, 1, index(s, "=") - 1)
+      s = substr(s, length(name) + 2); sub(/^[ \t]+/, "", s)
+      held = ""; v = ""; raw = s; c = substr(s, 1, 1)
+      if (c != "\047" && c != "\"") {
+        held = $0 "\n"; sub(/\r$/, "", s); sub(/[ \t]+#.*$/, "", s); sub(/[ \t]+$/, "", s)
+        put(s); next
+      }
+      q = c; s = substr(s, 2)
+    }
+    {
+      held = held $0 "\n"; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1); two = substr(s, i + 1, 1)
+        if (c == q) { put(v); next }
+        if (q == "\"" && c == "\\" && two != "" && index("$\"\\", two)) { v = v two; i++; continue }
+        if (q == "\"" && c == "\\" && two != "" && (k = index("nrtabfv", two))) { v = v substr("\n\r\t\a\b\f\v", k, 1); i++; continue }
+        if (q == "\"" && c == "$" && match(substr(s, i + 1), /^([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])/)) {
+          len = RLENGTH; u = substr(s, i + 1, len); gsub(/[{}]/, "", u)
+          if (u in vals) { v = v vals[u]; i += len; continue }
+        }
+        v = v c
+      }
+      v = v "\n"
+    }
+    END {
+      if (q != "") { if (name == want) { found++; got = raw; here() }; if (mode == "drop") printf "%s", held }
+      if (mode == "get") printf "%s", got
+      if (mode == "count") print found + 0
+    }' "${3:-$STACK_DIR/.env}"
 }
+env_get() { # NAME [FILE]
+  [ -f "${2:-$STACK_DIR/.env}" ] || return 0
+  env_line get "$@"
+}
+env_has() { # NAME [FILE]: a line sets NAME, whatever its value (an empty value is a line too)
+  local n
+  [ -f "${2:-$STACK_DIR/.env}" ] || return 1
+  n="$(env_line count "$@")" || die "could not read ${2:-$STACK_DIR/.env} to look for $1"
+  [ "$n" -gt 0 ]
+}
+# env_keep NAME [LINE [here]]: LINE at the end, or `here` where the first of them stood, in place of every line that set NAME, or none of them. The new file is whole before it
+# takes the old one's place, with its owner and mode, so a full disk or a .env that cannot be read changes nothing.
+env_keep() {
+  local tmp env="$STACK_DIR/.env"
+  tmp="$(mktemp "$env.keys.XXXXXX")" || die "could not make a file beside $env to update it, and it is as it was"
+  if { [ ! -e "$env" ] || { cp -p "$env" "$tmp" && ENV_HERE="${3:+$2}" env_line drop "$1" >"$tmp"; }; } \
+    && { [ -z "${2:-}" ] || [ -n "${3:-}" ] || printf '%s\n' "$2" >>"$tmp"; } && mv -f "$tmp" "$env"; then return 0; fi
+  rm -f "$tmp"
+  die "could not read or write $env to update it, and it is as it was. Is the disk full?"
+}
+env_set() { # NAME VALUE: the one line of NAME, single-quoted
+  # compose takes a backslash before the closing quote for an escape, and then refuses the whole file.
+  case "$2" in *\'*|*$'\n'*|*$'\r'*|*\\) die "the value for $1 holds a quote or a line break, or ends in a backslash, so it was not written to .env" ;; esac
+  env_keep "$1" "$1='$2'"
+}
+env_drop() { # NAME...: no line of any of them
+  local n
+  for n in "$@"; do env_keep "$n"; done
+}
+identity_env_get() { env_get "$1"; }
 
 # SPEC ID: the secret of the entry for key id ID in a secret:key_id,... list, nothing when there is none.
 client_key_secret() {
@@ -747,15 +816,7 @@ client_key_secret() {
 # Writes nothing. The `# vouchryx-issuer:` block below resolves and writes; the gates lift both.
 VX_ISSUER_DEFAULT='http://vouchryx:4310'
 
-vx_env_get() { # NAME: what .env holds for NAME, single quotes removed
-  local v
-  [ -f "$STACK_DIR/.env" ] || return 0
-  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
-  v="${v%$'\r'}"   # a file with CR LF line ends
-  v="${v#\'}"
-  v="${v%\'}"
-  printf '%s' "$v"
-}
+vx_env_get() { env_get "$1"; }
 
 # URL: what vouchryx's own validIssuerURL accepts, narrowed to plain text for the
 # shell that sources .env: http or https, a host (a name or a bracketed IPv6
@@ -770,12 +831,11 @@ vx_issuer_ok() {
   [ "${#1}" -le 255 ] && [[ "$1" =~ $re ]]
 }
 
-# NAME: true when .env holds more than one line for NAME. compose and the shell that
-# sources .env take the last; vx_env_get reads the first, so two would let a check pass
-# on a line nothing uses.
+# NAME: true when .env holds more than one line for NAME. The last one holds, and the one above it says
+# something else to whoever opens the file, so a setting two sites agree on is asked to have one.
 vx_env_twice() {
   [ -f "$STACK_DIR/.env" ] || return 1
-  [ "$(grep -c "^$1=" "$STACK_DIR/.env")" -gt 1 ]
+  [ "$(env_line count "$1")" -gt 1 ]
 }
 
 # URL: a peer site's issuer, narrower than this site's own and the rule the cluster launcher applies
@@ -933,7 +993,7 @@ vx_peer_check() {
   local v own peer spec wl af dig f jf why enrolled want rest rurl
   for v in VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_AGENTS VOUCHRYX_PEER_JWKS_SHA256 VOUCHRYX_WORKLOAD_ISSUERS VOUCHRYX_AGENTS_FILE VOUCHRYX_AGENTS VOUCHRYX_TRUSTED_ISSUERS VOUCHRYX_PEER_REVOCATIONS VOUCHRYX_PEER_REVOCATIONS_URL; do
     ! vx_env_twice "$v" \
-      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and this check would read the first. Keep one line. Nothing was started."
+      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and the one above it says something else. Keep one line. Nothing was started."
   done
   own="$(vx_env_get VOUCHRYX_ISSUER)"
   [ -n "$own" ] || own="$VX_ISSUER_DEFAULT"
@@ -1448,7 +1508,8 @@ if compose_has tokenfuse-mcp-broker && compose_has typryx; then
   }
   # Read by the checks below, inside a string they eval, where shellcheck does not look.
   # shellcheck disable=SC2034
-  MCP_BROKER_KEY="$(sed -n "s/^TOKENFUSE_MCP_KEYS='\{0,1\}\([^:']*\):.*/\1/p" .env 2>/dev/null | head -1)"
+  MCP_BROKER_KEY="$(env_get TOKENFUSE_MCP_KEYS .env)"
+  case "$MCP_BROKER_KEY" in *:*) MCP_BROKER_KEY="${MCP_BROKER_KEY%%:*}" ;; *) MCP_BROKER_KEY="" ;; esac
   # Named "reaches typryx", not "answers": the MCP wire reports an upstream
   # refusal as a JSON-RPC error object over HTTP 200, so this proves only that
   # the broker is up, authenticated the caller and forwarded to typryx.
@@ -1779,7 +1840,7 @@ drift_source() { # SERVICE PIN
   IFS='|' read -r _ var drift_default <<<"$row"
   if [ "$2" = "$drift_default" ]; then
     drift_src=compose
-  elif [ -n "$var" ] && grep -q -- "^$var=" .env 2>/dev/null; then
+  elif [ -n "$var" ] && env_has "$var" .env; then
     drift_src='.env override'
   elif [ -f compose.override.yaml ]; then
     drift_src=compose.override.yaml
@@ -2403,7 +2464,7 @@ browser_profile_status() {
 #
 # STACK_VERSION is what the journal records: the newest docs/releases/vX.Y.Z.md, the same
 # number as x-stack-version in compose.yaml (scripts/version-is-one-number.sh).
-STACK_VERSION="1.29.0"
+STACK_VERSION="1.29.1"
 # Raised only when an older tree has become unsafe to run on a box that ran this one, and
 # only with a line in that release's notes that starts `security:` or `irreversible:` and
 # names `rollback index N` (scripts/rollback-floor.sh).
@@ -2598,15 +2659,7 @@ NET="${NET:-agent-stack_core}"
 TOOL_HOLD_POLICY_CHANGED=0
 TOOL_HOLD_PREVIEW_READ=""
 TOOL_HOLD_PREVIEW_DROPPED=0
-tool_hold_env_get() { # NAME: what .env holds for NAME, single quotes removed
-  local v
-  [ -f "$STACK_DIR/.env" ] || return 0
-  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
-  v="${v%$'\r'}"   # a file with CR LF line ends
-  v="${v#\'}"
-  v="${v%\'}"
-  printf '%s' "$v"
-}
+tool_hold_env_get() { env_get "$1"; }
 tool_hold_resolve() { # reads TOOL_HOLD, then .env; sets TOOL_HOLD_ON and TOOL_HOLD_SAID
   local on="${TOOL_HOLD:-}"
   TOOL_HOLD_SAID="$on"
@@ -3241,6 +3294,7 @@ tool_hold_main() {
   [ -f "$STACK_DIR/.env" ] || die "nothing is installed in $STACK_DIR (there is no .env there). Set STACK_DIR if it lives elsewhere. Nothing was changed."
   [ -r "$STACK_DIR/.env" ] || die "$STACK_DIR/.env is not readable by this user: it holds the box's keys, mode 0600. Run this as root. Nothing was changed."
   EXPLAINED=1
+  env_preflight
   if [ "$cmd" = agent-list ]; then
     tool_hold_status
     tool_hold_print_grants
@@ -3704,7 +3758,7 @@ keys_pins_apply() { # KEY
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     lines+=("$line")
-    # That line and no other for the name: compose takes the last one, and this script the first.
+    # That line and no other for the name: the last one holds, and another above it would say something else.
     [ "$(grep -E "^[[:space:]]*(export[[:space:]]+)?${line%%=*}=" "$STACK_DIR/.env")" = "$line" ] || wrong=1
   done <<<"$(keys_pins_of "$1")"
   [ "$wrong" = 1 ] || return 0
@@ -5628,7 +5682,7 @@ if [ "${1:-}" = secrets ]; then shift; secrets_main "${@:-usage}"; fi
 [ "$(id -u)" = "0" ] || die "run as root: this installs packages and a firewall rule."
 env_preflight
 # What the environment gives for the notifications is judged here, and what a person types where it is asked.
-grep -q '^ALERT_TO=' "$STACK_DIR/.env" 2>/dev/null || env_quotable ALERT_TO SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASS SMTP_TLS
+env_has ALERT_TO || env_quotable ALERT_TO SMTP_HOST SMTP_FROM SMTP_USER SMTP_PASS SMTP_TLS
 [ -r /etc/os-release ] || die "no /etc/os-release: this expects Debian or Ubuntu."
 # shellcheck disable=SC1091  # lives on the target machine, not in this repo
 . /etc/os-release
@@ -6076,15 +6130,7 @@ TYPED_OWNED=(TYPRYX_BACKEND TYPRYX_JEV_KEY_FILE TYPRYX_OPENAI_URL TYPRYX_OPENAI_
 # survives a change of mode, like the training log.
 TYPED_RISK_OWNED=(TYPED_RISK_SIGNAL TYPED_RISK_WARDRYX_MODE TYPED_RISK_WARDRYX_URL)
 
-typed_env_get() { # NAME: what .env holds for NAME, single quotes removed
-  local v
-  [ -f "$STACK_DIR/.env" ] || return 0
-  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
-  v="${v%$'\r'}"   # a file with CR LF line ends
-  v="${v#\'}"
-  v="${v%\'}"
-  printf '%s' "$v"
-}
+typed_env_get() { env_get "$1"; }
 
 # A readable regular file with something other than whitespace in it. Prints
 # nothing: what is in the file is the one thing this block never shows.
@@ -6098,24 +6144,9 @@ typed_url_ok() {
   [[ "$1" =~ $re ]]
 }
 
-typed_set_env() { # NAME VALUE: replace or add NAME in .env, single-quoted
-  local tmp
-  case "$2" in *\'*|*$'\n'*|*$'\r'*) die "the value for $1 holds a quote or a line break, so it was not written to .env" ;; esac
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf "%s='%s'\n" "$1" "$2" >>"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
-}
+typed_set_env() { env_set "$1" "$2"; }
 
-typed_forget_env() { # NAME...: drop these lines from .env
-  local tmp pat
-  pat="^($(IFS='|'; printf '%s' "$*"))="
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -Ev "$pat" "$STACK_DIR/.env" || true; } >"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
-}
+typed_forget_env() { env_drop "$@"; }
 
 # SRC DST: a copy of a key file the container can read and nothing else can
 # change. A copy rather than a mount of the operator's own file, because a bind
@@ -6373,15 +6404,7 @@ typed_apply() {
 SLO_EVENTS_FILE=/var/lib/stack/events/verdryx.ndjson
 SLO_SIGNAL_ON=1
 SLO_HOLD_RULE_TARGET='*'
-slo_env_get() { # NAME: what .env holds for NAME, single quotes removed
-  local v
-  [ -f "$STACK_DIR/.env" ] || return 0
-  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
-  v="${v%$'\r'}"   # a file with CR LF line ends
-  v="${v#\'}"
-  v="${v%\'}"
-  printf '%s' "$v"
-}
+slo_env_get() { env_get "$1"; }
 slo_resolve() { # reads SLO_SIGNAL and SLO_HOLD_TARGET, then .env; sets SLO_SIGNAL_ON and SLO_HOLD_RULE_TARGET
   local on="${SLO_SIGNAL:-}" target="${SLO_HOLD_TARGET:-}"
   [ -n "$on" ] || on="$(slo_env_get SLO_SIGNAL)"
@@ -6421,13 +6444,7 @@ slo_target_check() { # LIST: none, one agent glob, or comma-separated agent glob
     case "$seen" in *,agent://\*,*) die "$msg" ;; esac
   fi
 }
-slo_env_drop() { # NAME: remove NAME from .env
-  local tmp
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
-}
+slo_env_drop() { env_drop "$1"; }
 slo_apply() { # writes the choice to .env; compose hands wardryx the path
   typed_set_env SLO_SIGNAL "$SLO_SIGNAL_ON"
   # Every agent is kept as agent://*, the form each release reads, so a rollback finds nothing it refuses.
@@ -6546,17 +6563,12 @@ ceiling_valid() { # VALUE: digits, optionally a point and 1-6 digits, above zero
 }
 
 ceiling_resolve() {
-  local saved=""
+  local saved
   CEILING_SET="${RUN_BUDGET_CEILING_USD:-}"
   if [ -n "$CEILING_SET" ] && ! ceiling_valid "$CEILING_SET"; then
     die "RUN_BUDGET_CEILING_USD must be a positive number of US dollars with at most six decimals (5 or 2.50, never 0, a sign or an exponent): tokenfuse refuses to start on anything else. Nothing was installed."
   fi
-  if [ -f "$STACK_DIR/.env" ]; then
-    saved="$(sed -n "/^RUN_BUDGET_CEILING_USD=/{s///p;q;}" "$STACK_DIR/.env")"
-    saved="${saved%$'\r'}"
-    saved="${saved#\'}"
-    saved="${saved%\'}"
-  fi
+  saved="$(env_get RUN_BUDGET_CEILING_USD)"
   if [ -n "$saved" ] && ! ceiling_valid "$saved"; then
     die ".env holds a RUN_BUDGET_CEILING_USD that is not a positive number of dollars with at most six decimals, so the gateway would refuse to start. Fix or remove that line. Nothing was changed."
   fi
@@ -6564,13 +6576,8 @@ ceiling_resolve() {
 
 # Write the decision where compose reads it. Called once .env exists.
 ceiling_apply() {
-  local tmp
   [ -n "$CEILING_SET" ] || return 0
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^RUN_BUDGET_CEILING_USD=" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf 'RUN_BUDGET_CEILING_USD=%s\n' "$CEILING_SET" >>"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
+  env_keep RUN_BUDGET_CEILING_USD "RUN_BUDGET_CEILING_USD=$CEILING_SET"
   note "run-budget ceiling: $CEILING_SET USD per run (a caller-declared budget above it is clamped; a Cloud budget is not)"
 }
 # run-budget-ceiling: end
@@ -6606,8 +6613,8 @@ key_limits_resolve() {
     if [ -n "$v" ]; then
       key_limit_valid "$kind" "$v" || die "$name is not a value tokenfuse reads (KEY_RPS: calls a second above 0 and at most 1000000, at most three decimals; KEY_BURST: 1 to 1000000; KEY_CONCURRENCY: a whole number 1 to 1000000). Its value is not printed. Nothing was installed."
       KEY_LIMITS_SET="$KEY_LIMITS_SET$name=$v"$'\n'
-    elif [ -f "$STACK_DIR/.env" ]; then
-      saved="$(sed -n "/^$name=/{s///p;q;}" "$STACK_DIR/.env")"; saved="${saved%$'\r'}"; saved="${saved#\'}"; saved="${saved%\'}"
+    else
+      saved="$(env_get "$name")"
       [ -z "$saved" ] || key_limit_valid "$kind" "$saved" \
         || die ".env holds a $name the gateway would refuse to start on. Fix or remove that line. Nothing was changed."
     fi
@@ -6616,23 +6623,11 @@ key_limits_resolve() {
 
 # Write what this run was given where compose and the next run read it. Called once .env exists.
 key_limits_apply() {
-  local line name tmp tmpd
+  local line
   [ -n "$KEY_LIMITS_SET" ] || return 0
-  # A copy of .env holds every secret of the box: it lives in a directory only this user can enter (mktemp -d is
-  # 0700), whatever the umask, and is removed again.
-  tmpd="$(mktemp -d)" || die "could not make a temporary directory to update .env"
-  tmp="$tmpd/env"
-  cp "$STACK_DIR/.env" "$tmp" || { rm -rf "$tmpd"; die "could not read $STACK_DIR/.env"; }
   while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    name="${line%%=*}"
-    case "$line" in *\'*|*$'\r'*) rm -rf "$tmpd"; die "the value for $name holds a quote or a line break, so it was not written to .env" ;; esac
-    { grep -v "^$name=" "$tmp" || true; } >"$tmp.n"
-    printf "%s='%s'\n" "$name" "${line#*=}" >>"$tmp.n"
-    mv -f "$tmp.n" "$tmp"
+    [ -z "$line" ] || env_set "${line%%=*}" "${line#*=}"
   done <<<"$KEY_LIMITS_SET"
-  cat "$tmp" >"$STACK_DIR/.env" || { rm -rf "$tmpd"; die "could not update $STACK_DIR/.env"; }
-  rm -rf "$tmpd"
   note "per-key limits and unit budgets: kept in .env (KEY_RPS, KEY_BURST, KEY_CONCURRENCY, UNIT_BUDGETS)"
 }
 # key-limits: end
@@ -6649,17 +6644,12 @@ costcrew_ceiling_valid() { # VALUE: a decimal dollar figure, zero allowed, at mo
 }
 
 costcrew_ceiling_resolve() { # before anything is installed: the value, given or saved, must be a figure
-  local saved=""
+  local saved
   COSTCREW_CEILING_SET="${COSTCREW_CEILING:-}"
   if [ -n "$COSTCREW_CEILING_SET" ] && ! costcrew_ceiling_valid "$COSTCREW_CEILING_SET"; then
     die "COSTCREW_CEILING must be a decimal number of US dollars with at most two places, zero or more: 0, 25 or 25.00, never a sign, an exponent or a comma. Nothing was installed."
   fi
-  if [ -f "$STACK_DIR/.env" ]; then
-    saved="$(sed -n "/^COSTCREW_CEILING=/{s///p;q;}" "$STACK_DIR/.env")"
-    saved="${saved%$'\r'}"
-    saved="${saved#\'}"
-    saved="${saved%\'}"
-  fi
+  saved="$(env_get COSTCREW_CEILING)"
   if [ -n "$saved" ] && ! costcrew_ceiling_valid "$saved"; then
     die ".env holds a COSTCREW_CEILING that is not a decimal number of dollars, so the runner would refuse to start. Fix or remove that line. Nothing was changed."
   fi
@@ -6667,12 +6657,7 @@ costcrew_ceiling_resolve() { # before anything is installed: the value, given or
 }
 
 costcrew_ceiling_apply() { # once .env exists: writes the figure, replacing a line an earlier run wrote
-  local tmp
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^COSTCREW_CEILING=" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf 'COSTCREW_CEILING=%s\n' "$COSTCREW_CEILING_SET" >>"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
+  env_keep COSTCREW_CEILING "COSTCREW_CEILING=$COSTCREW_CEILING_SET"
   if [ "$COSTCREW_CEILING_SET" = 0 ]; then
     note "CostCrew runner: ceiling 0, so a run spends nothing. The runner is not started by this install."
   else
@@ -6709,17 +6694,12 @@ firewall_valid() { # VALUE: exactly one of the three modes tokenfuse reads
 }
 
 firewall_resolve() {
-  local saved=""
+  local saved
   FIREWALL_SET="${TOKENFUSE_FIREWALL:-}"
   if [ -n "$FIREWALL_SET" ] && ! firewall_valid "$FIREWALL_SET"; then
     die "TOKENFUSE_FIREWALL must be enforce, shadow or off. tokenfuse refuses to start on any other value. Nothing was installed."
   fi
-  if [ -f "$STACK_DIR/.env" ]; then
-    saved="$(sed -n "/^TOKENFUSE_FIREWALL=/{s///p;q;}" "$STACK_DIR/.env")"
-    saved="${saved%$'\r'}"
-    saved="${saved#\'}"
-    saved="${saved%\'}"
-  fi
+  saved="$(env_get TOKENFUSE_FIREWALL)"
   if [ -n "$saved" ] && ! firewall_valid "$saved"; then
     die ".env holds a TOKENFUSE_FIREWALL that is not enforce, shadow or off, which tokenfuse refuses to start on. Fix or remove that line. Nothing was changed."
   fi
@@ -6727,13 +6707,8 @@ firewall_resolve() {
 
 # Write the decision where compose reads it. Called once .env exists.
 firewall_apply() {
-  local tmp
   [ -n "$FIREWALL_SET" ] || return 0
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^TOKENFUSE_FIREWALL=" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf 'TOKENFUSE_FIREWALL=%s\n' "$FIREWALL_SET" >>"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
+  env_keep TOKENFUSE_FIREWALL "TOKENFUSE_FIREWALL=$FIREWALL_SET"
   note "agent firewall: $FIREWALL_SET (enforce is the default; shadow and off are the way back)"
 }
 # firewall-mode: end
@@ -6757,8 +6732,6 @@ firewall_resolve
 # scripts/pii-is-shadow.sh lifts this block out and runs it.)
 # pii-mode: begin
 PII_SET=""   # what this run puts in .env, "" when it says nothing
-# The line as compose reads it: blanks in front and `export` are passed over.
-PII_LINE='^[[:blank:]]*(export[[:blank:]]+)?TOKENFUSE_DLP_PII='
 
 pii_valid() { # VALUE: exactly one of the four modes tokenfuse reads
   case "$1" in
@@ -6767,15 +6740,7 @@ pii_valid() { # VALUE: exactly one of the four modes tokenfuse reads
   esac
 }
 
-# The word .env holds. The last line of the name is the one compose reads.
-pii_saved() {
-  local v
-  [ -f "$STACK_DIR/.env" ] || return 0
-  v="$(sed -nE "s/$PII_LINE//p" "$STACK_DIR/.env" | tail -n 1)"
-  v="${v%$'\r'}"
-  case "$v" in \'*\'|\"*\") v="${v:1:${#v}-2}" ;; esac
-  printf '%s' "$v"
-}
+pii_saved() { env_get TOKENFUSE_DLP_PII; }
 
 pii_resolve() {
   local saved
@@ -6791,13 +6756,8 @@ pii_resolve() {
 
 # Write the decision where compose reads it. Called once .env exists.
 pii_apply() {
-  local tmp
   [ -n "$PII_SET" ] || return 0
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -vE "$PII_LINE" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf 'TOKENFUSE_DLP_PII=%s\n' "$PII_SET" >>"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
+  env_keep TOKENFUSE_DLP_PII "TOKENFUSE_DLP_PII=$PII_SET"
   note "personal data (PII): $PII_SET (shadow is the default; off, mask and block are the other positions)"
 }
 # pii-mode: end
@@ -6814,13 +6774,11 @@ pii_resolve
 DLP_UNREAD_SET=""   # what this run puts in .env, "" when it says nothing
 DLP_UNREAD_NOW=""   # what holds after it, "" for the default
 DLP_UNREAD_SAID=""  # whether an older image was named
-# The line as compose reads it: blanks in front and `export` are passed over.
-DLP_UNREAD_LINE='^[[:blank:]]*(export[[:blank:]]+)?TOKENFUSE_DLP_UNREAD='
 
 dlp_unread_valid() { case "$1" in pictures|refuse|note) return 0 ;; *) return 1 ;; esac; }
 
 dlp_unread_resolve() {
-  local saved=""
+  local saved
   DLP_UNREAD_SET="${TOKENFUSE_DLP_UNREAD:-}"
   DLP_UNREAD_NOW="$DLP_UNREAD_SET"
   if [ -n "$DLP_UNREAD_SET" ]; then
@@ -6828,11 +6786,7 @@ dlp_unread_resolve() {
       || die "TOKENFUSE_DLP_UNREAD must be exactly pictures, refuse or note. tokenfuse refuses to start on a word it does not know. Nothing was installed."
     return 0
   fi
-  [ -f "$STACK_DIR/.env" ] || return 0
-  # The last line of the name is the one compose reads.
-  saved="$(sed -nE "s/$DLP_UNREAD_LINE//p" "$STACK_DIR/.env" | tail -n 1)"
-  saved="${saved%$'\r'}"
-  case "$saved" in \'*\'|\"*\") saved="${saved:1:${#saved}-2}" ;; esac
+  saved="$(env_get TOKENFUSE_DLP_UNREAD)"
   [ -z "$saved" ] || dlp_unread_valid "$saved" \
     || die ".env holds a TOKENFUSE_DLP_UNREAD that is not exactly pictures, refuse or note. Write the word alone, with nothing after it, or remove that line, or give the word to this run. Nothing was changed."
   DLP_UNREAD_NOW="$saved"
@@ -6840,14 +6794,8 @@ dlp_unread_resolve() {
 
 # Write the decision where compose reads it. Called once .env exists.
 dlp_unread_apply() {
-  local tmp said
-  if [ -n "$DLP_UNREAD_SET" ]; then
-    tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-    { grep -vE "$DLP_UNREAD_LINE" "$STACK_DIR/.env" || true; } >"$tmp"
-    printf 'TOKENFUSE_DLP_UNREAD=%s\n' "$DLP_UNREAD_SET" >>"$tmp"
-    cat "$tmp" >"$STACK_DIR/.env" || { rm -f "$tmp"; die "could not update $STACK_DIR/.env"; }
-    rm -f "$tmp"
-  fi
+  local said
+  [ -z "$DLP_UNREAD_SET" ] || env_keep TOKENFUSE_DLP_UNREAD "TOKENFUSE_DLP_UNREAD=$DLP_UNREAD_SET"
   case "$DLP_UNREAD_NOW" in
     note)   said="go on unread, and each answer says so" ;;
     refuse) said="are refused, pictures too" ;;
@@ -6937,15 +6885,10 @@ pii_config_resolve() {
 
 # After the gateway image has read the file (section 3e). The directory is there on every box, since compose mounts it.
 pii_config_apply() {
-  local d="$STACK_DIR/pii" name tmp
+  local d="$STACK_DIR/pii" name
   { mkdir -p "$d" && chmod 0755 "$d"; } || die "could not make $d"
   if [ "$PII_CONFIG_OFF" = 1 ]; then
-    if [ -n "$(identity_env_get GATEWAY_PII_CONFIG)" ]; then
-      tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-      { grep -v "^GATEWAY_PII_CONFIG=" "$STACK_DIR/.env" || true; } >"$tmp"
-      cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-      rm -f "$tmp"
-    fi
+    [ -z "$(identity_env_get GATEWAY_PII_CONFIG)" ] || env_drop GATEWAY_PII_CONFIG
     note "personal numbers of countries: off"
     return 0
   fi
@@ -7102,15 +7045,7 @@ identity_door() {
   done
 }
 
-identity_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted
-  local tmp
-  case "$2" in *\'*|*$'\n'*|*$'\r'*) die "the value for $1 holds a quote or a line break, so it was not written to .env" ;; esac
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf "%s='%s'\n" "$1" "$2" >>"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
-}
+identity_env_set() { env_set "$1" "$2"; }
 
 # FILE MAXBYTES: prints why FILE cannot be read as an input, nothing when it can.
 identity_file_why() {
@@ -7492,8 +7427,8 @@ mint_budgets_resolve() {
     why="$(unit_budgets_why "$UNIT_BUDGETS")"
     [ -z "$why" ] || die "UNIT_BUDGETS $why. It is unit=usd,... (for example agents=100,drills=10), each unit once; unset it to keep the budgets in force. Its value is not printed. Nothing was installed."
     KEY_LIMITS_SET="${KEY_LIMITS_SET:-}UNIT_BUDGETS=$UNIT_BUDGETS"$'\n'
-  elif [ -f "$STACK_DIR/.env" ]; then
-    saved="$(sed -n "/^UNIT_BUDGETS=/{s///p;q;}" "$STACK_DIR/.env")"; saved="${saved%$'\r'}"; saved="${saved#\'}"; saved="${saved%\'}"
+  else
+    saved="$(env_get UNIT_BUDGETS)"
     [ -z "$saved" ] || [ -z "$(unit_budgets_why "$saved")" ] \
       || die ".env holds a UNIT_BUDGETS that is not unit=usd,... over the minted units. Fix or remove that line. Nothing was changed."
   fi
@@ -7575,13 +7510,7 @@ mint_names_resolve() {
   MINT_AGENT_NAMES="${seen# }"
 }
 
-mint_env_forget() { # NAME: drop NAME's line from .env
-  local tmp
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
-}
+mint_env_forget() { env_drop "$1"; }
 
 # Section 0f, after identity_resolve and before anything is installed: whether this
 # run mints, refusing a pair that cannot work. Writes nothing.
@@ -8052,10 +7981,7 @@ client_key_ids() {
   done
 }
 
-# NAME: .env holds a line for NAME, whatever its value (an empty value is a line too).
-identity_env_has() {
-  [ -f "$STACK_DIR/.env" ] && grep -q "^$1=" "$STACK_DIR/.env"
-}
+identity_env_has() { env_has "$1"; }
 
 # FILE: the `<secret>:broker` lines of a keys file, comments and blank lines skipped. Never printed.
 keys_file_broker_lines() {
@@ -8421,16 +8347,10 @@ drills_broker_key_apply() {
     *",$secret:"*) die "the fire drills' key at the broker is also a gateway client key, which mockryx refuses to send to the broker. Remove the $DRILLS_BROKER_ID entry of TOKENFUSE_MCP_KEYS and $f, and the installer mints one. Nothing was started." ;;
   esac
   if [ "$n" = 0 ]; then
-    # In the form the line has: add_env_default writes it bare, and readers take its first key with sed.
-    if grep -q "^TOKENFUSE_MCP_KEYS='" "$STACK_DIR/.env" 2>/dev/null; then
-      identity_env_set TOKENFUSE_MCP_KEYS "${keys:+$keys,}$secret:$DRILLS_BROKER_ID"
-    else
-      tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-      { grep -v "^TOKENFUSE_MCP_KEYS=" "$STACK_DIR/.env" || true; } >"$tmp"
-      printf 'TOKENFUSE_MCP_KEYS=%s\n' "${keys:+$keys,}$secret:$DRILLS_BROKER_ID" >>"$tmp"
-      cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-      rm -f "$tmp"
-    fi
+    # Bare, as add_env_default writes it: every release before 1.29.1 takes the first key of this line with sed, and a
+    # quote in front of it is a wrong key on a box that goes back. Quotes only round a value that needs them.
+    keys="${keys:+$keys,}$secret:$DRILLS_BROKER_ID"
+    case "$keys" in *[!A-Za-z0-9._:,-]*) identity_env_set TOKENFUSE_MCP_KEYS "$keys" ;; *) env_keep TOKENFUSE_MCP_KEYS "TOKENFUSE_MCP_KEYS=$keys" ;; esac
   fi
   mkdir -p "$STACK_DIR/drills" || die "could not make $STACK_DIR/drills for the drills' broker key"
   chmod 0755 "$STACK_DIR/drills" || die "could not set the mode of $STACK_DIR/drills"
@@ -8710,23 +8630,9 @@ VX_ISSUER_NEW=""        # the issuer this run named, "" when it named none
 VX_PEER_AUDIENCE=""     # the peer issuer agents here may address after this run, "" none
 VX_PEER_AUDIENCE_SET="" # what this run said: "" nothing, a URL, or none
 
-vx_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted
-  local tmp
-  case "$2" in *\'*|*$'\n'*|*$'\r'*) die "the value for $1 holds a quote or a line break, so it was not written to .env" ;; esac
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf "%s='%s'\n" "$1" "$2" >>"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
-}
+vx_env_set() { env_set "$1" "$2"; }
 
-vx_env_forget() { # NAME: drop NAME's line from .env
-  local tmp
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
-}
+vx_env_forget() { env_drop "$1"; }
 
 # Section 0, before anything is installed: this site's issuer and its peer
 # audience, refused here, naming what is wrong, with nothing touched. AGENT_TOKENS_ON
@@ -9051,7 +8957,7 @@ vx_doors_issuer_check() {
   local own v door peer
   for v in VOUCHRYX_ISSUER TOKENFUSE_DELEGATION_ISSUER WARDRYX_AGENT_TOKEN_ISSUER VOUCHRYX_PEER_AUDIENCE; do
     ! vx_env_twice "$v" \
-      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and this check would read the first. Keep one line. Nothing was started."
+      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and the one above it says something else. Keep one line. Nothing was started."
   done
   own="$(vx_env_get VOUCHRYX_ISSUER)"
   [ -n "$own" ] || own="$VX_ISSUER_DEFAULT"
@@ -9105,33 +9011,11 @@ DOOR_SET=""           # what this run said: "" nothing, 1 on, 0 off
 DOOR_UPSTREAM=""      # the endpoint the door forwards to after this run
 DOOR_UPSTREAM_NEW=""  # the endpoint this run named, "" when it named none
 
-door_env_get() { # NAME: what .env holds for NAME, single quotes removed
-  local v
-  [ -f "$STACK_DIR/.env" ] || return 0
-  v="$(sed -n "/^$1=/{s///p;q;}" "$STACK_DIR/.env")"
-  v="${v%$'\r'}"   # a file with CR LF line ends
-  v="${v#\'}"
-  v="${v%\'}"
-  printf '%s' "$v"
-}
+door_env_get() { env_get "$1"; }
 
-door_env_set() { # NAME VALUE: replace or add NAME in .env, single-quoted
-  local tmp
-  case "$2" in *\'*|*$'\n'*|*$'\r'*) die "the value for $1 holds a quote or a line break, so it was not written to .env" ;; esac
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  printf "%s='%s'\n" "$1" "$2" >>"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
-}
+door_env_set() { env_set "$1" "$2"; }
 
-door_env_forget() { # NAME: drop NAME's line from .env
-  local tmp
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^$1=" "$STACK_DIR/.env" || true; } >"$tmp"
-  cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
-  rm -f "$tmp"
-}
+door_env_forget() { env_drop "$1"; }
 
 # URL: an http or https endpoint with a host, ending in /chat/completions, and
 # nothing more: no credentials, no query, no fragment, and no space, quote or
@@ -9539,7 +9423,7 @@ SMTP_USER="${SMTP_USER:-}"
 SMTP_PASS="${SMTP_PASS:-}"
 SMTP_TLS="${SMTP_TLS:-}"
 ALERT_CONFIGURED_NOW=0
-if grep -q '^ALERT_TO=' .env 2>/dev/null; then
+if env_has ALERT_TO .env; then
   note "notifications already configured in .env, left as is"
 elif [ -n "$ALERT_TO" ]; then
   note "notifications configured from the environment"
@@ -9802,17 +9686,13 @@ local_images_settle() {
   while read -r var name; do
     [ -n "$var" ] || continue
     want="stack.invalid/$name:dev"
-    # The last line, which is the one compose takes, without its quotes.
-    cur="$(sed -n "s/^$var=//p" "$STACK_DIR/.env" | tail -1)"
-    cur="${cur%$'\r'}"
-    cur="${cur#[\'\"]}"
-    cur="${cur%[\'\"]}"
+    cur="$(env_get "$var")"
     case "$cur" in
       "stack/$name:dev"|"$want") ;;
       stack/genaryx-console:dev) [ "$var" = CONSOLE_IMAGE ] || continue ;; # the console's tag before 1.15.0
       "") # no line yet: a build writes one, as it always has, and leaves an empty one alone
         [ -n "$BUILD_FROM_SOURCE" ] || continue
-        if grep -q "^$var=" "$STACK_DIR/.env"; then continue; fi
+        if env_has "$var"; then continue; fi
         ;;
       *) continue ;;
     esac
@@ -9978,7 +9858,7 @@ host_or_address "$GATEWAY_BIND" || die "GATEWAY_BIND must be an address of this 
 
 say "credentials"
 wg_endpoint_had=0
-if grep -q '^WG_ENDPOINT_HOST=' .env 2>/dev/null; then wg_endpoint_had=1; fi
+if env_has WG_ENDPOINT_HOST .env; then wg_endpoint_had=1; fi
 if [ -s .env ]; then
   note ".env already exists, left as is"
 else
@@ -10042,9 +9922,9 @@ fi
 # other entry and every other line stay as they were, and the file keeps its mode.
 wardryx_gateway_role() {
   [ -s .env ] || return 0
-  local gw keys new tmp
-  gw="$(sed -n 's/^WARDRYX_GATEWAY=//p' .env | head -n 1 | tr -d "'\"\r")"
-  keys="$(sed -n 's/^WARDRYX_KEYS=//p' .env | head -n 1 | tr -d "'\"\r")"
+  local gw keys new
+  gw="$(env_get WARDRYX_GATEWAY .env)"
+  keys="$(env_get WARDRYX_KEYS .env)"
   [ -n "$gw" ] && [ -n "$keys" ] || return 0
   new="$(printf '%s' "$keys" | awk -v gw="$gw" -F, '
     {
@@ -10067,11 +9947,7 @@ wardryx_gateway_role() {
       printf "%s", out
     }')"
   [ "$new" != "$keys" ] || return 0
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  awk -v v="$new" '/^WARDRYX_KEYS=/ && !done { print "WARDRYX_KEYS=" v; done = 1; next } { print }' .env >"$tmp" \
-    || die "could not read .env to update WARDRYX_KEYS"
-  cat "$tmp" >.env || die "could not update .env"
-  rm -f "$tmp"
+  env_keep WARDRYX_KEYS "WARDRYX_KEYS=$new" here   # every other line stays where it was
   note "WARDRYX_KEYS: the gateway's entry moves from viewer to pep (its secret is unchanged)"
 }
 # wardryx-role: end
@@ -10085,9 +9961,10 @@ wardryx_gateway_role
 # operator's own edits untouched while letting the stack grow.
 add_env_default() {
   local name="$1" value="$2"
-  grep -q "^${name}=" .env 2>/dev/null && return 0
+  env_has "$name" .env && return 0
   # sq_ put a quote at each end; a third one, or a line break, would end the value early for a reader.
-  case "$value" in "'"*"'"*"'"|*$'\n'*|*$'\r'*) die "the value for $name holds a quote or a line break, so it was not written to .env" ;; esac
+  case "$value" in "'"*"'"*"'"|*$'\n'*|*$'\r'*|*"\\'") die "the value for $name holds a quote or a line break, or ends in a backslash, so it was not written to .env" ;; esac
+  [ -z "$(tail -c 1 .env)" ] || echo >>.env   # a file a person saved without its last line break
   printf '%s=%s\n' "$name" "$value" >>.env
   note "added $name to .env (new in this release)"
 }
@@ -10178,7 +10055,7 @@ add_env_default SCOPYX_KEYS "$(gen 40)=agent://local.invalid/default-agent"
 # would fail every decision as unauthenticated, and it would fail CLOSED, so the
 # symptom would be "nothing can fetch" with a reason pointing at the policy
 # plane. Invariant 2 of this repo, works twice untouched, is exactly this.
-WARDRYX_GATEWAY_SECRET="${WARDRYX_GATEWAY_SECRET:-$(sed -n 's/^WARDRYX_GATEWAY=//p' .env 2>/dev/null | head -1 | tr -d "'\r")}"
+WARDRYX_GATEWAY_SECRET="${WARDRYX_GATEWAY_SECRET:-$(env_get WARDRYX_GATEWAY .env)}"
 [ -n "$WARDRYX_GATEWAY_SECRET" ] || die "could not find WARDRYX_GATEWAY in .env, so scopyx would be given an empty credential for the policy plane"
 add_env_default SCOPYX_WARDRYX_KEY "$(sq_ "$WARDRYX_GATEWAY_SECRET")"
 # Finite, and lower than scopyx's own default of 500. This is a real box
@@ -10215,7 +10092,10 @@ add_env_default TOKENFUSE_MCP_KEYS "$(gen 40):stack-single"
 # Read back from .env rather than kept in this shell's memory, for
 # WARDRYX_GATEWAY_SECRET's own reason above: TYPRYX_KEYS is generated inside
 # the block that writes .env for the first time, which a re-run skips.
-TYPRYX_KEY_BARE="${TYPRYX_KEY_BARE:-$(sed -n 's/^TYPRYX_KEYS=\([^=]*\)=.*/\1/p' .env 2>/dev/null | head -1)}"
+if [ -z "${TYPRYX_KEY_BARE:-}" ]; then
+  TYPRYX_KEY_BARE="$(env_get TYPRYX_KEYS .env)"
+  case "$TYPRYX_KEY_BARE" in *=*) TYPRYX_KEY_BARE="${TYPRYX_KEY_BARE%%=*}" ;; *) TYPRYX_KEY_BARE="" ;; esac
+fi
 [ -n "$TYPRYX_KEY_BARE" ] || die "could not find TYPRYX_KEYS in .env, so the broker would be given an empty secret for the typed plane"
 add_env_default TOKENFUSE_MCP_SECRETS "typryx_key=$TYPRYX_KEY_BARE"
 # Quoted: `|` is a pipe to a shell, so unquoted this line ran `ask_freeform` and
@@ -10383,11 +10263,7 @@ approver_jwks_apply() { # before `up`: writes the console's public key set and t
 console_revoke_key_prepare() {
   local rdir="$STACK_DIR/console-revoke" key want tmp
   key="$rdir/revoke.key"
-  # Read here rather than through typed_env_get, so the block stands on its own (a gate lifts this section).
-  want="$(sed -n "/^CONSOLE_REVOKE_KEY=/{s///p;q;}" "$STACK_DIR/.env")"
-  want="${want%$'\r'}"
-  want="${want#\'}"
-  want="${want%\'}"
+  want="$(env_get CONSOLE_REVOKE_KEY)"
   [ -n "$want" ] || die "no CONSOLE_REVOKE_KEY in .env, so the console's revoke button would have no key. Run ./install.sh again; it mints one."
   mkdir -p "$rdir" || die "could not create $rdir"
   { chown 0:10001 "$rdir" && chmod 0710 "$rdir"; } || die "could not give $rdir to root with the console's group (0:10001), mode 0710"
@@ -10883,7 +10759,7 @@ chmod 0755 closure || die "could not set the mode of ./closure"
 if [ "${WITH_CLOSURE:-}" = "1" ]; then
   add_env_default CLOSURE_SECRET "$(gen 48)"
   add_env_default CLOSURE_SECRET_FILE /run/closure/secret
-  closure_secret="$(sed -n 's/^CLOSURE_SECRET=//p' .env | tail -n 1 | tr -d '\r')"
+  closure_secret="$(env_get CLOSURE_SECRET .env)"
   [ "${#closure_secret}" -ge 32 ] \
     || die "CLOSURE_SECRET in .env is shorter than 32 characters; remove that line and re-run with WITH_CLOSURE=1"
   ( umask 077; printf '%s' "$closure_secret" >closure/secret.tmp ) \
@@ -11262,7 +11138,7 @@ trailryx_pin_apply() { # writes TRAILRYX_KEYRYX_KID into .env once; a box with t
     keyryx_up || die "could not start keyryx."
     return 0
   fi
-  kid="$(grep -E '^TRAILRYX_KEYRYX_KID=.' "$STACK_DIR/.env" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d '\r' || true)"
+  kid="$(env_get TRAILRYX_KEYRYX_KID)"
   if [ -n "$kid" ]; then
     note "record seal: keeps the pinned trailryx-root kid in .env (./install.sh keys rotate moves it)"
     keyryx_up || die "could not start keyryx, which holds trailryx-root for the record seal."
@@ -11280,7 +11156,7 @@ trailryx_pin_apply() { # writes TRAILRYX_KEYRYX_KID into .env once; a box with t
     sleep 1
   done
   # A kid is base64url characters only, so one plain line is exact.
-  printf 'TRAILRYX_KEYRYX_KID=%s\n' "$kid" >>"$STACK_DIR/.env"
+  env_keep TRAILRYX_KEYRYX_KID "TRAILRYX_KEYRYX_KID=$kid"
   note "record seal: pinned the kid of keyryx's trailryx-root set (TRAILRYX_KEYRYX_KID in .env, kept on every run)"
 }
 # trailryx-root-pin: end
@@ -11623,7 +11499,7 @@ if compose_has tokenfuse-mcp-broker; then
     jev)       note "answers come from Jev: the fields each question names leave this box for api.typesafe.ai" ;;
     own-model) note "answers come from your own model at $TYPED_URL: nothing else leaves this box" ;;
   esac
-  if grep -q '^TYPRYX_TRAINING_DIR=' "$STACK_DIR/.env" 2>/dev/null; then
+  if env_has TYPRYX_TRAINING_DIR; then
     note "the local training log is on, on this box only: post a human truth for an answer to /v1/outcome,"
     note "  then run typryx export --training in the typryx container (README: Your own model, on your own data)"
   fi

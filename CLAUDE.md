@@ -74,6 +74,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/pii-is-shadow.sh
 ./scripts/pii-config-reaches-every-door.sh
 ./scripts/dlp-unread-is-the-operators.sh
+./scripts/env-has-one-reader.sh
 ./scripts/identity-files-are-checked.sh
 ./scripts/demo-issuer-and-smtp-tls.sh
 ./scripts/checks-survive-a-closed-pipe.sh
@@ -206,6 +207,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 104 The quality drift check runs on a box that names a baseline, and on no other.
 - 68 A tree below the box's rollback index is refused before anything changes, the floor moves only after a run with no failed check, and this is a guard against mistakes.
 - 76 The installer downloads the stack-k8s tree only when it builds from source, and outside that branch it unpacks and runs nothing it fetched without a check of a hash or a signature.
+- 109 `install.sh` has one reader and one writer of `.env` by a setting's name, and the reader gives the value compose gives.
 - 81 A run that finds no `.env` never writes a fresh one over a stack whose volumes are already on the box, unless the operator says so.
 - 84 A piped install runs the latest release's tree, and only once that tree's cosign bundle checks against this repository's release workflow on that tag; `main` only by name.
 - 101 What reaches the installer from outside is read as text and root never runs it, and root writes to no temporary name another user could have made first.
