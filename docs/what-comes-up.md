@@ -181,7 +181,7 @@ On an installed box, set `TOKENFUSE_DLP_PII` in `/opt/agent-stack/.env` and run
 `off`, `shadow`, `mask` and `block`, and so does tokenfuse, which exits at start on a
 value it cannot read rather than switching detection off.
 
-Personal numbers of thirteen countries are off until you name a file of them, once for every gateway and the MCP broker: `TOKENFUSE_PII_CONFIG=/path/pii.json ./install.sh`. The file is TokenFuse's ([what it may hold](https://github.com/TAIPANBOX/tokenfuse/blob/v1.42.0/docs/13-security-hardening.md)); it is kept in `/opt/agent-stack/pii/` on later runs, a changed one makes the doors anew, and `TOKENFUSE_PII_CONFIG=off` ends it.
+Personal numbers of thirteen countries are off until you name a file of them, once for every gateway and the MCP broker: `TOKENFUSE_PII_CONFIG=/path/pii.json ./install.sh`. The file is TokenFuse's ([what it may hold](https://github.com/TAIPANBOX/tokenfuse/blob/v1.43.0/docs/13-security-hardening.md)); it is kept in `/opt/agent-stack/pii/` on later runs, a changed one makes the doors anew, and `TOKENFUSE_PII_CONFIG=off` ends it.
 
 ### Files no scanner reads (refused by default, pictures go on)
 
