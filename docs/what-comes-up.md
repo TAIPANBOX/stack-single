@@ -183,6 +183,27 @@ value it cannot read rather than switching detection off.
 
 Personal numbers of thirteen countries are off until you name a file of them, once for every gateway and the MCP broker: `TOKENFUSE_PII_CONFIG=/path/pii.json ./install.sh`. The file is TokenFuse's ([what it may hold](https://github.com/TAIPANBOX/tokenfuse/blob/v1.42.0/docs/13-security-hardening.md)); it is kept in `/opt/agent-stack/pii/` on later runs, a changed one makes the doors anew, and `TOKENFUSE_PII_CONFIG=off` ends it.
 
+### Files no scanner reads (refused by default, pictures go on)
+
+Secrets in a prompt stop the call on every box. No scanner reads the inside of a PDF, an office document, an archive, a
+sound or a film, so since TokenFuse 1.43.0 every gateway refuses such a file with `403 dlp_blocked`, sent whole or as an
+address or a file id. A picture goes on, and the `x-fuse-dlp` header of the answer says that it was not scanned. One
+variable changes it for every gateway:
+
+```bash
+TOKENFUSE_DLP_UNREAD=note ./install.sh      # or pictures (the default), refuse
+```
+
+| Word | Pictures | PDFs, office documents, archives, sound, film |
+|---|---|---|
+| `pictures`, the default | go on, with a note | refused |
+| `note` | go on, with a note | go on, with a note |
+| `refuse` | refused | refused |
+
+The installer refuses any other word before it installs anything, and writes the one you give into `/opt/agent-stack/.env`,
+where later runs and upgrades keep it. To go back to the default, give `pictures`. A file that was refused stays in the
+conversation and stops its later turns too: take it out of the history, send its text, or choose `note`.
+
 ### Which models an agent may use (you write it, nothing is seeded)
 
 A policy can name the models its agents may use. wardryx 1.5.0 reads `allow_models`:

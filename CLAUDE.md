@@ -73,6 +73,7 @@ change here is a change to something with root on somebody else's box.
 ./scripts/firewall-is-enforce.sh
 ./scripts/pii-is-shadow.sh
 ./scripts/pii-config-reaches-every-door.sh
+./scripts/dlp-unread-is-the-operators.sh
 ./scripts/identity-files-are-checked.sh
 ./scripts/demo-issuer-and-smtp-tls.sh
 ./scripts/checks-survive-a-closed-pipe.sh
@@ -228,6 +229,7 @@ size. Invariants 2 and 3 are held by no script; 4 is half held. The open list is
 - 20 A run's budget has an operator's ceiling, on every gateway.
 - 27 The gateway's agent firewall runs in enforce on every box, and one installer variable is the only way back.
 - 28 Personal data in prompts and tool arguments is recorded in shadow by default, on every box, and one installer variable is the only way to move it.
+- 108 A file no scanner reads is refused by tokenfuse's default, one installer variable changes that on every gateway, and the operator's word outlives an upgrade.
 - 32 The OpenAI door is opt-in, a gateway like the first in every hardened setting, on keys and a map of its own, on the operator's bind, and never on a box that did not ask for it.
 - 39 The provider key is held by the gateway, read from a file, and no agent-facing service carries it.
 - 60 CostCrew's runner is the only part of the add-on that spends, and it spends only through this box's gateway, with the crew's own client key, under a ceiling an operator chose.
