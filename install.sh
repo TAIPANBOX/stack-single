@@ -7227,8 +7227,7 @@ identity_check() {
   IDENTITY_STAGE=""
   IDENTITY_KEYS_COUNT=0
   IDENTITY_MAP_ON=0
-  # A word of the operator's, or an image of theirs, is asked about on a first install too, which has no keys yet.
-  [ -n "$spec$map${PII_CONFIG_READ:-}" ] || [ -n "${DLP_UNREAD_NOW:-}${TOKENFUSE_IMAGE:-}" ] || return 0
+  [ -n "$spec$map${PII_CONFIG_READ:-}" ] || return 0
   [ -n "$img" ] || die "could not tell which gateway image this box runs for $ID_LABEL, so its identity files cannot be checked. Nothing was changed."
   [ -n "$ID_UPSTREAM" ] || die "internal: $ID_LABEL has no upstream to start its check with"
 

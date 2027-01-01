@@ -1625,12 +1625,12 @@ run_case "dlp-unread: an image from before the setting is taken with refuse" fai
 run_case "dlp-unread: the gateway image is not asked" fail \
 	'./scripts/dlp-unread-is-the-operators.sh' \
 	"$(py 'edit("install.sh", "! dlp_unread_known \"$logs\"", "false \"$logs\"")')" \
-	"a box with client keys: an image from before the setting is taken with refuse"
+	"an image from before the setting is taken with refuse"
 
 run_case "dlp-unread: a first install does not ask the gateway image" fail \
 	'./scripts/dlp-unread-is-the-operators.sh' \
-	"$(py 'edit("install.sh", " || [ -n \"${DLP_UNREAD_NOW:-}${TOKENFUSE_IMAGE:-}\" ] || return 0", " || return 0")')" \
-	"a first install: an image from before the setting is taken with refuse"
+	"$(py 'edit("install.sh", "\nmint_prepare\n", "\n"); edit("install.sh", "\nidentity_check \"$IDENTITY_IMAGE\"\n", "\nidentity_check \"$IDENTITY_IMAGE\"\nmint_prepare\n")')" \
+	"a first install has no client key when the gateway image is asked"
 
 run_case "dlp-unread: the line an image prints is looked for in other words" fail \
 	'./scripts/dlp-unread-is-the-operators.sh' \

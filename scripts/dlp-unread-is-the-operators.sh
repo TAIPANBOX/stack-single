@@ -13,9 +13,9 @@
 #      echoed, in the environment and in .env alike.
 #      .env is read as compose reads it: `export`, blanks in front, quotes, and the last line of the name.
 #      An image that does not read the word, by what it prints at start, stops a run that says refuse and is named once
-#      otherwise, on a first install too. No other line of install.sh names the variable.
+#      otherwise. No other line of install.sh names the variable.
 #   C. the word is judged before the first package is installed, and written once .env is there. The name is one install.sh
-#      reads from .env.
+#      reads from .env. A first install mints its client keys before it asks the image, so the image is asked there too.
 #
 # It refuses to report OK when it measured nothing: no gateway, no block.
 #
@@ -120,38 +120,37 @@ for w in ("Note", "notes", "off", "shadow", " note", "note ", "pictures,refuse",
                 bad.append(f"a good word does not replace {w!r} in .env: {out.strip()[:200]}")
 
 
-# The image is asked by install.sh's own identity_check, with a docker that says what $LOGS holds. A box with no client key and
-# no map yet, a first install, asks it too.
+# The image is asked by install.sh's own identity_check, with a docker that says what $LOGS holds. It asks a box
+# that holds client keys, and a first install holds them by then (section C).
 lift = [re.search(p, text) for p in (r"(?ms)^identity_env_get\(\) \{.*?^\}$", r"(?ms)^# identity-files: begin$.*?^# identity-files: end$")]
 START = "tokenfuse gateway listening serving one door /v1/messages client auth: ON (1 key(s))\n"
 READS = "INFO tokenfuse: documents that no scanner reads dlp_unread=%s\n"   # crates/gateway/src/main.rs; the real image: scripts/identity-files-are-checked.sh
 
 
-def image(word, logs, keys="", own=""):
+def image(word, logs, keys):
     open(os.path.join(work.name, ".env"), "w").write(KEEP + keys)
     r = subprocess.run(["bash", "-c", 'set -euo pipefail\nnote() { printf "note: %s\\n" "$*"; }\ndie() { printf "die: %s\\n" "$*"; exit 9; }\nsleep() { :; }\n'
                         'docker() { case "$1" in logs) printf "%s" "$LOGS" ;; run) echo ran >>"$STACK_DIR/ran" ;; esac; }\n'
                         + "\n".join(m.group(0) for m in lift) + "\n" + block.group(0)
                         + '\nDLP_UNREAD_NOW="$1"; identity_door main; identity_check img:old; identity_check img:old\n', "_", word],
-                       env={"PATH": os.environ["PATH"], "STACK_DIR": work.name, "LOGS": logs, "TOKENFUSE_IMAGE": own}, capture_output=True, text=True)
+                       env={"PATH": os.environ["PATH"], "STACK_DIR": work.name, "LOGS": logs}, capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 
 if not all(lift):
     bad.append("install.sh has no identity_env_get or no identity-files block, so this measured NOTHING of the image")
 else:
-    for keys in ("", "GATEWAY_CLIENT_KEYS='aaaaaaaaaaaaaaaaaaaaaaaa:k'\n"):
-        box = "a box with client keys" if keys else "a first install"
-        for w in ("", *SAYS):
-            rc, out = image(w, READS % "Pictures" + START, keys, "img:old")
-            if rc or out:
-                bad.append(f"{box}: an image that reads the word is not taken with {w or 'no word'}: {out.strip()[:200]}")
-            rc, out = image(w, START, keys, "img:old")
-            if w == "refuse":
-                if rc == 0 or "does not read TOKENFUSE_DLP_UNREAD" not in out:
-                    bad.append(f"{box}: an image from before the setting is taken with refuse: {out.strip()[:200]}")
-            elif rc or out.count("img:old") != 1 or "lets every file go on" not in out:
-                bad.append(f"{box}: an image from before the setting is taken with {w or 'no word'}, and the run does not say once that files go on: {out.strip()[:200]}")
+    keys = "GATEWAY_CLIENT_KEYS='aaaaaaaaaaaaaaaaaaaaaaaa:k'\n"
+    for w in ("", *SAYS):
+        rc, out = image(w, READS % "Pictures" + START, keys)
+        if rc or out:
+            bad.append(f"an image that reads the word is not taken with {w or 'no word'}: {out.strip()[:200]}")
+        rc, out = image(w, START, keys)
+        if w == "refuse":
+            if rc == 0 or "does not read TOKENFUSE_DLP_UNREAD" not in out:
+                bad.append(f"an image from before the setting is taken with refuse: {out.strip()[:200]}")
+        elif rc or out.count("img:old") != 1 or "lets every file go on" not in out:
+            bad.append(f"an image from before the setting is taken with {w or 'no word'}, and the run does not say once that files go on: {out.strip()[:200]}")
 
 # --- C
 code = [l.strip() for l in text.split("\n")]
@@ -166,6 +165,8 @@ if not 0 <= at("dlp_unread_resolve") < apt:
     bad.append("install.sh does not judge the word before the first package is installed")
 if at("dlp_unread_apply") < apt:
     bad.append("install.sh never writes the word, so what the operator said is dropped")
+if not 0 <= at("mint_prepare") < at('identity_check "$IDENTITY_IMAGE"'):
+    bad.append("a first install has no client key when the gateway image is asked, so the image is not asked about the word")
 outside = text.replace(block.group(0), "")
 for line in outside.split("\n"):
     if VAR in line and not line.lstrip().startswith("#") and not re.match(r"\s*die \"", line) and not re.match(r"[A-Z_0-9 ]+$", line):
