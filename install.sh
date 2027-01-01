@@ -6757,6 +6757,8 @@ firewall_resolve
 # scripts/pii-is-shadow.sh lifts this block out and runs it.)
 # pii-mode: begin
 PII_SET=""   # what this run puts in .env, "" when it says nothing
+# The line as compose reads it: blanks in front and `export` are passed over.
+PII_LINE='^[[:blank:]]*(export[[:blank:]]+)?TOKENFUSE_DLP_PII='
 
 pii_valid() { # VALUE: exactly one of the four modes tokenfuse reads
   case "$1" in
@@ -6765,18 +6767,23 @@ pii_valid() { # VALUE: exactly one of the four modes tokenfuse reads
   esac
 }
 
+# The word .env holds. The last line of the name is the one compose reads.
+pii_saved() {
+  local v
+  [ -f "$STACK_DIR/.env" ] || return 0
+  v="$(sed -nE "s/$PII_LINE//p" "$STACK_DIR/.env" | tail -n 1)"
+  v="${v%$'\r'}"
+  case "$v" in \'*\'|\"*\") v="${v:1:${#v}-2}" ;; esac
+  printf '%s' "$v"
+}
+
 pii_resolve() {
-  local saved=""
+  local saved
   PII_SET="${TOKENFUSE_DLP_PII:-}"
   if [ -n "$PII_SET" ] && ! pii_valid "$PII_SET"; then
     die "TOKENFUSE_DLP_PII must be off, shadow, mask or block. tokenfuse refuses to start on any other value. Nothing was installed."
   fi
-  if [ -f "$STACK_DIR/.env" ]; then
-    saved="$(sed -n "/^TOKENFUSE_DLP_PII=/{s///p;q;}" "$STACK_DIR/.env")"
-    saved="${saved%$'\r'}"
-    saved="${saved#\'}"
-    saved="${saved%\'}"
-  fi
+  saved="$(pii_saved)"
   if [ -n "$saved" ] && ! pii_valid "$saved"; then
     die ".env holds a TOKENFUSE_DLP_PII that is not off, shadow, mask or block, which tokenfuse refuses to start on. Fix or remove that line. Nothing was changed."
   fi
@@ -6787,7 +6794,7 @@ pii_apply() {
   local tmp
   [ -n "$PII_SET" ] || return 0
   tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { grep -v "^TOKENFUSE_DLP_PII=" "$STACK_DIR/.env" || true; } >"$tmp"
+  { grep -vE "$PII_LINE" "$STACK_DIR/.env" || true; } >"$tmp"
   printf 'TOKENFUSE_DLP_PII=%s\n' "$PII_SET" >>"$tmp"
   cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
   rm -f "$tmp"
@@ -6954,7 +6961,7 @@ pii_config_apply() {
     PII_CONFIG_TMP=""
     PII_CONFIG_READ="$d/$name"
   fi
-  if [ "$(identity_env_get TOKENFUSE_DLP_PII)" = off ]; then
+  if [ "$(pii_saved)" = off ]; then
     note "personal numbers of countries: from $PII_CONFIG_READ, but TOKENFUSE_DLP_PII is off, so nothing is looked for"
   else
     note "personal numbers of countries: from $PII_CONFIG_READ, on every gateway and the MCP broker"

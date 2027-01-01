@@ -1490,13 +1490,28 @@ run_case "pii-is-shadow: the installer accepts a value tokenfuse reads as off" f
 
 run_case "pii-is-shadow: the installer writes a second line instead of replacing" fail \
 	'./scripts/pii-is-shadow.sh' \
-	"$(py 'edit("install.sh", "  { grep -v \"^TOKENFUSE_DLP_PII=\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"", "  cat \"$STACK_DIR/.env\" >\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "  { grep -vE \"$PII_LINE\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"", "  cat \"$STACK_DIR/.env\" >\"$tmp\"")')" \
 	"did not replace the first"
 
 run_case "pii-is-shadow: a bad value left in .env is accepted" fail \
 	'./scripts/pii-is-shadow.sh' \
 	"$(py 'edit("install.sh", "  if [ -n \"$saved\" ] && ! pii_valid \"$saved\"; then", "  if false; then")')" \
 	"left in .env was accepted"
+
+run_case "pii-is-shadow: the first line of .env is judged, not the last" fail \
+	'./scripts/pii-is-shadow.sh' \
+	"$(py 'edit("install.sh", "s/$PII_LINE//p\" \"$STACK_DIR/.env\" | tail -n 1", "s/$PII_LINE//p\" \"$STACK_DIR/.env\" | head -n 1")')" \
+	"a bad last line after a good one"
+
+run_case "pii-is-shadow: a line with export in front is passed over" fail \
+	'./scripts/pii-is-shadow.sh' \
+	"$(py 'edit("install.sh", "(export[[:blank:]]+)?TOKENFUSE_DLP_PII=", "TOKENFUSE_DLP_PII=")')" \
+	"a bad line with export in front"
+
+run_case "pii-config: the run reads another PII line than compose does" fail \
+	'./scripts/pii-config-reaches-every-door.sh' \
+	"$(py 'edit("install.sh", "\"$(pii_saved)\" = off", "\"$(identity_env_get TOKENFUSE_DLP_PII)\" = off")')" \
+	"the run reads another PII line than compose does"
 
 run_case "pii-is-shadow: the refusal echoes the value" fail \
 	'./scripts/pii-is-shadow.sh' \

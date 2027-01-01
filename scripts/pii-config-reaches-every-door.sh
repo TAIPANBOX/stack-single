@@ -98,10 +98,12 @@ fi
 BLOCK="$(sed -n '/^# pii-config: begin$/,/^# pii-config: end$/p' install.sh)"
 IDB="$(sed -n '/^# identity-files: begin$/,/^# identity-files: end$/p' install.sh)"
 GET="$(sed -n '/^identity_env_get() {/,/^}/p' install.sh)"
-if [ -z "$BLOCK" ] || [ -z "$IDB" ] || [ -z "$GET" ]; then
-  fail "install.sh has no pii-config block, no identity-files block or no identity_env_get, so the installer measured NOTHING"
+# The PII mode is read by its own block, the way compose reads it (scripts/pii-is-shadow.sh).
+PIIB="$(sed -n '/^# pii-mode: begin$/,/^# pii-mode: end$/p' install.sh)"
+if [ -z "$BLOCK" ] || [ -z "$IDB" ] || [ -z "$GET" ] || [ -z "$PIIB" ]; then
+  fail "install.sh has no pii-config block, no identity-files block, no pii-mode block or no identity_env_get, so the installer measured NOTHING"
 else
-  printf '%s\n%s\n%s\n' "$GET" "$IDB" "$BLOCK" >"$scratch/lib.sh"
+  printf '%s\n%s\n%s\n%s\n' "$GET" "$PIIB" "$IDB" "$BLOCK" >"$scratch/lib.sh"
   # What docker says is in $DOCKER_LOGS, and what it was asked goes to $box/docker.log.
   cat >"$scratch/stub.sh" <<'STUB'
 note() { printf 'note: %s\n' "$*"; }
@@ -158,6 +160,8 @@ STUB
   case "$out" in *TOKENFUSE_DLP_PII*) fail "the run says that the PII mode is off, and it is not" ;; esac
   d2="$(box)"; echo TOKENFUSE_DLP_PII=off >>"$d2/.env"; out="$(run "$d2" "$both" TOKENFUSE_PII_CONFIG="$good")"
   case "$out" in *"TOKENFUSE_DLP_PII is off"*) ;; *) fail "the run says that countries are looked for where the PII mode is off: $out" ;; esac
+  d3="$(box)"; printf '%s\n' TOKENFUSE_DLP_PII=mask 'export TOKENFUSE_DLP_PII=off' >>"$d3/.env"; out="$(run "$d3" "$both" TOKENFUSE_PII_CONFIG="$good")"
+  case "$out" in *"TOKENFUSE_DLP_PII is off"*) ;; *) fail "the run reads another PII line than compose does: $out" ;; esac
   ! grep -qF "$secret" <<<"$out" || fail "the installer printed what the file holds"
 
   before="$(cat "$d/.env")"
