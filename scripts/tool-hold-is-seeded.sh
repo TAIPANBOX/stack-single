@@ -52,7 +52,7 @@ fail() {
 	exit 1
 }
 BLOCK="$(sed -n '/^# tool-hold: begin$/,/^# tool-hold: end$/p' install.sh)"
-[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
+[ -z "$BLOCK" ] || BLOCK="$(sed -n '/^# env-judge: begin$/,/^# env-judge: end$/p; /^# env-read: begin$/,/^# env-read: end$/p' install.sh)"$'\n'"$BLOCK"
 if ! grep -q '^tool_hold_block() {$' <<<"$BLOCK" || ! grep -q '^tool_hold_upgrade_check() {$' <<<"$BLOCK"; then
 	printf 'FAIL: install.sh has no tool-hold block with tool_hold_block and tool_hold_upgrade_check, so the hold was NOT measured.\n'
 	exit 1
@@ -781,7 +781,7 @@ lib() { # SCRIPT ENV...: the lifted blocks against the real wardryx, every docke
 		env -i PATH="$scratch/shim:$PATH" HOME="$e" STACK_DIR="$e" STATE="$e/state" LOG="$e/state/log" NET="${live}_core" \
 			PEP="$PEP" HTTP_WAIT=1 "$@" bash -c ". '$scratch/lib.sh'; $script"
 		printf 'rc=%s\n' "$?"
-	) 2>&1
+	) 2>&1 | tee -a "$scratch/lib.out"
 }
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
 	if [ "$(lib 'tool_hold_request GET /v1/status; printf "%s\n" "$TOOL_HOLD_STATUS"' | sed -n 1p)" = 200 ]; then ready=1; break; fi
@@ -924,6 +924,11 @@ out="$(lib "tool_hold_main agent-allow agent://a/b ask" 2>&1 || true)"
 grep -q 'needs --why' <<<"$out" || fail "E: agent-allow went on with no --why"
 out="$(lib "tool_hold_main agent-allow agent://a/b ask --why 'a \"quote'" 2>&1 || true)"
 grep -q 'needs --why' <<<"$out" || fail "E: a quote in --why reached the JSON"
+
+# A lifted function that is not there ends the call before the code under test, which then looks as if it took the input.
+if grep -q 'command not found' "$scratch/lib.out"; then
+	fail "E: the blocks were run without a function they call: $(grep -m1 'command not found' "$scratch/lib.out")"
+fi
 
 if grep -qF "$ADMIN" "$scratch/argv.log"; then
 	fail "E: a key reached a docker argument list"
