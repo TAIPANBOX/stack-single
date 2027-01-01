@@ -1327,7 +1327,7 @@ run_case "run-budget-ceiling: the refusal echoes the value" fail \
 
 run_case "run-budget-ceiling: a second figure is appended instead of replacing the first" fail \
 	'./scripts/run-budget-ceiling.sh' \
-	"$(py 'edit("install.sh", "|| env_line drop \"$1\"; }", "|| cat \"$STACK_DIR/.env\"; }")')" \
+	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"did not replace the first"
 
 run_case "run-budget-ceiling: a bad ceiling left in .env is accepted" fail \
@@ -1397,7 +1397,7 @@ run_case "firewall-is-enforce: the installer accepts a value tokenfuse ignores" 
 
 run_case "firewall-is-enforce: the installer writes a second line instead of replacing" fail \
 	'./scripts/firewall-is-enforce.sh' \
-	"$(py 'edit("install.sh", "|| env_line drop \"$1\"; }", "|| cat \"$STACK_DIR/.env\"; }")')" \
+	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"did not replace the first"
 
 run_case "firewall-is-enforce: a bad mode left in .env is accepted" fail \
@@ -1490,7 +1490,7 @@ run_case "pii-is-shadow: the installer accepts a value tokenfuse reads as off" f
 
 run_case "pii-is-shadow: the installer writes a second line instead of replacing" fail \
 	'./scripts/pii-is-shadow.sh' \
-	"$(py 'edit("install.sh", "|| env_line drop \"$1\"; }", "|| cat \"$STACK_DIR/.env\"; }")')" \
+	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"did not replace the first"
 
 run_case "pii-is-shadow: a bad value left in .env is accepted" fail \
@@ -1584,7 +1584,7 @@ run_case "dlp-unread: a bad word left in .env is taken" fail \
 
 run_case "dlp-unread: a second line is written beside the first" fail \
 	'./scripts/dlp-unread-is-the-operators.sh' \
-	"$(py 'edit("install.sh", "|| env_line drop \"$1\"; }", "|| cat \"$STACK_DIR/.env\"; }")')" \
+	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"as the one line of its name"
 
 run_case "dlp-unread: a run that says nothing takes the word away" fail \
@@ -3229,12 +3229,12 @@ run_case "env-reader: one reader of its own" fail \
 
 run_case "env-reader: a write leaves the old lines" fail \
 	'./scripts/env-has-one-reader.sh' \
-	"$(py 'edit("install.sh", "|| env_line drop \"$1\"; }", "|| cat \"$STACK_DIR/.env\"; }")')" \
+	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"env_set leaves another file than it should"
 
 run_case "env-reader: a .env that cannot be read is written over" fail \
 	'./scripts/env-has-one-reader.sh' \
-	"$(py 'edit("install.sh", "|| { rm -f \"$tmp\"; die \"could not read $STACK_DIR/.env to update it, and it is as it was\"; }", "|| true")')" \
+	"$(py 'edit("install.sh", "cp -p \"$env\" \"$tmp\" && env_line drop \"$1\" >\"$tmp\"; }", "cp -p \"$env\" \"$tmp\" && { env_line drop \"$1\" >\"$tmp\" || true; }; }")')" \
 	"goes on when .env could not be read"
 
 run_case "env-reader: a default is added beside export" fail \
@@ -3250,6 +3250,36 @@ run_case "env-reader: a default runs on from a last line with no line break" fai
 run_case "env-reader: a new line looks a name up by itself" fail \
 	'./scripts/env-has-one-reader.sh' \
 	"$(py 'edit("install.sh", "\nenv_preflight\n", "\nenv_preflight\nX=\"$(grep ^KEY_RPS= \"$STACK_DIR/.env\" | head -1)\"\n")')" \
+	"looks .env up by itself"
+
+run_case "env-reader: a write stands in .env before it is whole" fail \
+	'./scripts/env-has-one-reader.sh' \
+	"$(py 'edit("install.sh", "&& mv -f \"$tmp\" \"$env\"; then", "&& cat \"$tmp\" >\"$env\" && mv -f \"$tmp\" \"$tmp\"; then")')" \
+	"env_set"
+
+run_case "env-reader: a value that ends in a backslash is written" fail \
+	'./scripts/env-has-one-reader.sh' \
+	"$(py 'edit("install.sh", "|*\\\\) die \"the value for $1", ") die \"the value for $1")')" \
+	"whose last backslash takes its quote"
+
+run_case "env-reader: the path of .env goes through a variable" fail \
+	'./scripts/env-has-one-reader.sh' \
+	"$(py 'edit("install.sh", "\nenv_preflight\n", "\nenv_preflight\nf=\"$STACK_DIR/.env\"; X=\"$(sed -n 1p \"$f\")\"\n")')" \
+	"looks .env up by itself"
+
+run_case "env-reader: a line is appended to .env by itself" fail \
+	'./scripts/env-has-one-reader.sh' \
+	"$(py 'edit("install.sh", "\nenv_preflight\n", "\nenv_preflight\nprintf \"KEY_RPS=5\\n\" >>\"$STACK_DIR/.env\"\n")')" \
+	"looks .env up by itself"
+
+run_case "env-reader: a loop reads .env" fail \
+	'./scripts/env-has-one-reader.sh' \
+	"$(py 'edit("install.sh", "\nenv_preflight\n", "\nenv_preflight\nwhile read -r l; do :; done <\"$STACK_DIR/.env\"\n")')" \
+	"looks .env up by itself"
+
+run_case "env-reader: an allowed function looks a name up too" fail \
+	'./scripts/env-has-one-reader.sh' \
+	"$(py 'edit("install.sh", "keys_pins_apply() {", "keys_pins_apply() {\n  grep ^KEY_RPS= \"$STACK_DIR/.env\"")')" \
 	"looks .env up by itself"
 
 run_case "env-reader: the block is gone (measured nothing)" fail \
@@ -3401,7 +3431,7 @@ run_case "env-sources-cleanly: a name with a line break is a host name" fail \
 
 run_case "env-sources-cleanly: a writer takes a value that closes its quote" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "the one line of NAME, single-quoted\n  case", "the one line of NAME, single-quoted\n  : || case")')" \
+	"$(py 'edit("install.sh", "for an escape, and then refuses the whole file.\n  case", "for an escape, and then refuses the whole file.\n  : || case")')" \
 	"door_env_set writes a value that closes its own quote"
 
 run_case "env-sources-cleanly: a check carries a key's value" fail \
@@ -3564,7 +3594,7 @@ run_case "env-sources-cleanly: the answers are not judged when they are given" f
 
 run_case "env-sources-cleanly: typed_set_env takes a quote" fail \
 	'./scripts/env-sources-cleanly.sh' \
-	"$(py 'edit("install.sh", "the one line of NAME, single-quoted\n  case", "the one line of NAME, single-quoted\n  : || case")')" \
+	"$(py 'edit("install.sh", "for an escape, and then refuses the whole file.\n  case", "for an escape, and then refuses the whole file.\n  : || case")')" \
 	"typed_set_env writes a value that closes its own quote"
 
 run_case "env-sources-cleanly: the operator's own endpoint is called a placeholder" fail \
@@ -8643,7 +8673,7 @@ run_case "vouchryx-issuer: door lines an earlier run wrote stay on the old issue
 run_case "vouchryx-issuer: two lines of one name pass the check" fail \
 	"$VXG" \
 	"$(py 'edit("install.sh", "  [ \"$(env_line count \"$1\")\" -gt 1 ]\n", "  false\n")')" \
-	"chkdup: two WARDRYX_AGENT_TOKEN_ISSUER lines"
+	"chkdupown: two VOUCHRYX_ISSUER lines"
 
 run_case "vouchryx-issuer: an issuer in capitals passes as another site's" fail \
 	"$VXG" \
@@ -9147,7 +9177,7 @@ run_case "keys-and-units: mint_resolve does not check UNIT_BUDGETS" fail \
 
 run_case "keys-and-units: the .env copy is made outside a private directory" fail \
 	"$KUB" \
-	"$(py 'edit("install.sh", "  tmp=\"$(mktemp)\" || die \"could not make a temporary file to update .env\"", "  tmp=\"$STACK_DIR/.env.new\"")')" \
+	"$(py 'edit("install.sh", "  tmp=\"$(mktemp \"$env.keys.XXXXXX\")\" ||", "  tmp=\"$env.new\" ||")')" \
 	"by itself, or env_keep makes its copy without mktemp"
 
 run_case "keys-and-units: a limit given is not kept for the next run" fail \

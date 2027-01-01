@@ -356,7 +356,8 @@ env_read() { # COPY OUT
           if (c == "\"") q = ""
           else if (c == "\\") {
             if (two == "") { fault("a line joined to the next one by a backslash", "write it on one line"); break }
-            if (index("$`\"\\", two)) { val = val two; i++ } else val = val c
+            if (index("`abfnrtv", two)) { fault("a backslash before \047" two "\047 inside double quotes, which compose and the shell read differently"); break }
+            if (index("$\"\\", two)) { val = val two; i++ } else val = val c
           }
           else if (c == "`") { fault("a command between backticks"); break }
           else if (c == "$") {
@@ -439,7 +440,7 @@ env_quotable() {
   local n
   for n in "$@"; do
     case "${!n:-}" in
-      *\'*|*$'\n'*|*$'\r'*) die "$n holds a single quote or a line break, which cannot be written to .env for both of its readers. Leave $n empty here and write that line into $STACK_DIR/.env yourself afterwards, between double quotes. Nothing was written to .env." ;;
+      *\'*|*$'\n'*|*$'\r'*|*\\) die "$n holds a single quote or a line break, or ends in a backslash, which cannot be written to .env for both of its readers. Leave $n empty here and write that line into $STACK_DIR/.env yourself afterwards, between double quotes. Nothing was written to .env." ;;
     esac
   done
 }
@@ -750,7 +751,8 @@ env_line() { # get|count|drop NAME [FILE]
       for (i = 1; i <= n; i++) {
         c = substr(s, i, 1); two = substr(s, i + 1, 1)
         if (c == q) { put(v); next }
-        if (q == "\"" && c == "\\" && two != "" && index("$`\"\\", two)) { v = v two; i++; continue }
+        if (q == "\"" && c == "\\" && two != "" && index("$\"\\", two)) { v = v two; i++; continue }
+        if (q == "\"" && c == "\\" && two != "" && (k = index("nrtabfv", two))) { v = v substr("\n\r\t\a\b\f\v", k, 1); i++; continue }
         if (q == "\"" && c == "$" && match(substr(s, i + 1), /^([A-Za-z_][A-Za-z0-9_]*|[{][A-Za-z_][A-Za-z0-9_]*[}])/)) {
           len = RLENGTH; u = substr(s, i + 1, len); gsub(/[{}]/, "", u)
           if (u in vals) { v = v vals[u]; i += len; continue }
@@ -770,20 +772,24 @@ env_get() { # NAME [FILE]
   env_line get "$@"
 }
 env_has() { # NAME [FILE]: a line sets NAME, whatever its value (an empty value is a line too)
-  [ -f "${2:-$STACK_DIR/.env}" ] && [ "$(env_line count "$@")" -gt 0 ]
+  local n
+  [ -f "${2:-$STACK_DIR/.env}" ] || return 1
+  n="$(env_line count "$@")" || die "could not read ${2:-$STACK_DIR/.env} to look for $1"
+  [ "$n" -gt 0 ]
 }
-# env_keep NAME [LINE]: LINE in place of every line that set NAME, or none of them. A .env that cannot be read is
-# not written over. The copy holds every secret of the box: mktemp makes it 0600 whatever the umask.
+# env_keep NAME [LINE]: LINE in place of every line that set NAME, or none of them. The new file is whole before it
+# takes the old one's place, with its owner and mode, so a full disk or a .env that cannot be read changes nothing.
 env_keep() {
-  local tmp
-  tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-  { [ ! -e "$STACK_DIR/.env" ] || env_line drop "$1"; } >"$tmp" || { rm -f "$tmp"; die "could not read $STACK_DIR/.env to update it, and it is as it was"; }
-  [ -z "${2:-}" ] || printf '%s\n' "$2" >>"$tmp" || { rm -f "$tmp"; die "could not write the new $STACK_DIR/.env, and the old one is as it was"; }
-  cat "$tmp" >"$STACK_DIR/.env" || { rm -f "$tmp"; die "could not update $STACK_DIR/.env"; }
+  local tmp env="$STACK_DIR/.env"
+  tmp="$(mktemp "$env.keys.XXXXXX")" || die "could not make a file beside $env to update it, and it is as it was"
+  if { [ ! -e "$env" ] || { cp -p "$env" "$tmp" && env_line drop "$1" >"$tmp"; }; } \
+    && { [ -z "${2:-}" ] || printf '%s\n' "$2" >>"$tmp"; } && mv -f "$tmp" "$env"; then return 0; fi
   rm -f "$tmp"
+  die "could not read or write $env to update it, and it is as it was. Is the disk full?"
 }
 env_set() { # NAME VALUE: the one line of NAME, single-quoted
-  case "$2" in *\'*|*$'\n'*|*$'\r'*) die "the value for $1 holds a quote or a line break, so it was not written to .env" ;; esac
+  # compose takes a backslash before the closing quote for an escape, and then refuses the whole file.
+  case "$2" in *\'*|*$'\n'*|*$'\r'*|*\\) die "the value for $1 holds a quote or a line break, or ends in a backslash, so it was not written to .env" ;; esac
   env_keep "$1" "$1='$2'"
 }
 env_drop() { # NAME...: no line of any of them
@@ -986,7 +992,7 @@ vx_peer_check() {
   local v own peer spec wl af dig f jf why enrolled want rest rurl
   for v in VOUCHRYX_PEER_ISSUER VOUCHRYX_PEER_AGENTS VOUCHRYX_PEER_JWKS_SHA256 VOUCHRYX_WORKLOAD_ISSUERS VOUCHRYX_AGENTS_FILE VOUCHRYX_AGENTS VOUCHRYX_TRUSTED_ISSUERS VOUCHRYX_PEER_REVOCATIONS VOUCHRYX_PEER_REVOCATIONS_URL; do
     ! vx_env_twice "$v" \
-      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and this check would read the first. Keep one line. Nothing was started."
+      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and the one above it says something else. Keep one line. Nothing was started."
   done
   own="$(vx_env_get VOUCHRYX_ISSUER)"
   [ -n "$own" ] || own="$VX_ISSUER_DEFAULT"
@@ -3287,6 +3293,7 @@ tool_hold_main() {
   [ -f "$STACK_DIR/.env" ] || die "nothing is installed in $STACK_DIR (there is no .env there). Set STACK_DIR if it lives elsewhere. Nothing was changed."
   [ -r "$STACK_DIR/.env" ] || die "$STACK_DIR/.env is not readable by this user: it holds the box's keys, mode 0600. Run this as root. Nothing was changed."
   EXPLAINED=1
+  env_preflight
   if [ "$cmd" = agent-list ]; then
     tool_hold_status
     tool_hold_print_grants
@@ -8946,7 +8953,7 @@ vx_doors_issuer_check() {
   local own v door peer
   for v in VOUCHRYX_ISSUER TOKENFUSE_DELEGATION_ISSUER WARDRYX_AGENT_TOKEN_ISSUER VOUCHRYX_PEER_AUDIENCE; do
     ! vx_env_twice "$v" \
-      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and this check would read the first. Keep one line. Nothing was started."
+      || die "$STACK_DIR/.env holds $v more than once. compose and the shell take the last line, and the one above it says something else. Keep one line. Nothing was started."
   done
   own="$(vx_env_get VOUCHRYX_ISSUER)"
   [ -n "$own" ] || own="$VX_ISSUER_DEFAULT"
@@ -9952,7 +9959,7 @@ add_env_default() {
   local name="$1" value="$2"
   env_has "$name" .env && return 0
   # sq_ put a quote at each end; a third one, or a line break, would end the value early for a reader.
-  case "$value" in "'"*"'"*"'"|*$'\n'*|*$'\r'*) die "the value for $name holds a quote or a line break, so it was not written to .env" ;; esac
+  case "$value" in "'"*"'"*"'"|*$'\n'*|*$'\r'*|*"\\'") die "the value for $name holds a quote or a line break, or ends in a backslash, so it was not written to .env" ;; esac
   [ -z "$(tail -c 1 .env)" ] || echo >>.env   # a file a person saved without its last line break
   printf '%s=%s\n' "$name" "$value" >>.env
   note "added $name to .env (new in this release)"
@@ -10081,8 +10088,10 @@ add_env_default TOKENFUSE_MCP_KEYS "$(gen 40):stack-single"
 # Read back from .env rather than kept in this shell's memory, for
 # WARDRYX_GATEWAY_SECRET's own reason above: TYPRYX_KEYS is generated inside
 # the block that writes .env for the first time, which a re-run skips.
-TYPRYX_KEY_BARE="${TYPRYX_KEY_BARE:-$(env_get TYPRYX_KEYS .env)}"
-TYPRYX_KEY_BARE="${TYPRYX_KEY_BARE%%=*}"
+if [ -z "${TYPRYX_KEY_BARE:-}" ]; then
+  TYPRYX_KEY_BARE="$(env_get TYPRYX_KEYS .env)"
+  case "$TYPRYX_KEY_BARE" in *=*) TYPRYX_KEY_BARE="${TYPRYX_KEY_BARE%%=*}" ;; *) TYPRYX_KEY_BARE="" ;; esac
+fi
 [ -n "$TYPRYX_KEY_BARE" ] || die "could not find TYPRYX_KEYS in .env, so the broker would be given an empty secret for the typed plane"
 add_env_default TOKENFUSE_MCP_SECRETS "typryx_key=$TYPRYX_KEY_BARE"
 # Quoted: `|` is a pipe to a shell, so unquoted this line ran `ask_freeform` and

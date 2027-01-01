@@ -43,10 +43,10 @@ run() {
 # ---- 1. the value compose reads -----------------------------------------------------------------------
 readers="$(grep -oE '^([a-z_]+_)?env_get\(\)' install.sh | tr -d '()' | sort -u)"
 [ "$(grep -c . <<<"$readers")" -ge 6 ] || no "fewer than six functions that read a name from .env were found, so they were not measured"
-asked=0 cases=0
+asked=0 cases=0 files=() wants=()
 value() { # WHAT FILE WANT
   local f got
-  cases=$((cases + 1))
+  cases=$((cases + 1)); files+=("$2"); wants+=("$3")
   printf '%s' "$2" >"$d/box/.env"
   if docker compose version >/dev/null 2>&1; then
     mkdir -p "$d/c"; cp "$d/box/.env" "$d/c/.env"
@@ -90,7 +90,25 @@ value "a name that ends the same way"      $'MY_SETTING=no\nSETTING=x\nSETTING_B
 value "a comment that names it"            $'SETTING=x\n# SETTING=no\n' x
 value "the name inside another value"      $'SETTING=x\nA=\'one\nSETTING=no\nend\'\n' x
 value "a value with = in it"               $'SETTING=k=v,w=z\n' 'k=v,w=z'
+value "what compose makes of a backslash" $'SETTING="a\\tb\\\\d\\`e\\xf"\n' $'a\tb\\d\\`e\\xf'
 value "a variable set above"               $'ROOT=/srv\nSETTING="${ROOT}/a"\n' /srv/a
+
+# The same table under every awk of this machine: the box may have any of them as its awk.
+awks=0
+for a in mawk gawk busybox; do
+  command -v "$a" >/dev/null 2>&1 || continue
+  awks=$((awks + 1)); mkdir -p "$d/awk-$a"
+  if [ "$a" = busybox ]; then printf '#!/bin/sh\nexec busybox awk "$@"\n' >"$d/awk-$a/awk"; chmod +x "$d/awk-$a/awk"; else ln -s "$(command -v "$a")" "$d/awk-$a/awk"; fi
+  i=0
+  while [ "$i" -lt "${#files[@]}" ]; do
+    printf '%s' "${files[i]}" >"$d/box/.env"
+    got="$(PATH="$d/awk-$a:$PATH" run 'env_get SETTING')"
+    [ "$got" = "${wants[i]}" ] || no "under $a, case $((i + 1)): env_get reads '$got', and compose reads '${wants[i]}'"
+    i=$((i + 1))
+  done
+done
+[ -z "${CI:-}" ] || [ "$asked" -gt 0 ] || no "compose was not asked about the table, and CI has it"
+[ -z "${CI:-}" ] || [ "$awks" -gt 0 ] || no "no awk but the one on PATH was asked, and CI has mawk"
 
 # ---- 2. each setting is judged on the line compose reads -----------------------------------------------
 judged() { # NAME BLOCK CODE GOOD BAD
@@ -138,6 +156,7 @@ for f in $writers; do
   after "$f" "${rest}SETTING='new'"$'\n'
   printf 'SETTING=old\n' >"$d/box/.env"
   if out="$(run "$(whole "$f")"$'\n'"$f SETTING \"it's\"")"; then no "$f writes a value that closes its own quote"; fi
+  if out="$(run "$(whole "$f")"$'\n'"$f SETTING 'ends in \\'")"; then no "$f writes a value whose last backslash takes its quote from compose"; fi
   after "$f, refusing a value," $'SETTING=old\n'
 done
 for f in $droppers; do
@@ -164,6 +183,18 @@ for f in $writers $droppers; do
   after "$f, with a .env it could not read," $'SECRET=1\n'
 done
 
+# A write that stops half way, as on a full disk, leaves the file and no copy of it.
+for f in $writers $droppers; do
+  for broken in 'env_line() { [ "$1" = drop ] || return 2; printf half; return 1; }' 'mv() { return 1; }'; do
+    out="$(run "$(whole "$f")"$'\n'"$broken; $f SETTING new")" && no "$f goes on when .env could not be written"
+    after "$f, cut short," $'SECRET=1\n'
+    [ "$(ls -A "$d/box")" = .env ] || no "$f leaves a copy of .env behind: $(ls -A "$d/box" | tr '\n' ' ')"
+  done
+done
+chmod 640 "$d/box/.env"; run 'env_set SETTING new' >/dev/null
+[ -n "$(find "$d/box/.env" -perm 640)" ] || no "a write changes the mode of .env"
+chmod 600 "$d/box/.env"
+
 # ---- 4. a default, beside what the operator wrote -------------------------------------------------------
 default="$(whole add_env_default)"
 [ -n "$default" ] || no "install.sh has no add_env_default, so no default was measured"
@@ -172,6 +203,9 @@ for line in 'SETTING=mine' 'export SETTING=mine' '  SETTING=mine' 'SETTING=' 'ex
   out="$(run "$default"$'\n''add_env_default SETTING ours')" || no "add_env_default stopped: $out"
   after "a default beside '$line'" "$line"$'\n'
 done
+printf 'export SETTING=mine\n' >"$d/box/.env"
+out="$(run "$default"$'\n''awk() { return 2; }; add_env_default SETTING ours')" && no "add_env_default goes on when .env could not be read"
+after "a default, with a .env it could not read," $'export SETTING=mine\n'
 printf 'A=1' >"$d/box/.env"
 out="$(run "$default"$'\n''add_env_default SETTING ours')" || no "add_env_default stopped: $out"
 after "a default after a last line with no line break" $'A=1\nSETTING=ours\n'
@@ -183,25 +217,39 @@ after "a default where there is no line" $'# SETTING=mine\nSETTING=ours\n'
 python3 - <<'PY' || fail=1
 import re, sys
 text = open("install.sh").read().split("\n")
-# Each of these looks at .env for another reason than the value of one name.
+# A function that looks at .env for another reason than the value of one name, and how many of its lines do.
 ALLOWED = {
-    "env_copy": "copies the whole file", "env_read": "reads the whole file", "env_line": "the one reader",
-    "wg_endpoint_settle": "its own marker line", "keys_pin": "several lines in one step, every form of them",
-    "keys_pins_apply": "counts the lines of a pin, every form of them", "secrets_env_private": "lists the names",
+    "env_keep": (2, "the one writer"), "add_env_default": (2, "adds a line where env_has found none"),
+    "wg_endpoint_settle": (6, "its own marker line"), "keys_pin": (1, "several lines in one step, every form of them"),
+    "keys_pins_apply": (1, "counts the lines of a pin, every form of them"), "keys_begin": (1, "the whole file"),
+    "secrets_begin": (1, "the whole file"), "secrets_env_private": (1, "lists the names"),
+    "secrets_swap": (1, "the whole file"), "secrets_check": (2, "the whole file"), "env_guard_check": (1, "the whole file"),
 }
-fn, block, bad, seen = None, None, 0, 0
-for n, l in enumerate(text, 1):
+TOP = ("{ ( umask 077; : >>.env )", "cat > .env <<EOF", "sed -i 's/^GATEWAY_BIND")   # the first .env, and a line of advice
+ENV = r'(?:\$\{?STACK_DIR\}?/|\./)?\.env\b(?![.\w/])'
+TOOL = re.compile(r'(?:^|[|;&({`\s])(?:sed|grep|e?grep|awk|cut|head|tail|cat|perl|python3?|tr|sort|read|mapfile)\s.*' + ENV)
+REDIRECT = re.compile(r'[<>]\s*"?' + ENV)
+PATH = re.compile(r'(?:^|\s)\w+=(?:"' + ENV + r'"|' + ENV + r'(?=\s|;|$))')
+SAID = re.compile(r'(?:note|die|echo|printf|say) "(?:[^"\\$]|\\.|\$(?!\())*"|printf \'[^\']*\'|\s#\s.*$')   # text for a person, with no command in it
+seen, bad, fn, n = {}, 0, None, 0
+while n < len(text):
+    at, l = n + 1, text[n]
+    while l.endswith("\\") and n + 1 < len(text):
+        n += 1; l = l[:-1] + " " + text[n].strip()
+    n += 1
     m = re.match(r"([a-z_0-9]+)\(\) *\{", l)
     if m: fn = m[1]
-    one = bool(m and l.rstrip().endswith("}"))
     code = l.strip()
-    if not code.startswith("#") and re.search(r"(^|[|;&({`\s])(sed|grep|awk|cut|head|tail)\s[^|]*\.env\b(?![.\w])", code) \
-            and not re.match(r"(note|die|echo|printf|say)\b", code) and "tail -c 1 " not in code:
-        seen += 1
-        if fn not in ALLOWED and not re.match(r"sed -i 's/\^GATEWAY_BIND", code):
-            print(f"FAIL: install.sh:{n} looks .env up by itself ({code[:90]}): env_get, env_has, env_set and env_drop do that as compose does"); bad = 1
-    if one or l == "}": fn = None
-if seen < 4:
+    bare = SAID.sub(" ", code)
+    hit = REDIRECT.search(bare) or PATH.search(bare) or TOOL.search(bare)
+    if hit and not code.startswith("#") and not code.startswith(TOP):
+        seen.setdefault(fn, []).append((at, code))
+    if l == "}" or (m and l.rstrip().endswith("}")): fn = None
+for f, lines in seen.items():
+    if len(lines) > ALLOWED.get(f, (0,))[0]:
+        for at, code in lines:
+            print(f"FAIL: install.sh:{at} looks .env up by itself ({code[:90]}): env_get, env_has, env_set and env_drop do that as compose does"); bad = 1
+if sum(map(len, seen.values())) < 10:
     print("FAIL: too few lines of install.sh that touch .env were found, so nothing was measured"); bad = 1
 sys.exit(bad)
 PY

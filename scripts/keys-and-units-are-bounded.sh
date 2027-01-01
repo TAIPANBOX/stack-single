@@ -121,7 +121,7 @@ grep -q '^  mint_budgets_resolve$' <<<"$(sed -n '/^mint_resolve() {/,/^}$/p' ins
 
 # The copy of .env, which holds every secret of the box, is made by env_keep alone, in the 0600 file mktemp makes.
 if grep -qE 'mktemp|cp |>"' <<<"$(sed -n '/^key_limits_apply() {/,/^}$/p' <<<"$KL")" \
-  || ! grep -qE '^  tmp="\$\(mktemp\)"' <<<"$(sed -n '/^env_keep() {/,/^}$/p' install.sh)"; then
+  || ! grep -qE '^  tmp="\$\(mktemp "\$env\.keys\.XXXXXX"\)"' <<<"$(sed -n '/^env_keep() {/,/^}$/p' install.sh)"; then
   fail "key_limits_apply copies .env, which holds every secret of the box, by itself, or env_keep makes its copy without mktemp: a copy made with the default umask is readable by every local user"
 fi
 [ "$problems" -eq 0 ] || { printf 'keys-and-units-are-bounded: %d problem(s)\n' "$problems"; exit 1; }

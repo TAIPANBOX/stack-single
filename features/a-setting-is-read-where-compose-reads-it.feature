@@ -31,7 +31,19 @@ Feature: a setting is read where compose reads it
     Then the run stops, and the file is as it was
     # -> gates-have-teeth.sh "env-reader: a .env that cannot be read is written over"
 
+  Scenario: the disk is full while .env is written
+    Then the old file stands whole, and no copy of it is left
+    # -> gates-have-teeth.sh "env-reader: a write stands in .env before it is whole"
+
+  Scenario: a password that ends in a backslash
+    Then it is refused in words, because compose would refuse the whole .env for it
+    # -> gates-have-teeth.sh "env-reader: a value that ends in a backslash is written"
+
   Scenario: the next setting
     Given somebody adds a setting to install.sh and looks it up with grep
     Then env-has-one-reader.sh fails and names the line
     # -> gates-have-teeth.sh "env-reader: a new line looks a name up by itself"
+    # -> gates-have-teeth.sh "env-reader: the path of .env goes through a variable"
+    # -> gates-have-teeth.sh "env-reader: a line is appended to .env by itself"
+    # -> gates-have-teeth.sh "env-reader: a loop reads .env"
+    # -> gates-have-teeth.sh "env-reader: an allowed function looks a name up too"
