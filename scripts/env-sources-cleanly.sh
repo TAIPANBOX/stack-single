@@ -483,7 +483,14 @@ fi
 
 # ---- 6. a value that would close the quote is refused by its writer --------------------
 writers=0
-for f in env_set key_limits_apply $(sed -nE 's/^([a-z_]+)\(\) \{ env_set "\$1" "\$2"; \}$/\1/p' install.sh); do
+for f in env_set key_limits_apply $(sed -nE 's/^([a-z_]+)\(\) \{ env_set "\$1" "\$2"; \}$/\1/p' install.sh) $(python3 - <<'PY'
+import re
+s = open("install.sh").read()
+for m in re.finditer(r"^([a-z_]+)\(\) \{[^\n]*\n(.*?)^\}", s, re.M | re.S):
+    if re.search(r"""printf "%s='%s'\\n" """, m.group(2)):
+        print(m.group(1))
+PY
+); do
   writers=$((writers + 1))
   # shellcheck disable=SC2016
   { printf '%s\n' 'set -euo pipefail' 'note() { :; }' 'die() { printf "die: %s\n" "$*"; exit 9; }' "STACK_DIR='$d/set'"

@@ -1327,7 +1327,7 @@ run_case "run-budget-ceiling: the refusal echoes the value" fail \
 
 run_case "run-budget-ceiling: a second figure is appended instead of replacing the first" fail \
 	'./scripts/run-budget-ceiling.sh' \
-	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "&& ENV_HERE=\"${3:+$2}\" env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"did not replace the first"
 
 run_case "run-budget-ceiling: a bad ceiling left in .env is accepted" fail \
@@ -1397,7 +1397,7 @@ run_case "firewall-is-enforce: the installer accepts a value tokenfuse ignores" 
 
 run_case "firewall-is-enforce: the installer writes a second line instead of replacing" fail \
 	'./scripts/firewall-is-enforce.sh' \
-	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "&& ENV_HERE=\"${3:+$2}\" env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"did not replace the first"
 
 run_case "firewall-is-enforce: a bad mode left in .env is accepted" fail \
@@ -1490,7 +1490,7 @@ run_case "pii-is-shadow: the installer accepts a value tokenfuse reads as off" f
 
 run_case "pii-is-shadow: the installer writes a second line instead of replacing" fail \
 	'./scripts/pii-is-shadow.sh' \
-	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "&& ENV_HERE=\"${3:+$2}\" env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"did not replace the first"
 
 run_case "pii-is-shadow: a bad value left in .env is accepted" fail \
@@ -1500,7 +1500,7 @@ run_case "pii-is-shadow: a bad value left in .env is accepted" fail \
 
 run_case "pii-is-shadow: the first line of .env is judged, not the last" fail \
 	'./scripts/pii-is-shadow.sh' \
-	"$(py 'edit("install.sh", "{ found++; got = v }", "{ if (!found++) got = v }")')" \
+	"$(py 'edit("install.sh", "{ found++; got = v; here() }", "{ if (!found++) got = v; here() }")')" \
 	"a bad last line after a good one"
 
 run_case "pii-is-shadow: a line with export in front is passed over" fail \
@@ -1584,7 +1584,7 @@ run_case "dlp-unread: a bad word left in .env is taken" fail \
 
 run_case "dlp-unread: a second line is written beside the first" fail \
 	'./scripts/dlp-unread-is-the-operators.sh' \
-	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "&& ENV_HERE=\"${3:+$2}\" env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"as the one line of its name"
 
 run_case "dlp-unread: a run that says nothing takes the word away" fail \
@@ -1905,7 +1905,7 @@ run_case "identity-files: the keys are written into .env unquoted" fail \
 
 run_case "identity-files: a new file adds a second line instead of replacing" fail \
 	'./scripts/identity-files-are-checked.sh' \
-	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "&& ENV_HERE=\"${3:+$2}\" env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"did not REPLACE"
 
 run_case "identity-files: a re-run that names no file loses the kept keys" fail \
@@ -3214,7 +3214,7 @@ run_case "delegation-dirs-are-split: a comment in the gateway block changes" pas
 
 run_case "env-reader: the first line of a name wins" fail \
 	'./scripts/env-has-one-reader.sh' \
-	"$(py 'edit("install.sh", "{ found++; got = v }", "{ if (!found++) got = v }")')" \
+	"$(py 'edit("install.sh", "{ found++; got = v; here() }", "{ if (!found++) got = v; here() }")')" \
 	"two lines: env_get reads"
 
 run_case "env-reader: a line with export is passed over" fail \
@@ -3234,12 +3234,12 @@ run_case "env-reader: one reader of its own" fail \
 
 run_case "env-reader: a write leaves the old lines" fail \
 	'./scripts/env-has-one-reader.sh' \
-	"$(py 'edit("install.sh", "&& env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "&& ENV_HERE=\"${3:+$2}\" env_line drop \"$1\" >\"$tmp\"", "&& cat \"$env\" >\"$tmp\"")')" \
 	"env_set leaves another file than it should"
 
 run_case "env-reader: a .env that cannot be read is written over" fail \
 	'./scripts/env-has-one-reader.sh' \
-	"$(py 'edit("install.sh", "cp -p \"$env\" \"$tmp\" && env_line drop \"$1\" >\"$tmp\"; }", "cp -p \"$env\" \"$tmp\" && { env_line drop \"$1\" >\"$tmp\" || true; }; }")')" \
+	"$(py 'edit("install.sh", "cp -p \"$env\" \"$tmp\" && ENV_HERE=\"${3:+$2}\" env_line drop \"$1\" >\"$tmp\"; }", "cp -p \"$env\" \"$tmp\" && { ENV_HERE=\"${3:+$2}\" env_line drop \"$1\" >\"$tmp\" || true; }; }")')" \
 	"goes on when .env could not be read"
 
 run_case "env-reader: a default is added beside export" fail \
@@ -3301,6 +3301,11 @@ run_case "env-reader: an allowed function looks a name up too" fail \
 	'./scripts/env-has-one-reader.sh' \
 	"$(py 'edit("install.sh", "keys_pins_apply() {", "keys_pins_apply() {\n  grep ^KEY_RPS= \"$STACK_DIR/.env\"")')" \
 	"looks .env up by itself"
+
+run_case "wardryx-gateway-key: the migrated line moves to the end of .env" fail \
+	'./scripts/wardryx-gateway-key-is-pep.sh' \
+	"$(py 'edit("install.sh", "\"WARDRYX_KEYS=$new\" here ", "\"WARDRYX_KEYS=$new\" ")')" \
+	"FAIL"
 
 run_case "env-reader: the block is gone (measured nothing)" fail \
 	'./scripts/env-has-one-reader.sh' \

@@ -90,8 +90,7 @@ d="$(case_dir viewer)"
 printf 'SENTINEL=1\nWARDRYX_KEYS=%s:default:admin,%s:default:viewer\nWARDRYX_ADMIN=%s\nWARDRYX_GATEWAY=%s\nTAIL=last\n' \
   "$ADM" "$GW" "$ADM" "$GW" >"$d/.env"
 chmod 600 "$d/.env"
-# The line goes to the end, where nothing below it can hold for its name.
-printf 'SENTINEL=1\nWARDRYX_ADMIN=%s\nWARDRYX_GATEWAY=%s\nTAIL=last\nWARDRYX_KEYS=%s:default:admin,%s:default:pep\n' \
+printf 'SENTINEL=1\nWARDRYX_KEYS=%s:default:admin,%s:default:pep\nWARDRYX_ADMIN=%s\nWARDRYX_GATEWAY=%s\nTAIL=last\n' \
   "$ADM" "$GW" "$ADM" "$GW" >"$scratch/viewer.want"
 out="$(run_migration "$d")" || fail "the migration refused a viewer entry: $out"
 cmp -s "$d/.env" "$scratch/viewer.want" \

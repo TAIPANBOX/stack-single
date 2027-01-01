@@ -727,9 +727,10 @@ install_only() {
 # text comes back as it stands, which every check of a value refuses.
 env_line() { # get|count|drop NAME [FILE]
   LC_ALL=C awk -v mode="$1" -v want="$2" '
+    function here() { if (mode == "drop" && found == 1 && ENVIRON["ENV_HERE"] != "") print ENVIRON["ENV_HERE"] }
     function put(v) {
       vals[name] = v; q = ""
-      if (name == want) { found++; got = v } else if (mode == "drop") printf "%s", held
+      if (name == want) { found++; got = v; here() } else if (mode == "drop") printf "%s", held
     }
     q != "" { s = $0 }
     q == "" {
@@ -762,7 +763,7 @@ env_line() { # get|count|drop NAME [FILE]
       v = v "\n"
     }
     END {
-      if (q != "") { if (name == want) { found++; got = raw }; if (mode == "drop") printf "%s", held }
+      if (q != "") { if (name == want) { found++; got = raw; here() }; if (mode == "drop") printf "%s", held }
       if (mode == "get") printf "%s", got
       if (mode == "count") print found + 0
     }' "${3:-$STACK_DIR/.env}"
@@ -777,13 +778,13 @@ env_has() { # NAME [FILE]: a line sets NAME, whatever its value (an empty value 
   n="$(env_line count "$@")" || die "could not read ${2:-$STACK_DIR/.env} to look for $1"
   [ "$n" -gt 0 ]
 }
-# env_keep NAME [LINE]: LINE in place of every line that set NAME, or none of them. The new file is whole before it
+# env_keep NAME [LINE [here]]: LINE at the end, or `here` where the first of them stood, in place of every line that set NAME, or none of them. The new file is whole before it
 # takes the old one's place, with its owner and mode, so a full disk or a .env that cannot be read changes nothing.
 env_keep() {
   local tmp env="$STACK_DIR/.env"
   tmp="$(mktemp "$env.keys.XXXXXX")" || die "could not make a file beside $env to update it, and it is as it was"
-  if { [ ! -e "$env" ] || { cp -p "$env" "$tmp" && env_line drop "$1" >"$tmp"; }; } \
-    && { [ -z "${2:-}" ] || printf '%s\n' "$2" >>"$tmp"; } && mv -f "$tmp" "$env"; then return 0; fi
+  if { [ ! -e "$env" ] || { cp -p "$env" "$tmp" && ENV_HERE="${3:+$2}" env_line drop "$1" >"$tmp"; }; } \
+    && { [ -z "${2:-}" ] || [ -n "${3:-}" ] || printf '%s\n' "$2" >>"$tmp"; } && mv -f "$tmp" "$env"; then return 0; fi
   rm -f "$tmp"
   die "could not read or write $env to update it, and it is as it was. Is the disk full?"
 }
@@ -9946,7 +9947,7 @@ wardryx_gateway_role() {
       printf "%s", out
     }')"
   [ "$new" != "$keys" ] || return 0
-  env_keep WARDRYX_KEYS "WARDRYX_KEYS=$new"
+  env_keep WARDRYX_KEYS "WARDRYX_KEYS=$new" here   # every other line stays where it was
   note "WARDRYX_KEYS: the gateway's entry moves from viewer to pep (its secret is unchanged)"
 }
 # wardryx-role: end

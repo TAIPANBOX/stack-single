@@ -27,6 +27,10 @@ Feature: a setting is read where compose reads it
     Then one line of it is left, and every other line is as it was
     # -> gates-have-teeth.sh "env-reader: a write leaves the old lines"
 
+  Scenario: an upgrade changes the role of one key
+    Then the line stays where it stood, and so does every other
+    # -> gates-have-teeth.sh "wardryx-gateway-key: the migrated line moves to the end of .env"
+
   Scenario: a .env that cannot be read
     Then the run stops, and the file is as it was
     # -> gates-have-teeth.sh "env-reader: a .env that cannot be read is written over"
