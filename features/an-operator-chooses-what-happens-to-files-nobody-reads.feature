@@ -27,9 +27,18 @@ Feature: an operator chooses what happens to files nobody reads
     Then files still go on
     # -> gates-have-teeth.sh "dlp-unread: a run that says nothing takes the word away"
 
+  Scenario: a gateway image of the operator's own that is older
+    Given TOKENFUSE_IMAGE names a tokenfuse from before 1.43.0, which passes over the word
+    When install.sh runs with refuse
+    Then it stops before it changes the gateway, and with any other word it says that every file goes on
+    # -> gates-have-teeth.sh "dlp-unread: an image from before the setting is taken with refuse"
+    # -> gates-have-teeth.sh "dlp-unread: the gateway image is not asked"
+    # -> gates-have-teeth.sh "dlp-unread: a first install does not ask the gateway image"
+
   Scenario: a word written into .env by hand
     Given a word in .env that tokenfuse does not start on
     When install.sh runs
     Then it stops before it changes anything, and a good word given to the run replaces the bad one
     # -> gates-have-teeth.sh "dlp-unread: a bad word left in .env is taken"
+    # -> gates-have-teeth.sh "dlp-unread: a line with export in front is passed over"
     # -> gates-have-teeth.sh "dlp-unread: a second line is written beside the first"

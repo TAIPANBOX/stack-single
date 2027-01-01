@@ -638,6 +638,13 @@ if [ "$block_ok" = 1 ]; then
     export IMG
     NOENT="stack-single-gate/tokenfuse-no-entrypoint:local"
     noent_ok=0
+    # Invariant 108: the line by which the installer knows an image that reads TOKENFUSE_DLP_UNREAD is one this image
+    # prints, also with no client key and no map, the shape of a first install.
+    dlp_block="$(sed -n '/^# dlp-unread: begin$/,/^# dlp-unread: end$/p' install.sh)"
+    out="$(BLOCK="$BLOCK"$'\n'"$dlp_block"$'\n''DLP_UNREAD_NOW=refuse' DOOR=main run "$(mk)" all)"
+    if [ -z "$dlp_block" ] || [ "$(rc_of "$out")" != 0 ]; then
+      fail "the gateway image does not say at start that it reads TOKENFUSE_DLP_UNREAD, so a run with refuse stops on it: $out"
+    fi
     if printf 'FROM %s\nENTRYPOINT []\n' "$IMG" | docker build -q -t "$NOENT" - >/dev/null 2>&1; then noent_ok=1; fi
     # Each case on its own box, every door at once: every one starts a container.
     for door in $DOORS; do

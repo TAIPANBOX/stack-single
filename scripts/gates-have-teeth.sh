@@ -1569,7 +1569,7 @@ run_case "dlp-unread: a bad word left in .env is taken" fail \
 
 run_case "dlp-unread: a second line is written beside the first" fail \
 	'./scripts/dlp-unread-is-the-operators.sh' \
-	"$(py 'edit("install.sh", "{ grep -v \"^TOKENFUSE_DLP_UNREAD=\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"", "cat \"$STACK_DIR/.env\" >\"$tmp\"")')" \
+	"$(py 'edit("install.sh", "{ grep -vE \"$DLP_UNREAD_LINE\" \"$STACK_DIR/.env\" || true; } >\"$tmp\"", "cat \"$STACK_DIR/.env\" >\"$tmp\"")')" \
 	"as the one line of its name"
 
 run_case "dlp-unread: a run that says nothing takes the word away" fail \
@@ -1601,6 +1601,36 @@ run_case "dlp-unread: the installer block is gone (measured nothing)" fail \
 	'./scripts/dlp-unread-is-the-operators.sh' \
 	"$(py 'edit("install.sh", "# dlp-unread: begin\n", "# dlp-unread: start\n")')" \
 	"measured NOTHING of the installer"
+
+run_case "dlp-unread: an image from before the setting is taken with refuse" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "  [ \"$DLP_UNREAD_NOW\" != refuse ] || return 1\n", "")')" \
+	"an image from before the setting is taken with refuse"
+
+run_case "dlp-unread: the gateway image is not asked" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "! dlp_unread_known \"$logs\"", "false \"$logs\"")')" \
+	"a box with client keys: an image from before the setting is taken with refuse"
+
+run_case "dlp-unread: a first install does not ask the gateway image" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", " || [ -n \"${DLP_UNREAD_NOW:-}${TOKENFUSE_IMAGE:-}\" ] || return 0", " || return 0")')" \
+	"a first install: an image from before the setting is taken with refuse"
+
+run_case "dlp-unread: the line an image prints is looked for in other words" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "'"'"'documents that no scanner reads'"'"' <<<", "'"'"'files that no scanner reads'"'"' <<<")')" \
+	"an image that reads the word is not taken with refuse"
+
+run_case "dlp-unread: a line with export in front is passed over" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "DLP_UNREAD_LINE='"'"'^[[:blank:]]*(export[[:blank:]]+)?TOKENFUSE", "DLP_UNREAD_LINE='"'"'^TOKENFUSE")')" \
+	"does not keep note as compose reads it from"
+
+run_case "dlp-unread: install.sh writes the word past its block" fail \
+	'./scripts/dlp-unread-is-the-operators.sh' \
+	"$(py 'edit("install.sh", "\ndlp_unread_apply\n", "\ndlp_unread_apply\nprintf \"TOKENFUSE_DLP_UNREAD=note\" >>\"$STACK_DIR/.env\"\n")')" \
+	"outside its block"
 
 run_case "dlp-unread: a comment names another word (must pass)" pass \
 	'./scripts/dlp-unread-is-the-operators.sh' \

@@ -6806,6 +6806,9 @@ pii_resolve
 # dlp-unread: begin
 DLP_UNREAD_SET=""   # what this run puts in .env, "" when it says nothing
 DLP_UNREAD_NOW=""   # what holds after it, "" for the default
+DLP_UNREAD_SAID=""  # whether an older image was named
+# The line as compose reads it: blanks in front and `export` are passed over.
+DLP_UNREAD_LINE='^[[:blank:]]*(export[[:blank:]]+)?TOKENFUSE_DLP_UNREAD='
 
 dlp_unread_valid() { case "$1" in pictures|refuse|note) return 0 ;; *) return 1 ;; esac; }
 
@@ -6815,17 +6818,16 @@ dlp_unread_resolve() {
   DLP_UNREAD_NOW="$DLP_UNREAD_SET"
   if [ -n "$DLP_UNREAD_SET" ]; then
     dlp_unread_valid "$DLP_UNREAD_SET" \
-      || die "TOKENFUSE_DLP_UNREAD must be exactly pictures, refuse or note. tokenfuse refuses to start on any other value. Nothing was installed."
+      || die "TOKENFUSE_DLP_UNREAD must be exactly pictures, refuse or note. tokenfuse refuses to start on a word it does not know. Nothing was installed."
     return 0
   fi
   [ -f "$STACK_DIR/.env" ] || return 0
   # The last line of the name is the one compose reads.
-  saved="$(sed -n "s/^TOKENFUSE_DLP_UNREAD=//p" "$STACK_DIR/.env" | tail -n 1)"
+  saved="$(sed -nE "s/$DLP_UNREAD_LINE//p" "$STACK_DIR/.env" | tail -n 1)"
   saved="${saved%$'\r'}"
-  saved="${saved#\'}"
-  saved="${saved%\'}"
+  case "$saved" in \'*\'|\"*\") saved="${saved:1:${#saved}-2}" ;; esac
   [ -z "$saved" ] || dlp_unread_valid "$saved" \
-    || die ".env holds a TOKENFUSE_DLP_UNREAD that is not exactly pictures, refuse or note. Fix or remove that line, or give the word to this run. Nothing was changed."
+    || die ".env holds a TOKENFUSE_DLP_UNREAD that is not exactly pictures, refuse or note. Write the word alone, with nothing after it, or remove that line, or give the word to this run. Nothing was changed."
   DLP_UNREAD_NOW="$saved"
 }
 
@@ -6834,9 +6836,9 @@ dlp_unread_apply() {
   local tmp said
   if [ -n "$DLP_UNREAD_SET" ]; then
     tmp="$(mktemp)" || die "could not make a temporary file to update .env"
-    { grep -v "^TOKENFUSE_DLP_UNREAD=" "$STACK_DIR/.env" || true; } >"$tmp"
+    { grep -vE "$DLP_UNREAD_LINE" "$STACK_DIR/.env" || true; } >"$tmp"
     printf 'TOKENFUSE_DLP_UNREAD=%s\n' "$DLP_UNREAD_SET" >>"$tmp"
-    cat "$tmp" >"$STACK_DIR/.env" || die "could not update $STACK_DIR/.env"
+    cat "$tmp" >"$STACK_DIR/.env" || { rm -f "$tmp"; die "could not update $STACK_DIR/.env"; }
     rm -f "$tmp"
   fi
   case "$DLP_UNREAD_NOW" in
@@ -6845,6 +6847,16 @@ dlp_unread_apply() {
     *)      said="are refused, pictures go on (TOKENFUSE_DLP_UNREAD=note lets files go on)" ;;
   esac
   note "files no scanner reads, such as PDFs: $said"
+}
+
+# LOGS IMAGE: what the gateway image of this box printed when it started. One from before v1.43.0 (a TOKENFUSE_IMAGE of the
+# operator's own) passes over the word and lets every file go on: false for `refuse`, said aloud otherwise.
+dlp_unread_known() {
+  ! grep -qF 'documents that no scanner reads' <<<"$1" || return 0
+  [ "$DLP_UNREAD_NOW" != refuse ] || return 1
+  [ -z "$DLP_UNREAD_SAID" ] || return 0
+  DLP_UNREAD_SAID=1
+  note "files no scanner reads: what was said above does not hold here. The gateway image ($2) is older than tokenfuse v1.43.0, does not read TOKENFUSE_DLP_UNREAD and lets every file go on without a word. Move TOKENFUSE_IMAGE."
 }
 # dlp-unread: end
 dlp_unread_resolve
@@ -7208,7 +7220,8 @@ identity_check() {
   IDENTITY_STAGE=""
   IDENTITY_KEYS_COUNT=0
   IDENTITY_MAP_ON=0
-  [ -n "$spec$map${PII_CONFIG_READ:-}" ] || return 0
+  # A word of the operator's, or an image of theirs, is asked about on a first install too, which has no keys yet.
+  [ -n "$spec$map${PII_CONFIG_READ:-}" ] || [ -n "${DLP_UNREAD_NOW:-}${TOKENFUSE_IMAGE:-}" ] || return 0
   [ -n "$img" ] || die "could not tell which gateway image this box runs for $ID_LABEL, so its identity files cannot be checked. Nothing was changed."
   [ -n "$ID_UPSTREAM" ] || die "internal: $ID_LABEL has no upstream to start its check with"
 
@@ -7275,6 +7288,11 @@ identity_check() {
   if [ -n "${PII_CONFIG_READ:-}" ] && ! grep -qF 'packs of personal data' <<<"$logs"; then
     rm -rf -- "$stage"
     die "the gateway image ($img) does not read TOKENFUSE_PII_CONFIG, which tokenfuse does from v1.42.0 on, so no country's numbers would be looked for. Move TOKENFUSE_IMAGE, or give TOKENFUSE_PII_CONFIG=off. Nothing was changed."
+  fi
+  # The gates and labs that lift this block without the word's own have nothing to ask.
+  if [ -n "${DLP_UNREAD_NOW+set}" ] && ! dlp_unread_known "$logs" "$img"; then
+    rm -rf -- "$stage"
+    die "the gateway image ($img) does not read TOKENFUSE_DLP_UNREAD, which tokenfuse does from v1.43.0 on, so nothing would be refused. Move TOKENFUSE_IMAGE, or give another word. The running stack is as it was."
   fi
   # The wire it served, from its own start-up line: a check that started on the
   # other wire read the files as a different gateway than the one that will.
